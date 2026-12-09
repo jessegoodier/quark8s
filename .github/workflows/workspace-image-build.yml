@@ -1,0 +1,139 @@
+# Build and smoke-test workspace/base and workspace/agents for amd64 and arm64, each on a native runner (no QEMU), and
+# publish them to GHCR as ghcr.io/<owner>/<repo>/workspace-base and workspace-agents. Separate from ci.yml, which must stay under 5 minutes.
+#   pull_request: build and test only.
+#   push to main, or workflow_dispatch on any branch: also push <IMAGE_VERSION>-amd64 and <IMAGE_VERSION>-arm64, then
+#     join them as the multi-arch <IMAGE_VERSION>. A tag that already exists is never pushed again, so a published
+#     version never changes: a rebuilt image needs a new IMAGE_VERSION.
+
+name: ci-workspace-image-build
+
+on:
+  pull_request:
+    paths:
+      - images/base/**
+      - scripts/image-build-test.py
+      - .github/workflows/workspace-image-build.yml
+  push:
+    branches: [main]
+    paths:
+      - images/base/**
+      - scripts/image-build-test.py
+      - .github/workflows/workspace-image-build.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-workspace-image-build-${{ github.ref }}
+  # Only a PR's older build is cancelled. A publishing run finishes: cancelled, its IMAGE_VERSION would stay unpublished
+  # (`just kind-up` needs it) until a later run, or be joined from two commits' builds.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGES: ghcr.io/${{ github.repository }} # the repository name must be lowercase
+  PUBLISH: ${{ github.event_name != 'pull_request' }}
+
+jobs:
+  build:
+    name: Workspace images (${{ matrix.arch }})
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write # push to GHCR
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv for the image scripts
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Read the image tag from the Containerfile
+        id: tag
+        run: |
+          v=$(sed -n 's/^ARG IMAGE_VERSION=//p' images/base/Containerfile)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "tag=$v-${{ matrix.arch }}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        if: env.PUBLISH == 'true'
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: echo "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Skip the build if both tags are already in GHCR
+        id: exists
+        if: env.PUBLISH == 'true'
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          missing=""
+          for name in base agents; do
+            docker manifest inspect "$IMAGES/workspace-$name:$TAG" >/dev/null 2>&1 || missing="$missing $name"
+          done
+          echo "missing=$missing" >> "$GITHUB_OUTPUT"
+          if [ -z "$missing" ]; then
+            echo "::notice::$TAG already published; raise IMAGE_VERSION to publish a new build"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The image plus buildx's cache can overflow the runner's ~14 GB free; drop preinstalled SDKs we never use.
+      - name: Free runner disk space
+        if: steps.exists.outputs.skip != 'true'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          docker system prune -af
+          df -h /
+
+      - name: Set up Docker Buildx
+        if: steps.exists.outputs.skip != 'true'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build both images and run the smoke tests
+        if: steps.exists.outputs.skip != 'true'
+        run: scripts/image-build-test.py --platform linux/${{ matrix.arch }}
+
+      - name: Push this architecture to GHCR
+        if: env.PUBLISH == 'true' && steps.exists.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          MISSING: ${{ steps.exists.outputs.missing }}
+        run: |
+          for name in $MISSING; do
+            docker tag "workspace/$name:$VERSION" "$IMAGES/workspace-$name:$TAG"
+            docker push "$IMAGES/workspace-$name:$TAG"
+          done
+
+  publish-manifest:
+    name: Publish the multi-arch tags
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write # push to GHCR
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Log in to GHCR
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: echo "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Join both architectures under one tag
+        run: |
+          v=$(sed -n 's/^ARG IMAGE_VERSION=//p' images/base/Containerfile)
+          for name in base agents; do
+            image="$IMAGES/workspace-$name:$v"
+            docker buildx imagetools create -t "$image" "$image-amd64" "$image-arm64"
+            docker buildx imagetools inspect "$image" | tee -a "$GITHUB_STEP_SUMMARY"
+          done

@@ -1,0 +1,57 @@
+# kube-prometheus-stack (`just monitoring`). In-cluster only: no ingress, reach Grafana with `just grafana`. Admins see
+# the main numbers on /quark8s/admin/resources, which queries Prometheus (services/workspace-gateway/resources.go).
+# Main use: size workspaces from real usage, e.g.
+#   max_over_time(container_memory_working_set_bytes{namespace="ate-workspaces",container="worker"}[7d])
+# (the worker cgroup holds the actor plus gVisor's sentry/gofer, which is what the WorkerPool limit has to cover).
+
+# Nobody receives alerts yet.
+alertmanager:
+  enabled: false
+
+# EKS runs the control plane; these targets are unreachable and would only alert.
+kubeEtcd:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeProxy:
+  enabled: false
+
+prometheus:
+  prometheusSpec:
+    retention: 90d # the longest window on /quark8s/admin/resources
+    retentionSize: 45GB # below the 50Gi volume, so a full disk drops old blocks instead of crashing
+    resources:
+      requests:
+        cpu: 200m
+        memory: 1Gi
+      limits:
+        memory: 3Gi
+    # Pick up ServiceMonitors/PodMonitors/rules from any namespace, not only this release's.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: gp3 # k8s/platform/monitoring/storageclass.yaml
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests:
+              storage: 50Gi # `just monitoring` grows an existing volume to this
+
+# `node` on node-exporter's series is the Kubernetes node name, as in cAdvisor's and kube-state-metrics'.
+prometheus-node-exporter:
+  prometheus:
+    monitor:
+      relabelings:
+        - sourceLabels: [__meta_kubernetes_pod_node_name]
+          targetLabel: node
+
+# Admin password: the chart generates a random one into Secret monitoring/kube-prometheus-stack-grafana and keeps it.
+grafana:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi

@@ -1,0 +1,256 @@
+# bedrock-finops-proxy (services/bedrock-finops-proxy). DynamoDB tables, prompt-log bucket and the
+# Pod Identity role for agent-system/bedrock-finops-proxy. The ECR repo platform/bedrock-finops-proxy is in ecr.tf.
+#
+# The realtime table stores daily quota and actor activity keys with TTL; move those keys to Valkey/ElastiCache if
+# per-request DynamoDB latency or cost becomes a bottleneck.
+locals {
+  finops_namespace       = "agent-system"
+  finops_service_account = "bedrock-finops-proxy"
+  prompt_log_bucket      = "${var.cluster_name}-prompt-logs-${local.account_id}"
+
+  bedrock_profiles_enabled = true
+
+  finops_tables = {
+    users    = { range_key = null, ttl = false } # registry/settings: USER#<id> (workspace, GitHub), EMAIL#<email> -> id
+    ledger   = { range_key = "sk", ttl = true }  # one row per turn, 90-day TTL set by the proxy
+    realtime = { range_key = null, ttl = true }  # quota + activity counters
+    requests = { range_key = "sk", ttl = true }  # workspace-gateway request log (create/pair), 90-day TTL
+  }
+}
+
+resource "aws_dynamodb_table" "finops" {
+  for_each     = local.finops_tables
+  name         = "${var.cluster_name}-${each.key}"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "pk"
+  range_key    = each.value.range_key
+
+  attribute {
+    name = "pk"
+    type = "S"
+  }
+  dynamic "attribute" {
+    for_each = each.value.range_key == null ? [] : [each.value.range_key]
+    content {
+      name = attribute.value
+      type = "S"
+    }
+  }
+
+  ttl {
+    enabled        = each.value.ttl
+    attribute_name = each.value.ttl ? "ttl" : ""
+  }
+
+  point_in_time_recovery { enabled = true }
+  # Users, settings, GitHub/Bob tokens, ledger: guard against both Terraform and the console/CLI.
+  deletion_protection_enabled = true
+  lifecycle { prevent_destroy = true }
+  # Encryption at rest uses the AWS-owned key (default), so the proxy needs no KMS grant for DynamoDB.
+}
+
+# Prompt and response bodies for our users only (account-wide Bedrock invocation logging stays off).
+resource "aws_s3_bucket" "prompt_logs" {
+  bucket = local.prompt_log_bucket
+
+  lifecycle { prevent_destroy = true }
+}
+
+resource "aws_s3_bucket_ownership_controls" "prompt_logs" {
+  bucket = aws_s3_bucket.prompt_logs.id
+  rule { object_ownership = "BucketOwnerEnforced" }
+}
+
+resource "aws_s3_bucket_public_access_block" "prompt_logs" {
+  bucket                  = aws_s3_bucket.prompt_logs.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "prompt_logs" {
+  bucket = aws_s3_bucket.prompt_logs.id
+  rule {
+    bucket_key_enabled = true
+    apply_server_side_encryption_by_default {
+      sse_algorithm     = "aws:kms"
+      kms_master_key_id = aws_kms_key.substrate.arn
+    }
+  }
+}
+
+# Unversioned on purpose, so the 90-day expiration really deletes the prompts.
+resource "aws_s3_bucket_lifecycle_configuration" "prompt_logs" {
+  bucket = aws_s3_bucket.prompt_logs.id
+  rule {
+    id     = "expire-90d"
+    status = "Enabled"
+    filter {}
+    expiration { days = 90 }
+    abort_incomplete_multipart_upload { days_after_initiation = 1 }
+  }
+}
+
+data "aws_iam_policy_document" "prompt_logs_tls_only" {
+  statement {
+    sid       = "DenyInsecureTransport"
+    effect    = "Deny"
+    actions   = ["s3:*"]
+    resources = [aws_s3_bucket.prompt_logs.arn, "${aws_s3_bucket.prompt_logs.arn}/*"]
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    condition {
+      test     = "Bool"
+      variable = "aws:SecureTransport"
+      values   = ["false"]
+    }
+  }
+}
+
+resource "aws_s3_bucket_policy" "prompt_logs" {
+  bucket     = aws_s3_bucket.prompt_logs.id
+  policy     = data.aws_iam_policy_document.prompt_logs_tls_only.json
+  depends_on = [aws_s3_bucket_public_access_block.prompt_logs]
+}
+
+resource "aws_iam_role" "finops_proxy" {
+  name               = "${var.cluster_name}-bedrock-finops-proxy"
+  assume_role_policy = data.aws_iam_policy_document.pod_identity_trust.json
+}
+
+moved {
+  from = aws_eks_pod_identity_association.finops_proxy
+  to   = aws_eks_pod_identity_association.finops_proxy[0]
+}
+
+resource "aws_eks_pod_identity_association" "finops_proxy" {
+  count           = var.hibernate ? 0 : 1
+  cluster_name    = module.eks[0].cluster_name
+  namespace       = local.finops_namespace
+  service_account = local.finops_service_account
+  role_arn        = aws_iam_role.finops_proxy.arn
+}
+
+# The proxy signs each Bedrock call as a per-user session of this role (session name and tag user-id=<id>), so CUR 2.0
+# attributes cost by caller (line_item_iam_principal, iamPrincipal/user-id). Only the proxy role may assume it, and
+# only with the tag set.
+data "aws_iam_policy_document" "bedrock_invoker_trust" {
+  statement {
+    actions = ["sts:AssumeRole", "sts:TagSession"]
+    principals {
+      type        = "AWS"
+      identifiers = [aws_iam_role.finops_proxy.arn]
+    }
+    condition {
+      test     = "Null"
+      variable = "aws:RequestTag/user-id"
+      values   = ["false"]
+    }
+  }
+}
+
+resource "aws_iam_role" "bedrock_invoker" {
+  name                 = "${var.cluster_name}-bedrock-invoker"
+  assume_role_policy   = data.aws_iam_policy_document.bedrock_invoker_trust.json
+  max_session_duration = 3600
+}
+
+data "aws_iam_policy_document" "bedrock_invoker" {
+  statement {
+    sid       = "InvokeViaApplicationProfiles"
+    actions   = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream", "bedrock:CountTokens"]
+    resources = values(local.bedrock_app_profiles)
+  }
+  statement {
+    sid       = "RoutedFoundationModels"
+    actions   = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream", "bedrock:CountTokens"]
+    resources = local.bedrock_model_arns
+    condition {
+      test     = "StringEquals"
+      variable = "bedrock:InferenceProfileArn"
+      values   = values(local.bedrock_app_profiles)
+    }
+  }
+}
+
+resource "aws_iam_role_policy" "bedrock_invoker" {
+  name   = "bedrock-via-application-profiles"
+  role   = aws_iam_role.bedrock_invoker.name
+  policy = data.aws_iam_policy_document.bedrock_invoker.json
+
+  lifecycle {
+    precondition {
+      condition     = alltrue([for a in values(local.bedrock_app_profiles) : a != null])
+      error_message = "Missing Bedrock application inference profile(s); run scripts/aws-create-inference-profiles.py (AGENTS.md)."
+    }
+  }
+}
+
+data "aws_iam_policy_document" "finops_proxy" {
+  statement {
+    sid       = "AssumeInvokerPerUser"
+    actions   = ["sts:AssumeRole", "sts:TagSession"]
+    resources = [aws_iam_role.bedrock_invoker.arn]
+  }
+  statement {
+    sid       = "ReadUsers"
+    actions   = ["dynamodb:GetItem"]
+    resources = [aws_dynamodb_table.finops["users"].arn]
+  }
+  statement {
+    sid       = "Counters"
+    actions   = ["dynamodb:GetItem", "dynamodb:UpdateItem"]
+    resources = [aws_dynamodb_table.finops["realtime"].arn]
+  }
+  statement {
+    sid       = "AppendLedger"
+    actions   = ["dynamodb:PutItem"]
+    resources = [aws_dynamodb_table.finops["ledger"].arn]
+  }
+  statement {
+    sid       = "WritePromptLogs"
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.prompt_logs.arn}/prompts/*"]
+  }
+  statement {
+    sid       = "EncryptPromptLogs"
+    actions   = ["kms:GenerateDataKey"]
+    resources = [aws_kms_key.substrate.arn]
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = ["s3.${var.region}.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role_policy" "finops_proxy" {
+  name   = "bedrock-dynamodb-promptlogs"
+  role   = aws_iam_role.finops_proxy.name
+  policy = data.aws_iam_policy_document.finops_proxy.json
+}
+
+output "finops_tables" {
+  value = { for k, t in aws_dynamodb_table.finops : k => t.name }
+}
+
+output "finops_prompt_log_bucket" {
+  value = aws_s3_bucket.prompt_logs.bucket
+}
+
+# Proxy MODEL_PROFILES: {"claude-sonnet-5-5": "<application inference profile ARN>", ...}
+output "bedrock_model_profiles" {
+  value = local.bedrock_app_profiles
+}
+
+output "finops_proxy_role_arn" {
+  value = aws_iam_role.finops_proxy.arn
+}
+
+# Proxy BEDROCK_INVOKER_ROLE_ARN
+output "bedrock_invoker_role_arn" {
+  value = aws_iam_role.bedrock_invoker.arn
+}

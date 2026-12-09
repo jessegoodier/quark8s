@@ -1,0 +1,20 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "RFC 6455 sample WebSocket nonce"
+condition = "AND"
+paths = ['^images/base/tests/test_workspace_pairing\.py$', '^services/workspace-gateway/gateway_test\.go$']
+regexes = ['^dGhlIHNhbXBsZSBub25jZQ==$']
+
+[[allowlists]]
+description = "Synthetic Bob API key"
+condition = "AND"
+paths = ['^services/workspace-gateway/bob_test\.go$']
+regexes = ['^bob_live_0123456789abcdef$']
+
+[[allowlists]]
+description = "Synthetic Quark pairing token"
+condition = "AND"
+paths = ['^services/workspace-gateway/(onboard|ui)_test\.go$']
+regexes = ['^Tok3n-abc_12$']

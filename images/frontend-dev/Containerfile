@@ -1,0 +1,32 @@
+# syntax=docker/dockerfile:1.7
+# frontend-dev persona: base (which has pnpm and bun) + yarn (mise) + Playwright browsers.
+ARG BASE_IMAGE=workspace-base:dev
+FROM ${BASE_IMAGE}
+
+ARG PLAYWRIGHT_VERSION=1.65.1
+
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+USER 0:0
+
+COPY mise.toml /etc/mise/conf.d/frontend-dev.toml
+# Optional build secret `github_token` avoids GitHub API rate limits in mise:
+#   docker buildx build --secret id=github_token,env=GITHUB_TOKEN ...
+RUN --mount=type=secret,id=github_token,required=false \
+    if [ -s /run/secrets/github_token ]; then GITHUB_TOKEN=$(cat /run/secrets/github_token); export GITHUB_TOKEN; fi; \
+    MISE_DATA_DIR=/opt/mise without-trust-env mise install \
+ && MISE_DATA_DIR=/opt/mise without-trust-env mise reshim \
+ && rm -rf /opt/mise/downloads /root/.cache/mise
+
+# Playwright CLI + browsers live in /opt (read-only at runtime). A project that
+# pins a different Playwright version must set PLAYWRIGHT_BROWSERS_PATH to a
+# writable dir (e.g. ~/.cache/ms-playwright) and run `npx playwright install`.
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
+RUN without-trust-env npm install -g --no-fund --no-audit "playwright@${PLAYWRIGHT_VERSION}" \
+ && without-trust-env playwright install --with-deps chromium firefox webkit \
+ && npm cache clean --force \
+ && rm -rf /var/lib/apt/lists/* /root/.cache
+
+# Rewrite /versions.txt with this persona's mise tools and npm globals (keeps the base image line).
+RUN workspace-versions
+
+USER 1000:1000

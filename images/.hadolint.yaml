@@ -1,0 +1,4 @@
+ignored:
+  - DL3008  # apt pins: the ubuntu base is digest-pinned, so apt versions are reproducible per snapshot
+  - DL3003  # `cd` into a mktemp dir inside a single RUN is intentional
+  - DL3064  # TRUST_BUNDLE_PATH is a file path, not a secret

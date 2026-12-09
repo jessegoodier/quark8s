@@ -1,0 +1,29 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../ate-api-server.yaml
+
+# No ServiceAccount annotation: IAM comes from an EKS Pod Identity association
+# (ate-system/ate-api-server -> role), which the Pod Identity webhook turns
+# into AWS_CONTAINER_CREDENTIALS_FULL_URI + AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE.
+# The S3 settings go on the objectstore-plugin sidecar, not ate-api-server,
+# which exits if ATE_STORAGE_BACKEND is set on it.
+# AWS_REGION is set to us-east-1; template this value when deploying in other regions.
+patches:
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: ate-api-server
+        namespace: ate-system
+      spec:
+        template:
+          spec:
+            initContainers:
+            - name: objectstore-plugin
+              env:
+              - name: ATE_STORAGE_BACKEND
+                value: s3
+              - name: AWS_REGION
+                value: us-east-1

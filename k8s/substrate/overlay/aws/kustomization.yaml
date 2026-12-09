@@ -1,0 +1,20 @@
+# Substrate v1.0.0 AWS/EKS overlay (S3 snapshots + EKS Pod Identity; see ../../README.md).
+# Install by copying this directory to manifests/ate-install/aws/ in a v1.0.0
+# checkout; the ../ paths below are relative to that location.
+#
+# Differences from base/ (GKE): no atenet-router-monitoring.yaml (GKE-only
+# PodMonitoring CRD), OTLP exporters off (./ate-otel-config.yaml), S3 backend on both objectstore-plugin sidecars, EKS
+# kubelet credential-provider paths. pod-certificate-controller.yaml,
+# sandboxconfig-*.yaml and atenet-egress*.yaml stay out, as in base/:
+# ate-setup applies those itself.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ./ate-api-server
+  - ../ate-idp-server.yaml
+  - ../ate-controller.yaml
+  - ./atelet
+  - ../atenet-router.yaml
+  - ../ate-system-networkpolicies.yaml
+  - ./ate-otel-config.yaml

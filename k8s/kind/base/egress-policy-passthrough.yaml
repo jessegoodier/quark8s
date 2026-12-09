@@ -1,0 +1,8 @@
+# Kind without a GitHub App (scripts/kind.py, `just kind-github-app` not run): the open internet
+# relayed by SNI, with none of k8s/workspaces/egress-policy.yaml's credential rules. Those need
+# github-credential-provider, which only k8s/kind/github deploys (it then uses the real egress-policy.yaml).
+rules:
+- tlsPassthrough:
+    hostnames: ["*"]
+    ports:
+      all: {}

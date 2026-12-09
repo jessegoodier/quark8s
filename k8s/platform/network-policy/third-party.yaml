@@ -1,0 +1,19 @@
+# Third-party agents and controllers. Each gets exactly what it was observed to dial (netstat in its pod,
+# 2026-11-24); re-check with scripts/netpol-probe.py after a chart upgrade.
+#
+# podcertificate-controller signs every pod certificate (the podidentity and servicedns CAs that the mTLS hops trust).
+# It needs the kube API and nothing else; nothing connects to it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: podcertificate-controller
+  namespace: podcertificate-controller-system
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 172.20.0.1/32 # kube API ClusterIP
+      ports:
+        - { port: 443, protocol: TCP }

@@ -1,0 +1,9 @@
+# System defaults for Codex (lowest layer: ~/.codex/config.toml overrides). No OpenAI analytics or feedback uploads,
+# and no update check: CODEX_VERSION is pinned in the image.
+check_for_update_on_startup = false
+
+[analytics]
+enabled = false
+
+[feedback]
+enabled = false

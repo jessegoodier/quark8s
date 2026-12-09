@@ -1,0 +1,96 @@
+# Workspace images
+
+Container images for the per-user coding-agent workspaces.
+Ubuntu 24.04 is used so workspaces have a full shell, package manager, and official Playwright/Chromium support.
+
+```
+ubuntu:24.04@sha256:…            (pinned by digest)
+└── base                         quark, Claude Code, Codex, Node LTS, Python/uv/ruff/pre-commit, git/gh,
+    │                            CLI tools, mise, Chrome for Testing + chrome-devtools-mcp,
+    │                            base/mise.toml: IT tools (kubectl, helm, kustomize, terraform, shellcheck,
+    │                            hadolint, trivy, crane, sops, aws, vault) and workspace tools (Go,
+    │                            golangci-lint, goreleaser, Python 3.14, Java 21, Maven, protoc, buf, pnpm,
+    │                            bun, zig, cargo-zigbuild), Rust (rustup)       (persona base)
+    ├── agents                   + Bob, Kiro CLI, Pi                                 (personas engineering, bedrock-users)
+    ├── frontend-dev             + yarn (mise), Playwright + Chromium/Firefox/WebKit
+    ├── backend-dev              + Gradle, grpcurl (mise),
+    │                              local PostgreSQL + Redis, psql/mysql/redis-cli
+    └── sre-ops                  + kubeconform, tofu, tflint, shfmt, cosign, skopeo, promtool,
+                                   actionlint.  No credentials.
+No gcloud anywhere. No kind/docker/podman: gVisor actors are unprivileged and have no container runtime (CI builds).
+```
+
+## Layout
+
+| Path | Purpose |
+| :--- | :--- |
+| `base/Containerfile` | Two targets: `base` and `agents` (`FROM base`, adds Bob, Kiro and Pi). Every version is an `ARG`; `IMAGE_VERSION` (the published semver tag of both) is a global `ARG` each stage takes in only before its last layer, so bumping it rebuilds only that layer. |
+| `base/rootfs/` | Common image configuration, including Claude's Chrome DevTools MCP seed, the Quark managed policy and workspace startup scripts. |
+| `base/agents-rootfs/` | Bob and Kiro policies and the Bob, Kiro, Pi and Quark provider settings seeded in extended workspaces. |
+| `base/scripts/fetch-verified.sh` | Download + sha256 verification helper used at build time. |
+| `base/mise.toml` | Toolchains for every profile, copied to `/etc/mise/config.toml`: IT tools first, then workspace tools (languages and build tools). |
+| `<persona>/mise.toml` | The persona's extra toolchains, copied to `/etc/mise/conf.d/<persona>.toml` (mise merges it with the base file). |
+| `images.just` | `images-build`, `images-lint` (import from the root justfile). |
+
+## Build
+
+EKS workers are `linux/amd64`, so everything that ships targets that. On an arm64 Mac this runs under emulation and is slow (the base takes several minutes, personas longer).
+
+`images/base/Containerfile` also builds for `linux/arm64`, for a local kind cluster on an arm64 Mac (gVisor can't run amd64 binaries there). Each download names its release asset through `images/base/scripts/arch.sh`, and Kiro's two zips are pinned as `KIRO_SHA256` and `KIRO_SHA256_ARM64`. The `ci-workspace-image-build` workflow builds and smoke-tests both images on both architectures, on native runners, for every PR that changes it. On `main`, or when run by hand on any branch, it also publishes the multi-arch `workspace-base:<IMAGE_VERSION>` and `workspace-agents:<IMAGE_VERSION>` under `ghcr.io/<owner>/<repo>/` (once per `IMAGE_VERSION`). `update-workspace-images` opens a daily PR with new agent releases and starts that build on it. The EKS templates pin amd64 images in ECR instead, pushed with `just images-base-push`. Locally: `scripts/image-build-test.py --platform linux/arm64 --target base`.
+
+```sh
+docker buildx build --platform linux/amd64 --target base -f images/base/Containerfile -t workspace/base:dev --load images/base
+docker buildx build --platform linux/amd64 --target agents -f images/base/Containerfile -t workspace/agents:dev --load images/base
+
+# Persona images take the base through BASE_IMAGE.
+docker buildx build --platform linux/amd64 -f images/frontend-dev/Containerfile \
+    --build-arg BASE_IMAGE=workspace/base:dev -t workspace/frontend-dev:dev --load images/frontend-dev
+```
+
+Or `just images-build` / `just images-lint` after importing `images/images.just`.
+mise downloads tools from GitHub releases; to avoid API rate limits pass a token as a build secret:
+`GITHUB_TOKEN=… docker buildx build --secret id=github_token,env=GITHUB_TOKEN …`.
+
+For ECR, push by digest and reference the digest in the ActorTemplate. Pushing is not done here.
+
+## Runtime conventions (what the supervisor and templates can rely on)
+
+* **User:** `dev`, uid/gid 1000, `/home/dev` (a `durableDir`, mounted over the image). The directory exists but is **empty** (no skel). The supervisor must create/chown it and seed dotfiles on first boot.
+* **Shell:** zsh is the login shell of `dev` and `root` (passwd) and the `useradd` default; sshd and Quark terminals start it (Quark takes `$SHELL`, unset in the image, then passwd). `/etc/zsh/workspace.zsh` (sourced from `/etc/zsh/zshrc` after `10-workspace.sh`, interactive TTY shells only) sets history, `dircolors` colors, Ubuntu's default aliases (`ll`, `la`, `l`, `--color=auto` for `ls`/`grep`), completion styles (Ubuntu's zshrc runs `compinit`), the starship prompt (`starship` from `mise.toml`, config `/etc/starship.toml`: workspace label from `/etc/machine-info`, path, git; a user's `~/.config/starship.toml` wins), and the apt `zsh-autosuggestions` and `zsh-syntax-highlighting` plugins. Nothing is cloned or built at runtime. The entrypoint creates `~/.zshrc` with a comment if it is missing (otherwise zsh opens its new-user menu); it runs after the defaults, so users override there. bash is still installed, with its old prompt.
+* **Nothing user-specific in `/home/dev` at build time.** System tools live in `/usr/local` and `/opt`.
+* **mise:** the image's tools are installed to `/opt/mise/installs` (build-time `MISE_DATA_DIR=/opt/mise`) and exposed at runtime via `MISE_SHARED_INSTALL_DIRS`. `MISE_DATA_DIR` is *not* set at runtime, so tools users add land in `~/.local/share/mise` and persist. Shims: `/opt/mise/shims` (image) and `~/.local/share/mise/shims` (user) are on `PATH`.
+* **Trust bundle:** `TRUST_BUNDLE_PATH` (default `/run/ate/egress-trust-bundle/trust-bundle.pem`, upstream's documented path; the ActorTemplate's `systemInfo` volume with `trustBundle` names `egress-mitm.ate.dev` + `system-roots.ate.dev` puts one file there holding the MITM CA and public roots, see `k8s/workspaces/`) feeds `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `GIT_SSL_CAINFO`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `AWS_CA_BUNDLE`. Change it with `--build-arg TRUST_BUNDLE_PATH=…` or override the env in the template. **Outside Substrate (e.g. `docker run` locally) the file does not exist and TLS clients fail**; mount a bundle (`-v /etc/ssl/certs/ca-certificates.crt:/run/ate/egress-trust-bundle/trust-bundle.pem:ro`) or `-e SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt …`.
+* **Git/GitHub:** `/etc/gitconfig` carries a placeholder `Authorization: Basic …` header for `https://github.com/` and rewrites SSH remotes to HTTPS; `GH_TOKEN=placeholder`. The egress gateway swaps in the user's GitHub App token (github-credential-provider); until the user connects GitHub, github.com answers 403.
+* **Kiro CLI (`kiro-cli`, agents):** the single binary from the pinned release zip (`KIRO_VERSION`, `KIRO_SHA256` from the stable channel's `index.json`). No credentials: each user runs `kiro-cli login` (`--license pro --use-device-flow` works headless) and the token stays in `/home/dev`; its traffic uses the open `tls_passthrough` rule. Billed to the user's Kiro subscription, not Bedrock. The entrypoint seeds the `quark8s` agent (`~/.kiro/agents/quark8s.json`) as `chat.defaultAgent` once: reads, writes, shell, web and MCP run without prompts; a `deny` rule list blocks destructive or hard-to-reverse commands (`rm` with any flag, force push, `git reset --hard`, `kubectl delete/apply`, `terraform apply`, `sudo`, ..., tested in `base/tests/test_kiro_agent.py`), which the user runs instead. Deny, not ask: Quark's full-access mode answers every Kiro permission request with allow, so an `ask` rule would not stop anything.
+* **Telemetry and updates.** The base image sets per-tool controls in the Containerfile, including the Claude Code opt-outs, `DO_NOT_TRACK`, Terraform Checkpoint, Pi, Trivy, frontend tools, Chrome DevTools MCP, and npm/gh update checks. `/etc/codex/config.toml` (no analytics, feedback or update check), `/etc/kiro/default-settings.json` (via `KIRO_DEFAULT_SETTINGS`: no telemetry or auto-update). The Codex and Kiro files are defaults a user can override. Quark sends no telemetry and does not update itself; it changes only with a new image (tools are updated through the daily image-bump workflow).
+* **Claude Code (`claude`):** installed from npm, auto-update and telemetry disabled. No credentials: each user runs `claude` once and signs in with their own account, and the token stays in `/home/dev`. Only the `bedrock-users` persona's template points it at Bedrock instead. `chrome-devtools` (headless, `--no-sandbox`, `--disable-dev-shm-usage`, isolated profile in `/tmp`) is **seeded into user scope** (`~/.claude.json`) once on first boot by `/usr/local/bin/workspace-entrypoint`, so users can add or remove MCP servers. No managed (exclusive) MCP config is installed.
+* **Bob (`bob`, agents):** `@ibm/bob` from npm (what bob.ibm.com's `bobshell.sh` runs), without its optional `@officecli/officecli` (it downloads a binary). `/etc/bob/policy.json` turns off auto-update, forces telemetry off and pins the gateway URL to `api.us-east.bob.ibm.com`. `BOB_API_KEY=placeholder`: egress swaps in the user's own key, saved on `/quark8s/settings` (`k8s/workspaces/egress-policy.yaml`). The entrypoint seeds `~/.bob/settings/settings.json` once: telemetry and the folder-trust prompt are off. Bob asks the user to accept its license on first launch.
+* **Codex (`codex`):** `@openai/codex` from npm (native binary via its per-platform optional dependency). No credentials: each user runs `codex login --device-auth` and signs in with their own account.
+* **Pi (`pi`, agents):** `@earendil-works/pi-coding-agent` from npm, installed with `--ignore-scripts` in its own layer. No credentials: each user runs `/login` inside `pi` and signs in with their own account. The entrypoint seeds `~/.pi/agent/settings.json` once with `cacheWarming: "off"`, because the default re-sends prompts for up to 30 min between runs. `PI_SKIP_VERSION_CHECK=1`, `PI_TELEMETRY=0`.
+* **`/versions.txt`:** `<name> <version>` per line, sorted, generated in the last layer by `workspace-versions` from what is installed (npm globals by package name, binaries' `--version`, the image semver and Ubuntu digest). Persona images run it again in their last layer, adding their mise tools (`mise:<tool> <version>`) and npm globals.
+* **Entrypoint:** `workspace-entrypoint` seeds user config, starts the pairing endpoint (:8081) and `quarkd serve` (web app and browser API on :8080 for the gateway, full API on loopback :7380 only), then waits as PID1. On SIGTERM (Substrate eviction) it does not exit: it records the time in `/tmp/workspace-sigterm`, served as `GET /eviction`, and workspace-gateway sync-suspends the actor.
+* **Postgres/Redis (backend-dev):** no cluster is pre-created. Example: `initdb -D /tmp/pg && pg_ctl -D /tmp/pg -o "-k /tmp" -l /tmp/pg.log start`; `redis-server --daemonize yes --dir /tmp`.
+* **Rust (base):** toolchain is read-only in `/opt/rustup`; `CARGO_HOME` is `~/.cargo`. `rustup toolchain install` of another version is not possible without overriding `RUSTUP_HOME`.
+* **Playwright (frontend-dev):** browsers are in read-only `/opt/playwright`. A project that pins a different Playwright version must use its own `PLAYWRIGHT_BROWSERS_PATH`.
+
+## Bumping versions
+
+1. **Base OS:** `crane digest ubuntu:24.04`, update `UBUNTU_IMAGE` in `base/Containerfile`.
+2. **Base tools:** edit the `ARG`s at the top of `base/Containerfile` (`NODE_VERSION`, `UV_VERSION`, `RUFF_VERSION`, `PRE_COMMIT_VERSION`, `JUST_VERSION`, `YQ_VERSION`, `GH_VERSION`, `MISE_VERSION`, `CLAUDE_CODE_VERSION`, `BOB_VERSION`, `CHROME_VERSION`, `CHROME_DEVTOOLS_MCP_VERSION`). Checksums are fetched from the upstream release at build time, so there is nothing to recompute. Latest versions: `npm view <pkg> version`, `gh api repos/<o>/<r>/releases/latest -q .tag_name`, Chrome for Testing: `curl -s https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json`.
+   **Quark:** built from source in the Containerfile's `quark-build` stage (`scripts/build-quark.sh`) from `QUARK_REPO` at `QUARK_REF` (a branch or tag, resolved at build time). The revision is recorded in `/opt/quark/COMMIT`. It installs `/opt/quark/bin/quarkd` and `/opt/quark/web`.
+3. **Toolchains:** edit `base/mise.toml` (every profile) or `<persona>/mise.toml` (`mise ls-remote <tool>` to list versions). `RUST_VERSION` is an `ARG` in `base/Containerfile`; Playwright and Postgres major are `ARG`s in the persona Containerfiles.
+4. Rebuild, run the smoke test, then publish by digest. A new digest means a new ActorTemplate version (keeping the same volumes and mounts).
+5. **Agents:** `just images-bump` (`scripts/image-bump-versions.py`) sets `CLAUDE_CODE_VERSION`, `BOB_VERSION`, `CODEX_VERSION` and `PI_VERSION` (npm `latest`) and `KIRO_VERSION`/`KIRO_SHA256` (Kiro's stable manifest), and raises the patch of `IMAGE_VERSION` on **every** run, even with no agent change (ECR tags are immutable; skipped versions are fine). Minor/major bumps of `IMAGE_VERSION` are by hand. `--check` only reports. Quark is whatever `QUARK_REF` points at when that image is built.
+
+## Smoke test
+
+`just images-base-test` (`scripts/image-build-test.py`) builds `workspace/base:<IMAGE_VERSION>` and
+`workspace/agents:<IMAGE_VERSION>`, checks that `quark`, `claude` and `codex` report the
+pinned versions in both images, and that Bob, Kiro and Pi are present only in agents, and that the other tools run; that `/versions.txt` lists the
+image version and the pinned agents (printed as a markdown table, appended to `$GITHUB_STEP_SUMMARY` when set); then
+starts the entrypoint and checks `quarkd serve` on :8080, a pairing credential and `/activity` (Quark's state, read by the
+gateway's idle suspend) from :8081, that SIGTERM leaves the container and quark running and shows on `/eviction`, the Bob, Kiro and Quark settings seeds, the chrome-devtools MCP seed in `~/.claude.json` and, in agents, the Pi seed. `--target base|agents` limits it to one
+image; `--no-build` tests existing tags.
+Publish with `just images-base-push` (`scripts/image-push.py`): it pushes `IMAGE_VERSION` of both and pins the digests
+in the persona templates (`TEMPLATES` in the script). If the tag already exists in ECR it warns and pins the existing digest instead of
+pushing, so bump first.

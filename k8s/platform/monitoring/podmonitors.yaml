@@ -1,0 +1,53 @@
+# Substrate metrics for kube-prometheus-stack (`just monitoring`, `just kind-monitoring`), shown on
+# /quark8s/admin/resources (services/workspace-gateway/resources.go).
+#
+# atelet is the only per-workspace source: ate_actor_stats_{memory_working_set_bytes,cpu_time_seconds_total}, one series
+# per template. quark8s's templates live in each user's atespace, so a series is one user and persona. cAdvisor can't
+# tell workspaces apart: it sees the worker pod that hosts up to 19 of them.
+#
+# No NetworkPolicy to add: Substrate's ate-system-observability admits port `prometheus` on every ate-system pod, and
+# Prometheus's egress rule covers scrape targets.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: atelet
+  namespace: monitoring
+spec:
+  namespaceSelector:
+    matchNames: [ate-system]
+  selector:
+    matchLabels:
+      app: atelet
+  podMetricsEndpoints:
+    - port: prometheus # 9090
+      interval: 30s # atelet samples its actors every minute
+      relabelings:
+        - sourceLabels: [__meta_kubernetes_pod_node_name]
+          targetLabel: node
+      metricRelabelings: # usage, snapshots and caches; the rest (Go runtime, gRPC histograms) isn't shown anywhere
+        - sourceLabels: [__name__]
+          action: keep
+          regex: ate_actor_stats_.*|ate_actor_(checkpoint|restore)_duration_seconds_(sum|count)|atelet_snapshot_.*|ate_filecache_size_bytes
+        - sourceLabels: [__name__]
+          action: drop
+          regex: .*_bucket
+---
+# Worker pool capacity and actor crashes come from ate-api-server.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: ate-api-server
+  namespace: monitoring
+spec:
+  namespaceSelector:
+    matchNames: [ate-system]
+  selector:
+    matchLabels:
+      app: ate-api-server
+  podMetricsEndpoints:
+    - port: prometheus # 9090
+      interval: 30s
+      metricRelabelings:
+        - sourceLabels: [__name__]
+          action: keep
+          regex: ate_workerpool_workers|ate_actor_crashes_total

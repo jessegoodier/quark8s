@@ -1,0 +1,22 @@
+# quark8s on the local kind cluster (scripts/kind.py, `just kind-up`), without GitHub: k8s/kind/github adds the dev
+# GitHub App and github-credential-provider on top of this. Render with --load-restrictor LoadRestrictionsNone (the
+# workspace templates live in k8s/workspaces). kind.py fills in WORKSPACE_GATEWAY_IMAGE and points the templates'
+# image at the copy in the local registry, as `just gateway-deploy` fills in the ECR names.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../platform/bedrock-finops-proxy/namespace.yaml # agent-system, with the ate.dev/api-access label
+  - ../../platform/workspace-gateway
+  - moto.yaml
+  - dev-sso.yaml
+  - networkpolicy.yaml
+  - workerpool.yaml
+patches:
+  - path: gateway-patch.yaml
+# kind.py adds the persona templates. Egress is without the credential rules that need github-credential-provider.
+configMapGenerator:
+  - name: workspace-gateway-manifests
+    namespace: agent-system
+    behavior: replace
+    files:
+      - egress-policy.yaml=egress-policy-passthrough.yaml

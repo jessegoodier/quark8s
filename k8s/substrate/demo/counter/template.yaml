@@ -1,0 +1,33 @@
+# Counter demo ActorTemplate (protojson form for `kubectl ate create actor-template -f`),
+# from upstream demos/counter/counter-template.yaml.tmpl at v1.0.0 without the external-volume lines.
+# Image: upstream's demos/counter built with `go build` + distroless/static (root; the demo writes /random-content-file at /) and pushed to
+# ECR substrate-demo/counter (not a released image; repo created outside Terraform).
+metadata:
+  atespace: ate-demo-counter
+  name: counter
+workerSelector:
+  matchLabels:
+    workload: counter
+containers:
+- name: counter
+  image: QUARK8S_ECR_REGISTRY/substrate-demo/counter@sha256:9a8768590b1e3162923b9551ad612dc2e8e0d0355f91676cfbcb44198e02cdda
+  command:
+  - /ko-app/counter
+  - --extra-port=9090
+  - --tcp-port=9091
+  wakeupProbe:
+    httpGet:
+      path: /readyz
+      port: 80
+  volumeMounts:
+  - name: data
+    mountPath: /home/counter
+resources:
+  limits:
+    cpuMillicores: 1000
+    memoryBytes: 536870912
+snapshotConfig:
+  preferredFidelity: SNAPSHOT_FIDELITY_MEMORY
+volumes:
+- name: data
+  durableDir: {}

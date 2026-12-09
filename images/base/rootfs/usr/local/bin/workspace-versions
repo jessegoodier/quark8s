@@ -1,0 +1,54 @@
+#!/bin/bash
+# Write /versions.txt: one "<name> <version>" line per tool in the image, sorted, read from what is installed (not
+# from the Containerfile ARGs). The base image runs it in its last layer; persona images run it again (as root) in
+# theirs, which adds their mise tools and npm globals. Image and Ubuntu lines come from IMAGE_VERSION and
+# UBUNTU_IMAGE when set, otherwise they are kept from the existing file.
+set -euo pipefail
+out=/versions.txt
+# Some tools write state even for --version (gh a device-id, mise its state dir): keep it out of the image.
+HOME=$(mktemp -d)
+export HOME
+trap 'rm -rf "$HOME"' EXIT
+
+# keep <name>: the value of an existing line, so persona rebuilds keep the base's image/ubuntu lines.
+keep() { [ -r "$out" ] && awk -v n="$1" '$1 == n { print $2 }' "$out" || true; }
+# ver <name> <cmd...>: the first dotted number the command prints, or "unknown" (e.g. a Go binary that crashes
+# under amd64 emulation on an arm64 Mac).
+ver() {
+  local name=$1 v
+  shift
+  v=$("$@" 2>/dev/null | grep -oE '[0-9]+(\.[0-9]+)+' | head -n1) || true
+  printf '%s %s\n' "$name" "${v:-unknown}"
+}
+
+tmp=$(mktemp)
+{
+  printf 'image %s\n' "${IMAGE_VERSION:-$(keep image)}"
+  printf 'ubuntu %s\n' "${UBUNTU_IMAGE:-$(keep ubuntu)}"
+  # npm globals carry the agents: @anthropic-ai/claude-code, @ibm/bob, @openai/codex, @earendil-works/pi-coding-agent.
+  npm ls -g --depth=0 --json 2>/dev/null | jq -r '.dependencies | to_entries[] | "\(.key) \(.value.version)"'
+  ver node node --version
+  ver quarkd quarkd --version
+  # /opt/quark/COMMIT is "<sha> <ref> <repo>": the source quarkd was built from.
+  printf 'quarkd-commit %s\n' "$(awk '{ print $1 }' /opt/quark/COMMIT 2>/dev/null | grep . || echo unknown)"
+  if command -v kiro-cli >/dev/null; then
+    ver kiro-cli kiro-cli --version
+  fi
+  ver uv uv --version
+  ver ruff ruff --version
+  ver pre-commit pre-commit --version
+  ver just just --version
+  ver yq yq --version
+  ver gh gh --version
+  ver mise mise --version
+  ver git git --version
+  ver python3 python3 --version
+  ver rustc rustc --version
+  ver chrome /opt/chrome/chrome-linux64/chrome --headless --no-sandbox --version
+  # Shared mise installs (personas): /opt/mise/installs/<tool>/<version>; symlinked aliases are skipped.
+  if [ -d /opt/mise/installs ]; then
+    find /opt/mise/installs -mindepth 2 -maxdepth 2 -type d -printf 'mise:%P\n' | tr / ' '
+  fi
+} | LC_ALL=C sort -u >"$tmp"
+install -m 0644 -o root -g root "$tmp" "$out"
+rm -f "$tmp"

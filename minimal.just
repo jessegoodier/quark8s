@@ -1,0 +1,42 @@
+# The minimal environment has its own Terraform state and kube context.
+minimal_tf_dir := "infra/terraform/envs/eks-quark8s-min-1"
+minimal_cluster := "eks-quark8s-min-1"
+
+# Initialize the dedicated state key after the shared state bucket has been bootstrapped.
+[doc("Initialize the minimal AWS Terraform environment.")]
+minimal-init *flags: _aws-login
+    #!/usr/bin/env bash
+    set -euo pipefail
+    bucket=$(just _tf-state-bucket)
+    terraform -chdir={{minimal_tf_dir}} init -input=false -backend-config="bucket=$bucket" {{flags}}
+
+[doc("Plan minimal AWS with a dedicated tfvars file.")]
+minimal-plan vars: minimal-init
+    terraform -chdir={{minimal_tf_dir}} plan -var-file={{quote(absolute_path(vars))}} -out=tfplan
+
+[doc("Provision and deploy minimal AWS. Pass an age-encrypted bootstrap file on first use.")]
+minimal-up vars bootstrap="": (minimal-plan vars)
+    terraform -chdir={{minimal_tf_dir}} apply tfplan
+    just tf_dir={{minimal_tf_dir}} cluster={{minimal_cluster}} kubeconfig verify-k8s-apis
+    scripts/minimal_aws.py deploy --install {{if bootstrap == "" { "" } else { "--bootstrap " + quote(bootstrap) } }}
+    just tf_dir={{minimal_tf_dir}} cluster={{minimal_cluster}} edge
+    just minimal-plan {{quote(vars)}}
+    terraform -chdir={{minimal_tf_dir}} apply tfplan
+    scripts/minimal_aws.py sso
+
+[doc("Publish and deploy updated platform and workspace images to minimal AWS.")]
+minimal-deploy:
+    scripts/minimal_aws.py deploy
+    scripts/minimal_aws.py sso
+
+[doc("Build and publish minimal AWS images with the selected registry.")]
+minimal-publish registry namespace *options:
+    scripts/minimal_aws.py publish {{quote(registry)}} {{quote(namespace)}} {{options}}
+
+[doc("Reapply the network policies for the minimal AWS environment.")]
+minimal-netpol:
+    scripts/minimal_aws.py netpol
+
+[doc("Probe the minimal AWS network policy using the installed services.")]
+minimal-netpol-probe *options:
+    scripts/netpol-probe.py --context {{minimal_cluster}} --minimal {{options}}

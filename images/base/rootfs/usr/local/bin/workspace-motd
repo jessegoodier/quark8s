@@ -1,0 +1,71 @@
+#!/bin/bash
+# Login banner for interactive shells (sourced once per terminal from /etc/profile.d/10-workspace.sh). Bash, not
+# Python: it runs on every new terminal and must be quick under gVisor. `touch ~/.hushlogin` turns it off.
+# Every probe is best effort: a missing file prints "?" or skips the line, never an error.
+set -uo pipefail
+[ -e "$HOME/.hushlogin" ] && exit 0
+
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+  B=$'\e[1m' D=$'\e[2m' C=$'\e[36m' G=$'\e[32m' Y=$'\e[33m' R=$'\e[0m'
+else
+  B='' D='' C='' G='' Y='' R=''
+fi
+
+# info <key>: a value from /etc/machine-info (workspace-gateway writes it through workspace-pairing).
+info() { sed -n "s/^$1=//p" /etc/machine-info 2>/dev/null | head -n1; }
+# ver <name>: the version /versions.txt records for name.
+ver() { awk -v n="$1" '$1 == n { print $2 }' /versions.txt 2>/dev/null; }
+# gib <KiB>: one decimal GiB.
+gib() { awk -v k="$1" 'BEGIN { printf "%.1f GiB", k / 1048576 }'; }
+row() { printf '  %s%-9s%s %s\n' "$D" "$1" "$R" "$2"; }
+
+label=$(info PRETTY_HOSTNAME)
+github=$(info QUARK8S_GITHUB)
+who=$github; [[ -z "$who" && "$label" == *@* ]] && who=${label%%@*}
+
+# Home disk use: du over a big home is slow, so show the cached number and refresh it in the background hourly.
+cache="$HOME/.cache/workspace/home-du"
+if [ -z "$(find "$cache" -mmin -60 2>/dev/null)" ]; then
+  mkdir -p "$(dirname "$cache")"
+  (du -skx "$HOME" 2>/dev/null | awk '{ print $1 }' >"$cache.tmp" && mv "$cache.tmp" "$cache") >/dev/null 2>&1 &
+fi
+disk="measuring..."
+if read -r kib 2>/dev/null <"$cache" && [ -n "$kib" ]; then
+  disk="$(gib "$kib") of 20 GiB"
+  [ "$kib" -gt $((16 * 1048576)) ] && disk="$Y$disk (over 80%)$R"
+fi
+
+# Memory: the cgroup limit when there is one, else what the sandbox kernel reports.
+mem_max=$(cat /sys/fs/cgroup/memory.max 2>/dev/null)
+mem_cur=$(cat /sys/fs/cgroup/memory.current 2>/dev/null)
+if [[ "$mem_max" =~ ^[0-9]+$ && "$mem_cur" =~ ^[0-9]+$ ]]; then
+  mem="$(gib $((mem_cur / 1024))) of $(gib $((mem_max / 1024)))"
+else
+  mem=$(awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { a = $2 }
+    END { if (t) printf "%.1f GiB of %.1f GiB", (t - a) / 1048576, t / 1048576; else print "?" }' /proc/meminfo 2>/dev/null)
+fi
+up=$(awk '{ s = int($1); d = int(s / 86400); h = int(s % 86400 / 3600); m = int(s % 3600 / 60)
+  if (d) printf "%dd %dh", d, h; else if (h) printf "%dh %dm", h, m; else printf "%dm", m }' /proc/uptime 2>/dev/null)
+
+if [ -n "$github" ]; then
+  gh_status="${G}connected as $github$R"
+else
+  gh_status="${Y}not connected$R ${D}(Connect GitHub on the workspace page)$R"
+fi
+git_email=$(git config --global user.email 2>/dev/null)
+if [ -n "$git_email" ]; then git_status="${G}$(git config --global user.name) <$git_email>$R"; else git_status="${Y}no identity set$R"; fi
+
+printf '\n  %sWelcome to your quark8s workspace, %s%s%s\n' "$B" "$C" "${who:-$USER}" "$R"
+[ -n "$label" ] && printf '  %s%s%s\n' "$D" "$label" "$R"
+echo
+row image "$(ver image)  ${D}quarkd$R $(ver quarkd)"
+pi=$(ver @earendil-works/pi-coding-agent) # only in the agents image
+bob=$(ver @ibm/bob)
+kiro=$(ver kiro-cli)
+row agents "${D}claude$R $(ver @anthropic-ai/claude-code)  ${D}codex$R $(ver @openai/codex)${pi:+  ${D}pi$R $pi}${bob:+  ${D}bob$R $bob}${kiro:+  ${D}kiro$R $kiro}"
+row cpu "$(nproc 2>/dev/null || echo '?') cores  ${D}memory$R ${mem:-?}  ${D}up$R ${up:-?}"
+row home "$disk"
+row github "$gh_status"
+row git "$git_status"
+echo
+printf '  %sOnly ~ is kept when the workspace is upgraded or rebuilt. touch ~/.hushlogin hides this.%s\n\n' "$D" "$R"

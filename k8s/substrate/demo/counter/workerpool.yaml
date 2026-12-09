@@ -1,0 +1,31 @@
+# Counter demo WorkerPool, adapted from upstream demos/counter/counter.yaml.tmpl at v1.0.0:
+# image by ECR digest (no ko), pinned to the tainted gVisor node group. The controller adds the
+# ate.dev/sandboxClass toleration itself; the nodeSelector keeps workers off the system nodes.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ate-demo-counter
+---
+apiVersion: ate.dev/v1
+kind: WorkerPool
+metadata:
+  name: counter
+  namespace: ate-demo-counter
+  labels:
+    workload: counter
+spec:
+  replicas: 3
+  # substrate/ateworker-gvisor:v1.0.0
+  workerImage: QUARK8S_ECR_REGISTRY/substrate/ateworker-gvisor@sha256:f8987236c6256f58c4b2625e543b43f4ae4bdded6ee6821c03d966effb7c0f17
+  sandboxClasses:
+  - name: gvisor
+  template:
+    nodeSelector:
+      ate.dev/sandboxClass: gvisor
+    resources:
+      limits:
+        cpu: "1"
+        memory: 1Gi
+      requests:
+        cpu: 250m
+        memory: 1Gi

@@ -1,0 +1,150 @@
+diff --git i/cmd/ate-setup/internal/config/config.go w/cmd/ate-setup/internal/config/config.go
+index 30bcd18a..3e2cb52a 100644
+--- i/cmd/ate-setup/internal/config/config.go
++++ w/cmd/ate-setup/internal/config/config.go
+@@ -89,6 +89,10 @@ type Config struct {
+ 	// Kind selects the local Kind install profile (ATE_INSTALL_KIND).
+ 	Kind bool
+ 
++	// AWS selects the EKS install profile (ATE_INSTALL_AWS): the aws overlay,
++	// S3 snapshots, and no GCS transfer service account.
++	AWS bool
++
+ 	// Namespace is the namespace the control plane is installed into, from
+ 	// ATE_NAMESPACE. It defaults to the canonical installdefaults.SystemNamespace,
+ 	// so an install that does not set it is unaffected. The checked-in manifests
+@@ -306,7 +310,7 @@ func (c *Config) TransferServiceAccount() string {
+ // exchange impersonates the account and refuses to start without one.
+ // ate-setup installs GCS everywhere but kind, which uses S3.
+ func (c *Config) RequireTransferServiceAccount() error {
+-	if c.Kind {
++	if c.Kind || c.AWS {
+ 		return nil
+ 	}
+ 	if c.TransferGSAName == "" {
+diff --git i/cmd/ate-setup/internal/config/load.go w/cmd/ate-setup/internal/config/load.go
+index c9410fab..365f68b4 100644
+--- i/cmd/ate-setup/internal/config/load.go
++++ w/cmd/ate-setup/internal/config/load.go
+@@ -215,6 +215,7 @@ func buildConfig(root string, env map[string]string, r *Resolved) (*Config, erro
+ 	cfg := &Config{
+ 		Root:              root,
+ 		Kind:              r.Bool("kindCluster.enabled"),
++		AWS:               r.Bool("aws.enabled"),
+ 		Namespace:         r.String("namespace"),
+ 		Kubeconfig:        kubeconfig,
+ 		Context:           r.String("context"),
+@@ -394,6 +395,17 @@ func validateResolved(cfg *Config, r *Resolved) error {
+ 		return &InvalidError{Value: dataplane, Want: RouterEnvoy + " or " + RouterAgentgateway}
+ 	}
+ 
++	if cfg.AWS {
++		aws, _ := r.Value("aws.enabled")
++		kind, _ := r.Value(kindEnabledKey)
++		switch {
++		case cfg.Kind:
++			return &ConflictError{A: aws, B: kind, Why: "the aws and kind install profiles are mutually exclusive"}
++		case cfg.Router != RouterEnvoy:
++			return &ConflictError{A: aws, B: dataplane, Why: "the aws overlay supports only the envoy dataplane"}
++		}
++	}
++
+ 	if ipType, _ := r.Value("ateapi.postgres.cloudsql.ipType"); ipType.Raw != "" {
+ 		switch ipType.Raw {
+ 		case CloudSQLIPTypePrivate, CloudSQLIPTypePublic, CloudSQLIPTypePSC:
+diff --git i/cmd/ate-setup/internal/config/setting.go w/cmd/ate-setup/internal/config/setting.go
+index cb3dfd15..2fcfc03e 100644
+--- i/cmd/ate-setup/internal/config/setting.go
++++ w/cmd/ate-setup/internal/config/setting.go
+@@ -78,6 +78,10 @@ var Registry = []Setting{
+ 		Key: "kindCluster.enabled", Env: "ATE_INSTALL_KIND", Flag: "kind", Kind: KindBool, Default: "false",
+ 		Usage: "Target a local Kind cluster: kind overlays, the local registry, and host-architecture builds",
+ 	},
++	{
++		Key: "aws.enabled", Env: "ATE_INSTALL_AWS", Flag: "aws", Kind: KindBool, Default: "false",
++		Usage: "Target EKS: the aws overlay (S3 snapshots on the objectstore-plugin sidecars, EKS credential-provider paths, no GKE-only objects) and no GCS transfer service account",
++	},
+ 	{
+ 		Key: "kindCluster.name", Env: "KIND_CLUSTER_NAME", Flag: "kind-cluster-name", Kind: KindString, Default: "kind",
+ 		Usage: "Name of the Kind cluster to target",
+diff --git i/cmd/ate-setup/internal/steps/deploy.go w/cmd/ate-setup/internal/steps/deploy.go
+index b1f9c4fe..c98e27d3 100644
+--- i/cmd/ate-setup/internal/steps/deploy.go
++++ w/cmd/ate-setup/internal/steps/deploy.go
+@@ -372,6 +372,9 @@ func (e *Env) DeployAteAPIServer(ctx context.Context) error {
+ 
+ // apiServerManifestPath is the ate-api-server manifest for the environment.
+ func (e *Env) apiServerManifestPath() string {
++	if e.Cfg.AWS {
++		return e.Cfg.Manifest("aws", "ate-api-server")
++	}
+ 	if e.Cfg.Kind {
+ 		return e.Cfg.Manifest("kind", "ate-api-server")
+ 	}
+@@ -542,6 +545,9 @@ func (e *Env) DeployAtelet(ctx context.Context) error {
+ 
+ // ateletManifestPath is the atelet manifest for the environment.
+ func (e *Env) ateletManifestPath() string {
++	if e.Cfg.AWS {
++		return e.Cfg.Manifest("aws", "atelet")
++	}
+ 	if e.Cfg.Kind {
+ 		return e.Cfg.Manifest("kind", "atelet")
+ 	}
+diff --git i/cmd/ate-setup/internal/steps/overlay.go w/cmd/ate-setup/internal/steps/overlay.go
+index 2fbaf8ca..7ddb7cb0 100644
+--- i/cmd/ate-setup/internal/steps/overlay.go
++++ w/cmd/ate-setup/internal/steps/overlay.go
+@@ -87,6 +87,9 @@ func (e *Env) components() []string {
+ // steps.
+ func SystemOverlay(cfg *config.Config) string {
+ 	switch {
++	case cfg.AWS:
++		// The aws overlay is envoy-only; Load rejects aws with agentgateway.
++		return installDir + "/aws"
+ 	case cfg.Router == config.RouterAgentgateway && cfg.Kind:
+ 		return installDir + "/kind-agentgateway"
+ 	case cfg.Router == config.RouterAgentgateway:
+@@ -591,6 +594,9 @@ func (e *Env) applyAtenetEgress(ctx context.Context, providers []config.Credenti
+ // right copy themselves: applying the base file on a kind cluster would
+ // overwrite it with the GKE endpoint and break telemetry everywhere at once.
+ func (e *Env) otelConfigPath() string {
++	if e.Cfg.AWS {
++		return e.Cfg.Manifest("aws", "ate-otel-config.yaml")
++	}
+ 	if e.Cfg.Kind {
+ 		return e.Cfg.Manifest("kind", "ate-otel-config.yaml")
+ 	}
+diff --git i/cmd/ate-setup/internal/steps/overlay_test.go w/cmd/ate-setup/internal/steps/overlay_test.go
+index ab735825..aed664ce 100644
+--- i/cmd/ate-setup/internal/steps/overlay_test.go
++++ w/cmd/ate-setup/internal/steps/overlay_test.go
+@@ -363,6 +363,28 @@ func TestSystemOverlayDefaultIsBase(t *testing.T) {
+ 	}
+ }
+ 
++// The AWS profile renders its own overlay, and the single-component redeploys
++// follow it, so `deploy atelet` cannot revert the S3 backend to the GKE manifests.
++func TestAWSProfileSelectsAWSManifests(t *testing.T) {
++	cfg := &config.Config{AWS: true, Router: config.RouterEnvoy, Root: "/r"}
++	if got := SystemOverlay(cfg); got != installDir+"/aws" {
++		t.Errorf("SystemOverlay(aws) = %q, want %s/aws", got, installDir)
++	}
++	e := &Env{Cfg: cfg}
++	for name, got := range map[string]string{
++		"apiserver": e.apiServerManifestPath(),
++		"atelet":    e.ateletManifestPath(),
++		"otel":      e.otelConfigPath(),
++	} {
++		if !strings.Contains(got, "/ate-install/aws/") {
++			t.Errorf("%s manifest path %q is not under ate-install/aws", name, got)
++		}
++	}
++	if err := cfg.RequireTransferServiceAccount(); err != nil {
++		t.Errorf("RequireTransferServiceAccount() on aws = %v, want nil (S3 has no transfer service account)", err)
++	}
++}
++
+ // pinnedWorkloads returns the Deployment and StatefulSet names in a rendered
+ // manifest that carry the cordon-system-infra-components node pinning, mapped
+ // to the pool each one selects, and every workload name seen. Only the shared

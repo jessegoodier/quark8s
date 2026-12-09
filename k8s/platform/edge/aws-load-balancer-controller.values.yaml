@@ -1,0 +1,6 @@
+# helm: eks/aws-load-balancer-controller (version pinned in edge.just). clusterName/region/vpcId set by edge.just.
+# No nodeSelector: the gVisor workers are tainted, so this lands on the system nodes.
+serviceAccount:
+  create: true
+  name: aws-load-balancer-controller # Pod Identity association in infra/terraform/envs/eks-quark8s-1/edge.tf
+replicaCount: 2

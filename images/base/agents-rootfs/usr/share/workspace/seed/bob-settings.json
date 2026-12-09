@@ -1,0 +1,4 @@
+{
+  "telemetry": { "enabled": false },
+  "security": { "folderTrust": { "enabled": false } }
+}

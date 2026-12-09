@@ -1,0 +1,17 @@
+# Landing page. Apply with `just website-deploy`.
+# Static files in public/ become a ConfigMap served by unprivileged nginx; a content change rolls the pods (hashed name).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: website
+resources:
+  - k8s/namespace.yaml
+  - k8s/deployment.yaml
+  - k8s/service.yaml
+  - k8s/networkpolicy.yaml
+  - k8s/httproute.yaml
+configMapGenerator:
+  - name: website-content
+    files:
+      - public/index.html
+      - public/hero.svg
+      - public/favicon.svg

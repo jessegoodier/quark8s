@@ -1,0 +1,93 @@
+# Envoy Gateway edge (Gateway API). AWS LBC turns the Envoy Service into an internet-facing NLB:
+#   :443 TLS (ACM *.quark8s + quark8s apex, terminated on the NLB) -> TLS again to Envoy listener "https"
+#        (self-signed Secret edge-backend-tls from `just edge`; the NLB doesn't verify target certificates, and the
+#        NLB hop isn't covered by Nitro's in-VPC encryption, so this is what encrypts it)
+#   :80  TCP                                      -> Envoy listener "http" (redirect to https only)
+# Open to the internet (every platform route goes through corporate SSO via oauth2-proxy, except the public static
+# landing page on quark8s.example.com; no WAF yet, see ROADMAP.md). EDGE_ACM_CERT_ARN is filled in by `just edge`.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: edge
+  namespace: envoy-gateway-system
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyDeployment:
+        replicas: 2
+      envoyService:
+        type: LoadBalancer
+        loadBalancerClass: service.k8s.aws/nlb
+        annotations:
+          service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+          service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip
+          service.beta.kubernetes.io/aws-load-balancer-ssl-cert: EDGE_ACM_CERT_ARN
+          service.beta.kubernetes.io/aws-load-balancer-ssl-ports: "443"
+          service.beta.kubernetes.io/aws-load-balancer-backend-protocol: ssl
+          service.beta.kubernetes.io/aws-load-balancer-ssl-negotiation-policy: ELBSecurityPolicy-TLS13-1-2-2021-06
+          service.beta.kubernetes.io/aws-load-balancer-cross-zone-load-balancing-enabled: "true"
+          # Terraform (edge.tf) finds the NLB by this tag to create the DNS record.
+          service.beta.kubernetes.io/aws-load-balancer-additional-resource-tags: agent-platform/edge=eks-quark8s-1
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: envoy
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: edge
+  namespace: envoy-gateway-system
+spec:
+  gatewayClassName: envoy
+  infrastructure:
+    parametersRef:
+      group: gateway.envoyproxy.io
+      kind: EnvoyProxy
+      name: edge
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces:
+          from: Same
+    # Re-encrypts the NLB hop: browsers see the NLB's ACM certificate, never this one.
+    # Only these namespaces may publish routes on the internet: an HTTPRoute anywhere else would bypass oauth2-proxy.
+    # Adding a namespace here makes its routes public; give it its own auth and add it to the edge-proxy egress
+    # allow-list (k8s/platform/network-policy/envoy-gateway.yaml).
+    - name: https
+      protocol: HTTPS
+      port: 443
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: edge-backend-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values: [oauth2-proxy, agent-system, website]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: redirect-to-https
+  namespace: envoy-gateway-system
+spec:
+  parentRefs:
+    - name: edge
+      sectionName: http
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301

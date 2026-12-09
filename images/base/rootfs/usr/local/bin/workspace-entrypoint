@@ -1,0 +1,115 @@
+#!/bin/bash
+# Workspace PID1 entrypoint: seed user-scope config (Claude MCP, Bob, Pi, Kiro) into the
+# (initially empty) durableDir, start the pairing endpoint and quarkd serve, then wait without exiting on SIGTERM (eviction,
+# below). Seeding runs once (marker file),
+# so users can later remove or change the chrome-devtools MCP server. Claude Code and Pi are seeded only where they are
+# installed (Pi: the agents image), so moving a workspace to an image that has them later still seeds them.
+# Uses jq, not `claude mcp ...`, which health-checks servers and can hang at boot.
+set -euo pipefail
+seed=/usr/share/workspace/seed
+marker="$HOME/.local/state/workspace/seeded-claude-mcp"
+if [ ! -e "$marker" ] && command -v claude >/dev/null; then
+  mkdir -p "$(dirname "$marker")"
+  cfg="$HOME/.claude.json"
+  [ -s "$cfg" ] || echo '{}' >"$cfg"
+  tmp="$(mktemp "$cfg.XXXXXX")"
+  jq --slurpfile seed "$seed/claude-mcp.json" \
+    '.mcpServers = ($seed[0].mcpServers + (.mcpServers // {}))' "$cfg" >"$tmp"
+  mv "$tmp" "$cfg"
+  touch "$marker"
+fi
+# Seed Bob's settings where installed. Users accept its license at first launch.
+marker="$HOME/.local/state/workspace/seeded-bob-settings"
+if [ ! -e "$marker" ] && [ -f "$seed/bob-settings.json" ]; then
+  cfg="$HOME/.bob/settings/settings.json"
+  mkdir -p "$(dirname "$cfg")" "$(dirname "$marker")"
+  [ -s "$cfg" ] || echo '{}' >"$cfg"
+  tmp="$(mktemp "$cfg.XXXXXX")"
+  jq --slurpfile seed "$seed/bob-settings.json" '$seed[0] * .' "$cfg" >"$tmp"
+  mv "$tmp" "$cfg"
+  touch "$marker"
+fi
+# Pi: cache warming off, once (users can change it later): it re-sends prompts between runs, which costs money.
+marker="$HOME/.local/state/workspace/seeded-pi-settings"
+if [ ! -e "$marker" ] && [ -f "$seed/pi-settings.json" ]; then
+  cfg="$HOME/.pi/agent/settings.json"
+  mkdir -p "$(dirname "$cfg")" "$(dirname "$marker")"
+  [ -s "$cfg" ] || echo '{}' >"$cfg"
+  tmp="$(mktemp "$cfg.XXXXXX")"
+  jq --slurpfile seed "$seed/pi-settings.json" '$seed[0] * .' "$cfg" >"$tmp"
+  mv "$tmp" "$cfg"
+  touch "$marker"
+fi
+# Kiro: the `quark8s` agent as the default, once (users can change it later). It allows reads, writes, shell, web
+# and MCP without prompts and denies destructive or hard-to-reverse commands (rm with flags, force push, kubectl
+# delete, terraform apply, ...): deny, not ask, because Quark's full-access mode answers every ask with allow.
+# An existing ~/.kiro/agents/quark8s.json is left alone.
+marker="$HOME/.local/state/workspace/seeded-kiro"
+if [ ! -e "$marker" ] && [ -f "$seed/kiro-cli.json" ]; then
+  mkdir -p "$HOME/.kiro/agents" "$HOME/.kiro/settings" "$(dirname "$marker")"
+  [ -e "$HOME/.kiro/agents/quark8s.json" ] || cp "$seed/kiro-agent-quark8s.json" "$HOME/.kiro/agents/quark8s.json"
+  cfg="$HOME/.kiro/settings/cli.json"
+  [ -s "$cfg" ] || echo '{}' >"$cfg"
+  tmp="$(mktemp "$cfg.XXXXXX")"
+  jq --slurpfile seed "$seed/kiro-cli.json" '$seed[0] * .' "$cfg" >"$tmp"
+  mv "$tmp" "$cfg"
+  touch "$marker"
+fi
+# Kiro's user settings override the image default. Apply the telemetry opt-out once to durable workspaces.
+marker="$HOME/.local/state/workspace/kiro-telemetry-disabled"
+cfg="$HOME/.kiro/settings/cli.json"
+if [ ! -e "$marker" ] && command -v kiro-cli >/dev/null && [ -s "$cfg" ]; then
+  tmp="$(mktemp "$cfg.XXXXXX")"
+  if jq -e '."telemetry.enabled" = false' "$cfg" >"$tmp"; then
+    mv "$tmp" "$cfg"
+    touch "$marker"
+  else
+    rm -f "$tmp"
+    echo "Could not apply the Kiro telemetry opt-out to $cfg" >&2
+  fi
+fi
+# zsh (the login shell): without any ~/.z* startup file, zsh opens its zsh-newuser-install menu. The defaults live
+# in /etc/zsh/workspace.zsh; this file is the user's place for changes. Never overwrites an existing one.
+[ -e "$HOME/.zshrc" ] || printf '%s\n' \
+  '# Your zsh settings. Runs after the workspace defaults in /etc/zsh/workspace.zsh, so anything here overrides them.' \
+  '# Prompt: copy /etc/starship.toml to ~/.config/starship.toml and edit it.' >"$HOME/.zshrc"
+# Default label until workspace-gateway posts /host-label: the shell prompt reads it, and the kernel hostname
+# (Substrate's fixed "actor") is not settable by UID 1000.
+info="$HOME/.local/state/workspace/machine-info"
+[ -e "$info" ] || { mkdir -p "$(dirname "$info")" && echo "PRETTY_HOSTNAME=quark8s" >"$info"; }
+# Persistent SSH host keys in durableDir so SSH clients keep a stable host identity across cold boots.
+ssh_dir="$HOME/.local/state/workspace/ssh"
+mkdir -p "$ssh_dir"
+chmod 0700 "$ssh_dir"
+[ -s "$ssh_dir/ssh_host_ed25519_key" ] || ssh-keygen -q -t ed25519 -N "" -f "$ssh_dir/ssh_host_ed25519_key"
+[ -s "$ssh_dir/ssh_host_rsa_key" ] || ssh-keygen -q -t rsa -b 3072 -N "" -f "$ssh_dir/ssh_host_rsa_key"
+chmod 0600 "$ssh_dir/ssh_host_ed25519_key" "$ssh_dir/ssh_host_rsa_key"
+# Eviction (Substrate docs/reference/api-guide.md "Eviction"): a worker going away sends SIGTERM to this process only,
+# and the actor has 30 minutes to be suspended, or it is killed and loses everything since its last snapshot. A process
+# that has exited can't be suspended, so this shell neither exits nor passes the signal on: it records the time in
+# SIGTERM_FILE, which workspace-pairing serves as GET /eviction, and workspace-gateway (idle.go) polls that and
+# sync-suspends the actor. /tmp is tmpfs: a memory snapshot keeps the file (the gateway remembers the time it handled),
+# a cold boot drops it. Set before the children start; they get the default handler back.
+SIGTERM_FILE=/tmp/workspace-sigterm
+export SIGTERM_FILE
+trap 'date +%s >"$SIGTERM_FILE.tmp" && mv -f "$SIGTERM_FILE.tmp" "$SIGTERM_FILE"' TERM
+# Unprivileged sshd on :2222 for SSH access (reached through the SSH gateway).
+if [ -x /usr/sbin/sshd ]; then
+  /usr/sbin/sshd -D -e -f /etc/ssh/sshd_config.workspace \
+    -h "$ssh_dir/ssh_host_ed25519_key" \
+    -h "$ssh_dir/ssh_host_rsa_key" &
+fi
+# Pairing endpoint for workspace-gateway on :8081.
+/usr/local/bin/workspace-pairing &
+# Quark: API, workers and terminals on loopback :7380; the web app and browser API on :8080 for workspace-gateway, which
+# authenticates every request first (oauth2-proxy). Its state is ~/.quark, on the durable home. Setup's "Connect GitHub"
+# links to the gateway's GitHub step; the image has no web editor, so "Open in editor" is hidden (empty template).
+quarkd serve --hosted-listen 0.0.0.0:8080 --web-dir /opt/quark/web \
+  --github-connect-url '/quark8s/settings#github' --editor-url= "$@" &
+quark=$!
+set +e
+while :; do
+  wait "$quark"
+  rc=$?
+  kill -0 "$quark" 2>/dev/null || exit "$rc" # quark exited: so does the actor, as before. Else the trap interrupted wait.
+done

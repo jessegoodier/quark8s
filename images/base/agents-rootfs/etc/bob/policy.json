@@ -1,0 +1,5 @@
+{
+  "UpdateMode": "none",
+  "GatewayUrl": "https://api.us-east.bob.ibm.com",
+  "EnableTelemetry": false
+}

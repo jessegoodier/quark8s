@@ -1,0 +1,18 @@
+# k8s/kind/base plus the GitHub App (`just kind-github-app` registers it; scripts/kind.py copies its client id and
+# secret into moto as agent-platform/github-app): GitHub connect on the gateway, and github-credential-provider so
+# atenet-egress injects the user's token on github.com / api.github.com and the Bob key (the real
+# k8s/workspaces/egress-policy.yaml). kind.py fills in GITHUB_PROVIDER_IMAGE.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../base
+  - ../../platform/github-credential-provider
+patches:
+  - path: gateway-patch.yaml
+  - path: provider-patch.yaml
+configMapGenerator:
+  - name: workspace-gateway-manifests
+    namespace: agent-system
+    behavior: merge
+    files:
+      - ../../workspaces/egress-policy.yaml

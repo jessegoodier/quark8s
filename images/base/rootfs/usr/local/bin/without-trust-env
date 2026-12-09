@@ -1,0 +1,6 @@
+#!/bin/sh
+# Run a command with the egress-MITM trust-bundle variables unset, so it falls
+# back to the system CA store. Used by persona builds, where the bundle path
+# (set in the base ENV for runtime) does not exist.
+unset SSL_CERT_FILE NODE_EXTRA_CA_CERTS GIT_SSL_CAINFO REQUESTS_CA_BUNDLE CURL_CA_BUNDLE AWS_CA_BUNDLE
+exec "$@"

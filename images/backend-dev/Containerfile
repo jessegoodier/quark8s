@@ -1,0 +1,35 @@
+# syntax=docker/dockerfile:1.7
+# backend-dev persona: base (which has Go, Rust, Java, Maven, protoc, buf) + Gradle/grpcurl (mise),
+# DB clients, and local PostgreSQL + Redis servers.
+ARG BASE_IMAGE=workspace-base:dev
+FROM ${BASE_IMAGE}
+
+ARG POSTGRES_MAJOR=16
+
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+USER 0:0
+
+# Local services (no Docker in the sandbox, so Testcontainers-style tests use
+# these). The default Debian cluster is dropped: the dev user can't run a
+# cluster owned by `postgres`, so users `initdb` their own (see images/README.md).
+RUN mkdir -p /etc/postgresql-common \
+ && printf 'create_main_cluster = false\n' > /etc/postgresql-common/createcluster.conf \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends \
+      "postgresql-${POSTGRES_MAJOR}" postgresql-client postgresql-contrib \
+      redis-server redis-tools mariadb-client \
+ && rm -rf /var/lib/apt/lists/*
+
+COPY mise.toml /etc/mise/conf.d/backend-dev.toml
+RUN --mount=type=secret,id=github_token,required=false \
+    if [ -s /run/secrets/github_token ]; then GITHUB_TOKEN=$(cat /run/secrets/github_token); export GITHUB_TOKEN; fi; \
+    MISE_DATA_DIR=/opt/mise without-trust-env mise install \
+ && MISE_DATA_DIR=/opt/mise without-trust-env mise reshim \
+ && rm -rf /opt/mise/downloads /root/.cache/mise
+
+ENV PATH=/usr/lib/postgresql/${POSTGRES_MAJOR}/bin:${PATH}
+
+# Rewrite /versions.txt with this persona's mise tools and npm globals (keeps the base image line).
+RUN workspace-versions
+
+USER 1000:1000

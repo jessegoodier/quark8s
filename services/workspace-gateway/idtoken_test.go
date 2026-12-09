@@ -1,0 +1,286 @@
+package main
+
+import (
+	"context"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/go-jose/go-jose/v4"
+)
+
+const (
+	testIssuer   = "https://login.example.test/oidc/endpoint/default"
+	testClientID = "quark8s-client"
+)
+
+type testSigner struct{ key *rsa.PrivateKey }
+
+func newTestSigner(t *testing.T) testSigner {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return testSigner{key}
+}
+
+func (s testSigner) sign(t *testing.T, claims map[string]any) string {
+	t.Helper()
+	sg, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: s.key},
+		(&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", "k1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(claims)
+	obj, err := sg.Sign(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, _ := obj.CompactSerialize()
+	return tok
+}
+
+// claims is a valid OIDC ID token for jane@example.org, minted at now, good for an hour.
+func claims(now time.Time, mut func(map[string]any)) map[string]any {
+	c := map[string]any{"iss": testIssuer, "aud": testClientID, "sub": "u1", "email": "jane@example.org",
+		"iat": now.Unix(), "exp": now.Add(time.Hour).Unix()}
+	if mut != nil {
+		mut(c)
+	}
+	return c
+}
+
+func (s testSigner) verifier() *oidc.IDTokenVerifier {
+	return oidc.NewVerifier(testIssuer, &oidc.StaticKeySet{PublicKeys: []crypto.PublicKey{&s.key.PublicKey}},
+		&oidc.Config{ClientID: testClientID, SkipExpiryCheck: true})
+}
+
+// check is an idTokenCheck on a fixed clock; the verifier is the same one discoveringVerifier builds.
+func (s testSigner) check(enforce bool, grace time.Duration, now time.Time) *idTokenCheck {
+	v := s.verifier()
+	return &idTokenCheck{verify: v.Verify, enforce: enforce, grace: grace, now: func() time.Time { return now },
+		logged: map[string]time.Time{}}
+}
+
+func TestIDTokenProblem(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	good := newTestSigner(t)
+	other := newTestSigner(t) // a key outside the issuer's JWKS
+	bearer := func(tok string) string { return "Bearer " + tok }
+	cases := []struct {
+		name, header, email string
+		grace               time.Duration
+		want                string // substring of the problem; "" = allowed
+	}{
+		{"valid", bearer(good.sign(t, claims(now, nil))), "jane@example.org", 0, ""},
+		{"email case and space differ", bearer(good.sign(t, claims(now, nil))), " Jane@example.org ", 0, ""},
+		{"lowercase bearer scheme", "bearer " + good.sign(t, claims(now, nil)), "jane@example.org", 0, ""},
+		{"missing header", "", "jane@example.org", 0, "no Authorization header"},
+		{"basic auth instead", "Basic dXNlcjpwdw==", "jane@example.org", 0, "not a Bearer token"},
+		{"bearer with nothing", "Bearer ", "jane@example.org", 0, "not a Bearer token"},
+		{"bearer with two words", "Bearer a b", "jane@example.org", 0, "not a Bearer token"},
+		{"malformed token", "Bearer not.a.jwt", "jane@example.org", 0, "token not verified"},
+		{"bad signature", bearer(other.sign(t, claims(now, nil))), "jane@example.org", 0, "token not verified"},
+		{"wrong issuer", bearer(good.sign(t, claims(now, func(c map[string]any) { c["iss"] = "https://evil.test" }))), "jane@example.org", 0, "token not verified"},
+		{"wrong audience", bearer(good.sign(t, claims(now, func(c map[string]any) { c["aud"] = "someone-else" }))), "jane@example.org", 0, "token not verified"},
+		{"expired", bearer(good.sign(t, claims(now.Add(-2*time.Hour), nil))), "jane@example.org", 0, "token expired"},
+		{"expired but inside grace", bearer(good.sign(t, claims(now.Add(-2*time.Hour), nil))), "jane@example.org", 2 * time.Hour, ""},
+		{"expired beyond grace", bearer(good.sign(t, claims(now.Add(-4*time.Hour), nil))), "jane@example.org", 2 * time.Hour, "token expired"},
+		{"email mismatch", bearer(good.sign(t, claims(now, nil))), "admin@example.org", 0, "does not match"},
+		{"token without email", bearer(good.sign(t, claims(now, func(c map[string]any) { delete(c, "email") }))), "jane@example.org", 0, "no email claim"},
+		{"no forwarded email", bearer(good.sign(t, claims(now, nil))), "  ", 0, "no forwarded email"},
+	}
+	c := good.check(true, 0, now)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c.grace = tc.grace
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			if tc.header != "" {
+				r.Header.Set("Authorization", tc.header)
+			}
+			got := c.allow(r, tc.email)
+			if want := tc.want == ""; got != want {
+				t.Fatalf("allow = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// The reason strings are part of the policy's contract, so check them on the pure function too.
+func TestIDTokenProblemReasons(t *testing.T) {
+	now := time.Now()
+	ok := func(string) (verifiedToken, error) {
+		return verifiedToken{Email: "jane@example.org", IssuedAt: now, Expiry: now.Add(time.Hour)}, nil
+	}
+	if p, _ := idTokenProblem(now, "Bearer x", "jane@example.org", ok, 0); p != "" {
+		t.Errorf("valid: %q", p)
+	}
+	if p, _ := idTokenProblem(now.Add(time.Hour+time.Second), "Bearer x", "jane@example.org", ok, 0); p != "token expired" {
+		t.Errorf("expired: %q", p)
+	}
+	if p, _ := idTokenProblem(now, "Bearer x", "mallory@example.org", ok, 0); p != "token email does not match the forwarded email" {
+		t.Errorf("mismatch: %q", p)
+	}
+}
+
+func TestIDTokenShadowAndEnforce(t *testing.T) {
+	now := time.Now()
+	s := newTestSigner(t)
+	bad := httptest.NewRequest(http.MethodGet, "/", nil) // no Authorization
+	if !s.check(false, 0, now).allow(bad, "jane@example.org") {
+		t.Error("shadow mode must let a failing request through")
+	}
+	if s.check(true, 0, now).allow(bad, "jane@example.org") {
+		t.Error("enforce mode must block it")
+	}
+}
+
+// With the verifier unable to fetch keys, enforce mode denies (fail closed) and shadow mode lets through.
+func TestIDTokenFailsClosedWithoutJWKS(t *testing.T) {
+	down := httptest.NewServer(http.NotFoundHandler()) // no discovery document
+	defer down.Close()
+	now := time.Now()
+	dv := &discoveringVerifier{issuer: down.URL, clientID: testClientID, now: func() time.Time { return now }}
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.Header.Set("Authorization", "Bearer abc.def.ghi")
+	for _, enforce := range []bool{true, false} {
+		c := &idTokenCheck{verify: dv.verify, enforce: enforce, now: func() time.Time { return now }, logged: map[string]time.Time{}}
+		if got := c.allow(r, "jane@example.org"); got == enforce {
+			t.Errorf("enforce=%v allow=%v", enforce, got)
+		}
+	}
+	// the failed discovery is not retried on every request
+	if _, err := dv.verify(context.Background(), "x"); err == nil || !strings.Contains(err.Error(), "retrying") {
+		t.Errorf("want backoff error, got %v", err)
+	}
+}
+
+// discoveringVerifier finds the keys through the issuer's discovery document.
+func TestDiscoveringVerifier(t *testing.T) {
+	s := newTestSigner(t)
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			_ = json.NewEncoder(w).Encode(map[string]any{"issuer": srv.URL, "jwks_uri": srv.URL + "/jwks",
+				"authorization_endpoint": srv.URL + "/auth", "token_endpoint": srv.URL + "/token", "id_token_signing_alg_values_supported": []string{"RS256"}})
+		case "/jwks":
+			_ = json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &s.key.PublicKey, KeyID: "k1", Algorithm: "RS256", Use: "sig"}}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	dv := &discoveringVerifier{issuer: srv.URL, clientID: testClientID, now: time.Now}
+	now := time.Now()
+	tok := s.sign(t, claims(now, func(c map[string]any) { c["iss"] = srv.URL }))
+	if _, err := dv.verify(context.Background(), tok); err != nil {
+		t.Fatalf("valid token: %v", err)
+	}
+	if _, err := dv.verify(context.Background(), newTestSigner(t).sign(t, claims(now, func(c map[string]any) { c["iss"] = srv.URL }))); err == nil {
+		t.Error("token signed by another key accepted")
+	}
+}
+
+func TestIDTokenCheckFromEnv(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		bad  bool
+	}{
+		{"missing client id", map[string]string{"OIDC_ISSUER_URL": testIssuer}, true},
+		{"missing issuer", map[string]string{"OIDC_CLIENT_ID": "c"}, true},
+		{"bad enforce", map[string]string{"OIDC_ISSUER_URL": testIssuer, "OIDC_CLIENT_ID": "c", "ID_TOKEN_ENFORCE": "yes"}, true},
+		{"negative grace", map[string]string{"OIDC_ISSUER_URL": testIssuer, "OIDC_CLIENT_ID": "c", "ID_TOKEN_EXPIRY_GRACE": "-1h"}, true},
+		{"shadow by default", map[string]string{"OIDC_ISSUER_URL": testIssuer, "OIDC_CLIENT_ID": "c"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, k := range []string{"OIDC_ISSUER_URL", "OIDC_CLIENT_ID", "ID_TOKEN_ENFORCE", "ID_TOKEN_EXPIRY_GRACE"} {
+				t.Setenv(k, tc.env[k])
+			}
+			c, err := idTokenCheckFromEnv()
+			if (err != nil) != tc.bad {
+				t.Fatalf("err = %v", err)
+			}
+			if err == nil && c.enforce {
+				t.Error("must default to shadow mode")
+			}
+		})
+	}
+}
+
+// The ID token must never reach a workspace, on any proxy path.
+func TestAuthorizationNotForwarded(t *testing.T) {
+	h := http.Header{}
+	h.Set("Authorization", "Bearer secret.id.token")
+	h.Set("X-Auth-Request-Access-Token", "at")
+	h.Set("x-auth-request-email", "jane@example.org")
+	h.Set("X-Forwarded-Access-Token", "at")
+	h.Set("X-Forwarded-Id-Token", "id")
+	h.Set("X-Request-Id", "keep")
+	stripForwarded(h)
+	for k, v := range h {
+		if k != "X-Request-Id" {
+			t.Errorf("header %s=%v survived", k, v)
+		}
+	}
+	if h.Get("X-Request-Id") != "keep" {
+		t.Error("unrelated header dropped")
+	}
+}
+
+func TestWorkspaceProxyStripsAuthorization(t *testing.T) {
+	var seen http.Header
+	gw := startStack(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = r.Header.Clone()
+		_, _ = w.Write([]byte("quark"))
+	}))
+	resp, _ := get(t, gw.URL+"/some/path", map[string]string{"X-Forwarded-Email": "admin@example.com",
+		"Authorization": "Bearer secret.id.token", "X-Auth-Request-Email": "x",
+		"Cookie": noticeCookie + "=" + noticeVersion})
+	if resp.StatusCode != http.StatusOK || seen == nil {
+		t.Fatalf("not proxied: %d", resp.StatusCode)
+	}
+	if seen.Get("Authorization") != "" || seen.Get("X-Auth-Request-Email") != "" {
+		t.Errorf("workspace saw %v", seen)
+	}
+}
+
+// The gateway itself rejects (enforce) or tolerates (shadow) a missing token in front of the real handler.
+func TestGatewayServeHTTPIDToken(t *testing.T) {
+	now := time.Now()
+	s := newTestSigner(t)
+	for _, tc := range []struct {
+		enforce bool
+		auth    string
+		path    string
+		want    int
+	}{
+		{true, "", "/quark8s/healthz", http.StatusOK}, // probes carry no token
+		{true, "", "/_gateway/healthz", http.StatusOK},
+		{true, "", "/", http.StatusUnauthorized},
+		{true, "Bearer " + s.sign(t, claims(now, nil)), "/quark8s/settings", http.StatusOK},
+		{false, "", "/quark8s/settings", http.StatusOK},
+	} {
+		g := newGateway("X-Forwarded-Email", newMemRegistry(map[string]string{"jane@example.org": "jane"}), &fakeProv{}, 8080, nil)
+		g.idToken = s.check(tc.enforce, 0, now)
+		r := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		r.Header.Set("X-Forwarded-Email", "jane@example.org")
+		if tc.auth != "" {
+			r.Header.Set("Authorization", tc.auth)
+		}
+		w := httptest.NewRecorder()
+		g.ServeHTTP(w, r)
+		if w.Code != tc.want {
+			t.Errorf("enforce=%v auth=%v path=%s: %d, want %d", tc.enforce, tc.auth != "", tc.path, w.Code, tc.want)
+		}
+	}
+}

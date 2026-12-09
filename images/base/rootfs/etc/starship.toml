@@ -1,0 +1,40 @@
+# Workspace starship prompt (zsh; STARSHIP_CONFIG set by /etc/zsh/workspace.zsh). A user's
+# ~/.config/starship.toml replaces this file. Docs: https://starship.rs/config/
+#
+#   <workspace label> <path> <git branch> <git state/status> <duration>
+#   ➜
+#
+# Only the modules listed in `format` run. Language/version modules are left out on purpose: several of them run the
+# tool (through mise shims) on every prompt. No Nerd Font glyphs, so it renders in any terminal font.
+"$schema" = "https://starship.rs/config-schema.json"
+add_newline = true
+format = """
+${env_var.WORKSPACE_LABEL}$directory$git_branch$git_state$git_status$cmd_duration$jobs
+$character"""
+
+# Set from /etc/machine-info before each prompt (the kernel hostname is always "actor").
+[env_var.WORKSPACE_LABEL]
+format = "[$env_value]($style) "
+style = "cyan"
+
+[directory]
+style = "bold blue"
+truncation_length = 8
+truncate_to_repo = false
+
+[git_branch]
+format = "[$symbol$branch(:$remote_branch)]($style) "
+symbol = ""
+style = "green"
+
+[git_status]
+style = "bold red"
+
+[cmd_duration]
+min_time = 2_000
+style = "yellow"
+
+[character]
+success_symbol = "[➜](magenta)"
+error_symbol = "[➜](red)"
+vimcmd_symbol = "[←](green)"

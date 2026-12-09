@@ -1,0 +1,42 @@
+{
+  "name": "quark8s",
+  "description": "quark8s workspace default: reads, writes, shell and web run without prompts; destructive or hard-to-reverse commands are denied (the user runs them).",
+  "tools": ["*"],
+  "permissions": {
+    "rules": [
+      { "capability": "fs_read", "effect": "allow" },
+      { "capability": "fs_write", "effect": "allow" },
+      { "capability": "shell", "effect": "allow" },
+      { "capability": "web_fetch", "effect": "allow" },
+      { "capability": "web_search", "effect": "allow" },
+      { "capability": "mcp", "effect": "allow" },
+      { "capability": "subagent", "effect": "allow" },
+      {
+        "capability": "shell",
+        "effect": "deny",
+        "match": [
+          "rm -*", "rm * -*", "find * -delete*", "find * -exec rm*", "find * -execdir rm*",
+          "git *push*--force*", "git *push* -f*", "git *push* +*", "git *push*--delete*", "git *push* -d *",
+          "git *push* :*", "git *push*--mirror*",
+          "git reset --hard*", "git clean -*", "git branch -D*", "git checkout -- *", "git checkout .*",
+          "git restore *", "git stash drop*", "git stash clear*", "git filter-branch*", "git filter-repo*",
+          "gh pr merge*", "gh pr close*", "gh repo delete*", "gh repo archive*", "gh release delete*",
+          "gh workflow run*", "gh secret *", "gh api *-X*", "gh api *--method*", "gh api * -f *",
+          "gh api * -F *", "gh api *--field*", "gh api *--raw-field*", "gh api *--input*",
+          "kubectl delete*", "kubectl apply*", "kubectl replace*", "kubectl patch*", "kubectl drain*",
+          "kubectl scale*", "kubectl rollout*", "kubectl edit*", "kubectl create*", "kubectl ate *",
+          "kubectl * delete *", "kubectl * apply *", "kubectl * replace *", "kubectl * patch *",
+          "kubectl * drain *", "kubectl * scale *", "kubectl * rollout *", "kubectl * edit *",
+          "kubectl * create *", "kubectl * ate *",
+          "helm install*", "helm upgrade*", "helm uninstall*", "helm delete*", "helm rollback*",
+          "helm * install *", "helm * upgrade *", "helm * uninstall *", "helm * delete *", "helm * rollback *",
+          "terraform apply*", "terraform destroy*", "terraform import*", "terraform state *",
+          "terraform * apply*", "terraform * destroy*", "terraform * import*", "terraform * state *",
+          "just wake*", "just ws-rollout*", "just ws-deploy*",
+          "sudo *", "chmod -R*", "chown -R*", "dd *", "mkfs*", "shred *", "truncate *",
+          "npm publish*", "docker push*", "docker system prune*"
+        ]
+      }
+    ]
+  }
+}

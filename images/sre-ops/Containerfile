@@ -1,0 +1,24 @@
+# syntax=docker/dockerfile:1.7
+# sre-ops persona: base (which has kubectl, helm, kustomize, terraform, shellcheck, hadolint, trivy, crane, aws-cli) + local-only infra validation tooling.
+# No cloud credentials are injected into workspaces (no gcloud/az).
+ARG BASE_IMAGE=workspace-base:dev
+FROM ${BASE_IMAGE}
+
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+USER 0:0
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends skopeo \
+ && rm -rf /var/lib/apt/lists/*
+
+COPY mise.toml /etc/mise/conf.d/sre-ops.toml
+RUN --mount=type=secret,id=github_token,required=false \
+    if [ -s /run/secrets/github_token ]; then GITHUB_TOKEN=$(cat /run/secrets/github_token); export GITHUB_TOKEN; fi; \
+    MISE_DATA_DIR=/opt/mise without-trust-env mise install \
+ && MISE_DATA_DIR=/opt/mise without-trust-env mise reshim \
+ && rm -rf /opt/mise/downloads /root/.cache/mise
+
+# Rewrite /versions.txt with this persona's mise tools and npm globals (keeps the base image line).
+RUN workspace-versions
+
+USER 1000:1000

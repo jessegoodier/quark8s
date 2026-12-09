@@ -1,0 +1,49 @@
+# Workspace ActorTemplate, engineering persona: template-base.yaml plus Bob, Kiro and Pi (workspace/agents). No Bedrock: users sign in to
+# every agent themselves. Notes on every field: template-base.yaml. scripts/image-push.py pins workspace/agents here.
+# How personas work and who gets this one: docs/personas.md.
+metadata:
+  atespace: u-jesse
+  name: workspace-engineering-v13
+workerSelector:
+  matchLabels:
+    workload: workspace
+containers:
+- name: workspace
+  # Pinned by scripts/image-push.py; the trailing comment is the image tag.
+  image: QUARK8S_ECR_REGISTRY/workspace/agents@sha256:6519fc9b706caae5f7714bb1a8af3505b64d0d8038055988213aa59d7882dabf  # workspace/agents:0.3.10
+  # Image ENTRYPOINT: workspace-entrypoint -> quarkd serve --hosted-listen 0.0.0.0:8080 --web-dir /opt/quark/web
+  # No Bedrock: this persona's egress policy has no bedrock-proxy rule (egress-policy.yaml); see template-bedrock-users.yaml.
+  wakeupProbe:
+    httpGet:
+      path: /
+      port: 8080
+    # Cold boot in gVisor (sqlite migrations, quark startup); the default 30 s is tight.
+    timeoutSeconds: 120
+  volumeMounts:
+  - name: home
+    mountPath: /home/dev
+  - name: system-info
+    # The image's TRUST_BUNDLE_PATH (SSL_CERT_FILE, NODE_EXTRA_CA_CERTS, GIT_SSL_CAINFO, ...) is
+    # /run/ate/egress-trust-bundle/trust-bundle.pem.
+    mountPath: /run/ate/egress-trust-bundle
+resources:
+  limits:
+    cpuMillicores: 4000
+    memoryBytes: 6442450944 # 6 GiB
+snapshotConfig:
+  preferredFidelity: SNAPSHOT_FIDELITY_MEMORY
+  goldenSnapshotConfig:
+    mode: GOLDEN_SNAPSHOT_MODE_DISABLED
+volumes:
+- name: home
+  durableDir: {}
+- name: system-info
+  systemInfo:
+    dataSources:
+    # One PEM with the egress gateway's MITM CA and Substrate's public roots (Mozilla, as shipped on Debian),
+    # so it works as the whole trust store for https (MITM) and tls_passthrough rules alike.
+    - trustBundle:
+        names:
+        - egress-mitm.ate.dev
+        - system-roots.ate.dev
+        path: trust-bundle.pem

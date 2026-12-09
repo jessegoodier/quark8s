@@ -1,0 +1,475 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14,<3.15"
+# dependencies = [
+#     "rich>=15.0.0",
+# ]
+# ///
+
+"""Build the workspace images as workspace/base:<IMAGE_VERSION> and workspace/agents:<IMAGE_VERSION> and smoke-test them.
+
+Both are targets of images/base/Containerfile: base (Claude Code and Codex) and
+agents (base + Bob, Kiro and Pi). The tag and pinned versions come from its ARGs (bump them with
+scripts/image-bump-versions.py). Quark is whatever QUARK_REF points at when the image is built.
+
+Checks, per image:
+  1. Tool versions: quarkd, claude, codex (plus bob, kiro-cli and pi in agents) report exactly the pinned versions; node, uv,
+     ruff, gh, just, mise, chrome (headless) and chrome-devtools-mcp all run. The optional agents are absent in base.
+  2. /versions.txt: lists the image version, the image's installed agents at the pinned versions, and quarkd with
+     its commit. It is printed as a markdown table and appended to $GITHUB_STEP_SUMMARY when that is set.
+  3. Entrypoint: the container starts as uid 1000 and quarkd's hosted listener answers on :8080 (GET / is HTML with
+     name="quark-hosted", GET /v1/health is 200 JSON, a cross-origin request gets 403, and the loopback-only
+     /v1/internal/activity is not served there: 404). /opt/quark/COMMIT records a full SHA and QUARK_REF. The :8081 helper
+     answers /activity from quarkd's idle probe (busy/waiting booleans, lastActivity/nextScheduled integers) and no
+     longer has /pairing-token (404). SIGTERM leaves the container and quarkd running and shows on /eviction (eviction
+     suspend), and ~/.claude.json has the Chrome DevTools MCP server. The agents image also seeds Bob, Kiro and Pi.
+     Telemetry: kiro-cli reports telemetry.enabled false, Bob's policy and seeded settings say telemetry off, and
+     codex doctor shows /etc/codex/config.toml's update check off.
+  4. workspace-motd prints the login banner without errors (no host label: it falls back to $USER).
+
+Builds for linux/amd64 by default (EKS; slow under emulation on arm64 Macs). --platform linux/arm64 builds the image
+for local kind clusters on arm64 Macs (natively there and on arm64 CI runners). Pushing is not done here.
+
+Examples:
+  ./scripts/image-build-test.py
+  ./scripts/image-build-test.py --target agents   # one image only
+  ./scripts/image-build-test.py --no-build        # test already built tags
+  ./scripts/image-build-test.py --platform linux/arm64 --target base
+"""
+
+import argparse
+import json
+import os
+import platform
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from rich.console import Console
+
+ROOT = Path(__file__).resolve().parent.parent
+CONTAINERFILE = ROOT / "images/base/Containerfile"
+PLATFORMS = ("linux/amd64", "linux/arm64")
+PLATFORM = PLATFORMS[0]  # main() sets it from --platform
+# Outside Substrate the trust bundle file does not exist; point TLS clients at the image's system roots.
+CA = "/etc/ssl/certs/ca-certificates.crt"
+TLS_ENV = [
+    f"-e{k}={CA}"
+    for k in (
+        "SSL_CERT_FILE",
+        "NODE_EXTRA_CA_CERTS",
+        "GIT_SSL_CAINFO",
+        "REQUESTS_CA_BUNDLE",
+        "CURL_CA_BUNDLE",
+        "AWS_CA_BUNDLE",
+    )
+]
+TARGETS = ("base", "agents")
+AGENTS_VERSIONS_SCRIPT = """
+echo "pi=$(pi --version)"
+echo "bob=$(bob --version)"
+echo "kiro=$(kiro-cli --version)"
+"""
+VERSIONS_SCRIPT = """
+echo "quarkd=$(quarkd --version)"
+echo "claude=$(claude --version)"
+echo "codex=$(codex --version)"
+echo "node=$(node --version)"
+echo "uv=$(uv --version)"
+echo "ruff=$(ruff --version)"
+echo "gh=$(timeout 60 gh --version | head -1)"  # hangs at times under amd64 emulation
+echo "just=$(just --version)"
+echo "mise=$(mise --version)"
+echo "go=$(go version)"
+echo "rustc=$(rustc --version)"
+echo "kubectl=$(kubectl version --client | head -1)"
+echo "helm=$(helm version --short)"
+echo "terraform=$(terraform version | head -1)"
+echo "python3=$(python3 --version)"
+echo "java=$(java -version 2>&1 | head -1)"
+echo "aws=$(aws --version)"
+echo "chrome=$(chrome --headless --no-sandbox --disable-dev-shm-usage --user-data-dir=/tmp/chrome-smoke --version)"
+echo "chrome-devtools-mcp=$(chrome-devtools-mcp --version)"
+"""
+
+console = Console()
+failures: list[str] = []
+
+
+def check(ok: bool, name: str, detail: str = "") -> None:
+    console.print(
+        f"{'[green]PASS' if ok else '[red]FAIL'}[/] {name}" + (f"  [dim]{detail}[/]" if detail else "")
+    )
+    if not ok:
+        failures.append(name)
+
+
+def pinned() -> dict[str, str]:
+    text = CONTAINERFILE.read_text()
+    out = {}
+    for arg in (
+        "IMAGE_VERSION",
+        "CLAUDE_CODE_VERSION",
+        "QUARK_REF",
+        "BOB_VERSION",
+        "KIRO_VERSION",
+        "CODEX_VERSION",
+        "PI_VERSION",
+    ):
+        m = re.search(rf"^ARG {arg}=(\S+)$", text, re.MULTILINE)
+        if not m:
+            sys.exit(f"ARG {arg} not found in {CONTAINERFILE}")
+        out[arg] = m[1]
+    return out
+
+
+def emulated() -> bool:
+    """The image's architecture differs from this host's, so it runs under QEMU."""
+    host = {"x86_64": "amd64", "amd64": "amd64", "arm64": "arm64", "aarch64": "arm64"}.get(
+        platform.machine().lower()
+    )
+    return PLATFORM != f"linux/{host}"
+
+
+def docker(*args: str, capture: bool = True) -> subprocess.CompletedProcess:
+    return subprocess.run(["docker", *args], check=False, capture_output=capture, text=True)
+
+
+def http(
+    url: str, data: bytes | None = None, timeout: int = 10, headers: dict[str, str] | None = None
+) -> tuple[int, str]:
+    try:
+        with urllib.request.urlopen(
+            urllib.request.Request(url, data=data, headers=headers or {}), timeout=timeout
+        ) as r:
+            return r.status, r.read().decode()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode()
+
+
+def test_versions(image: str, v: dict[str, str], agents: bool) -> None:
+    r = docker(
+        "run",
+        "--rm",
+        f"--platform={PLATFORM}",
+        *TLS_ENV,
+        "--entrypoint",
+        "bash",
+        image,
+        "-ec",
+        VERSIONS_SCRIPT + (AGENTS_VERSIONS_SCRIPT if agents else ""),
+    )
+    if r.returncode != 0:
+        check(False, "tool versions", r.stderr.strip()[-500:])
+        return
+    got = dict(line.split("=", 1) for line in r.stdout.splitlines() if "=" in line)
+    for name, value in got.items():
+        if value.strip():
+            console.print(f"     {name}: {value}")
+        elif emulated():
+            # Go binaries (gh) can crash in the GC under amd64 emulation; real amd64 nodes are the authority.
+            console.print(
+                f"[yellow]WARN[/] {name} produced no output  [dim]emulated {PLATFORM}; verify on a native node[/]"
+            )
+        else:
+            check(False, f"{name} runs")
+    r = docker("run", "--rm", f"--platform={PLATFORM}", "--entrypoint", "cat", image, "/opt/quark/COMMIT")
+    fields = r.stdout.split()
+    check(
+        r.returncode == 0
+        and len(fields) >= 2
+        and re.fullmatch(r"[0-9a-f]{40}", fields[0]) is not None
+        and fields[1] == v["QUARK_REF"],
+        f"/opt/quark/COMMIT is {v['QUARK_REF']}",
+        r.stdout.strip() or r.stderr.strip()[-300:],
+    )
+    check(
+        v["CLAUDE_CODE_VERSION"] in got.get("claude", ""),
+        f"claude is {v['CLAUDE_CODE_VERSION']}",
+    )
+    check(v["CODEX_VERSION"] in got.get("codex", ""), f"codex is {v['CODEX_VERSION']}")
+    if agents:
+        check(v["BOB_VERSION"] in got.get("bob", ""), f"bob is {v['BOB_VERSION']}")
+        check(v["KIRO_VERSION"] in got.get("kiro", ""), f"kiro-cli is {v['KIRO_VERSION']}")
+        check(v["PI_VERSION"] == got.get("pi", "").strip(), f"pi is {v['PI_VERSION']}")
+    else:
+        r = docker(
+            "run", "--rm", f"--platform={PLATFORM}", "--entrypoint", "bash", image,
+            "-c", "command -v pi bob kiro-cli",
+        )  # fmt: skip
+        check(r.stdout.strip() == "", "no Pi, Bob or Kiro", r.stdout.strip())
+    check(
+        got.get("chrome", "").startswith("Google Chrome for Testing"),
+        "chrome runs headless",
+    )
+
+
+# /versions.txt name -> pinned ARG. agents has both sets.
+BASE_TOOLS = {
+    "@anthropic-ai/claude-code": "CLAUDE_CODE_VERSION",
+    "@openai/codex": "CODEX_VERSION",
+}
+AGENT_TOOLS = {
+    "@earendil-works/pi-coding-agent": "PI_VERSION",
+    "@ibm/bob": "BOB_VERSION",
+    "kiro-cli": "KIRO_VERSION",
+}
+
+
+def test_versions_file(image: str, v: dict[str, str], agents: bool) -> None:
+    r = docker(
+        "run",
+        "--rm",
+        f"--platform={PLATFORM}",
+        "--entrypoint",
+        "cat",
+        image,
+        "/versions.txt",
+    )
+    if r.returncode != 0:
+        check(False, "/versions.txt exists", r.stderr.strip()[-300:])
+        return
+    rows = [line.split(" ", 1) for line in r.stdout.splitlines() if " " in line]
+    got = dict(rows)
+    check(
+        got.get("image") == v["IMAGE_VERSION"],
+        f"/versions.txt image is {v['IMAGE_VERSION']}",
+    )
+    for pkg, arg in (BASE_TOOLS | AGENT_TOOLS if agents else BASE_TOOLS).items():
+        check(
+            got.get(pkg) == v[arg],
+            f"/versions.txt {pkg} is {v[arg]}",
+            got.get(pkg, "missing"),
+        )
+    if not agents:
+        check(not got.keys() & AGENT_TOOLS.keys(), "/versions.txt omits optional agents")
+    table = "| tool | version |\n| :-- | :-- |\n" + "".join(f"| `{n}` | {ver} |\n" for n, ver in rows)
+    console.print(table, markup=False)
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a") as f:
+            f.write(f"### {image}\n\n{table}\n")
+
+
+def test_motd(image: str) -> None:
+    # Strict mode (set -u) in the banner: an unset variable kills it on every new terminal.
+    r = docker(
+        "run",
+        "--rm",
+        f"--platform={PLATFORM}",
+        "--entrypoint",
+        "/usr/local/bin/workspace-motd",
+        image,
+    )
+    check(
+        r.returncode == 0 and "Welcome to your quark8s workspace, dev" in r.stdout,
+        "workspace-motd prints the banner",
+        r.stderr.strip()[-300:],
+    )
+
+
+def test_telemetry_off(cid: str, agents: bool) -> None:
+    # Each tool ignores a setting it doesn't recognise, so check what it reports, not just that the file is there.
+    if not agents:
+        return
+    kiro = docker("exec", cid, "kiro-cli", "settings", "telemetry.enabled").stdout
+    check(kiro.startswith("false"), "kiro-cli telemetry.enabled is false", kiro.strip())
+    bob = docker(
+        "exec", cid, "jq", "-rs", "[.[0].EnableTelemetry, .[1].telemetry.enabled] | @tsv",
+        "/etc/bob/policy.json", "/home/dev/.bob/settings/settings.json",
+    ).stdout  # fmt: skip
+    check(
+        bob.split() == ["false", "false"],
+        "bob telemetry off in policy and seeded settings",
+        bob.strip(),
+    )
+
+
+def test_entrypoint(image: str, timeout: int, agents: bool) -> None:
+    r = docker(
+        "run",
+        "-d",
+        f"--platform={PLATFORM}",
+        *TLS_ENV,
+        "-p127.0.0.1::8080",
+        "-p127.0.0.1::8081",
+        image,
+    )
+    if r.returncode != 0:
+        check(False, "container starts", r.stderr.strip())
+        return
+    cid = r.stdout.strip()
+    try:
+        ports = {p: docker("port", cid, p).stdout.split()[0] for p in ("8080", "8081")}
+        check(docker("exec", cid, "id", "-u").stdout.strip() == "1000", "runs as uid 1000")
+
+        # quarkd may answer 503 for a few seconds while it starts, so wait for a 200.
+        deadline, status, body = time.monotonic() + timeout, None, ""
+        while time.monotonic() < deadline and status != 200:
+            if docker("inspect", "-f", "{{.State.Running}}", cid).stdout.strip() != "true":
+                break
+            try:
+                status, body = http(f"http://{ports['8080']}/")
+            except urllib.error.URLError, ConnectionError, TimeoutError:
+                pass
+            if status != 200:
+                time.sleep(2)
+        check(
+            status == 200 and 'name="quark-hosted"' in body,
+            "quarkd hosted listener serves the web app on :8080",
+            f"HTTP {status}",
+        )
+        code, body = http(f"http://{ports['8080']}/v1/health")
+        try:
+            ok = code == 200 and isinstance(json.loads(body), dict)
+        except json.JSONDecodeError:
+            ok = False
+        check(ok, "GET /v1/health on :8080 is 200 JSON", f"HTTP {code} {body[:200]}")
+        # quarkd refuses requests whose Origin is not allowed (a page on another site must not drive the workspace).
+        code, _ = http(
+            f"http://{ports['8080']}/v1/health",
+            headers={"Host": "localhost:8080", "Origin": "https://evil.example"},
+        )
+        check(code == 403, "cross-origin request to :8080 is 403", f"HTTP {code}")
+        # The idle probe is loopback-only (127.0.0.1:7380); the hosted listener must not serve it.
+        code, _ = http(f"http://{ports['8080']}/v1/internal/activity")
+        check(code == 404, "/v1/internal/activity is not served on :8080", f"HTTP {code}")
+
+        # The gateway's idle suspend reads quarkd's probe through this; any probe failure must be a 5xx there.
+        code, body = http(f"http://{ports['8081']}/activity")
+        try:
+            a = json.loads(body)
+            ok = code == 200 and set(a) == {"busy", "waiting", "lastActivity", "nextScheduled"}
+            ok = ok and isinstance(a["busy"], bool) and isinstance(a["waiting"], bool)
+            ok = ok and all(type(a[k]) is int for k in ("lastActivity", "nextScheduled"))
+        except json.JSONDecodeError, TypeError, KeyError:
+            ok = False
+        check(
+            ok,
+            "activity endpoint maps quarkd's idle probe on :8081",
+            f"HTTP {code} {body[:200]}",
+        )
+        code, _ = http(f"http://{ports['8081']}/pairing-token", data=b"")
+        check(code == 404, "no pairing endpoint on :8081", f"HTTP {code}")
+
+        # Eviction: PID1 must survive SIGTERM (an exited actor can't be suspended) and report it to the gateway.
+        code, body = http(f"http://{ports['8081']}/eviction")
+        check(
+            code == 200 and body.strip() == '{"sigterm": 0}',
+            "eviction endpoint reports no SIGTERM yet",
+            f"HTTP {code} {body[:200]}",
+        )
+        docker("kill", "--signal=TERM", cid)
+        time.sleep(3)
+        alive = docker("inspect", "-f", "{{.State.Running}}", cid).stdout.strip()
+        try:
+            status, _ = http(f"http://{ports['8080']}/")
+            code, body = http(f"http://{ports['8081']}/eviction")
+            ok = code == 200 and json.loads(body)["sigterm"] > time.time() - 600
+        except (
+            urllib.error.URLError,
+            ConnectionError,
+            TimeoutError,
+            ValueError,
+            KeyError,
+        ):
+            status, ok = None, False
+        check(
+            alive == "true" and status == 200 and ok,
+            "SIGTERM leaves the container and quarkd running and shows on /eviction",
+            f"running={alive} quarkd HTTP {status} eviction {body[:200]}",
+        )
+
+        test_telemetry_off(cid, agents)
+        # doctor doesn't show analytics/feedback; this proves /etc/codex/config.toml loads (keys: codex-rs/config types.rs).
+        doc = docker("exec", cid, "codex", "doctor", "--no-color").stdout
+        check(
+            re.search(r"startup update check\s+false", doc) is not None,
+            "codex loads /etc/codex/config.toml",
+        )
+        cfg = docker("exec", cid, "cat", "/home/dev/.claude.json").stdout
+        check('"chrome-devtools"' in cfg, "~/.claude.json seeded with chrome-devtools MCP")
+        # Only the bedrock-users persona's template may point Claude Code at Bedrock; elsewhere users sign in themselves.
+        env = docker("exec", cid, "env").stdout
+        check(
+            not re.search(r"^(CLAUDE_CODE_USE_BEDROCK|ANTHROPIC_|OPENAI_)", env, re.MULTILINE),
+            "no model credentials or provider in the image",
+        )
+        if not agents:
+            absent = docker(
+                "exec", cid, "bash", "-ec", "test ! -e ~/.bob && test ! -e ~/.kiro && test ! -e ~/.pi"
+            )
+            check(absent.returncode == 0, "base leaves optional agent settings unseeded")
+            return
+        bob = json.loads(docker("exec", cid, "cat", "/home/dev/.bob/settings/settings.json").stdout or "{}")
+        check("licenseConsent" not in bob, "Bob license consent is left to the user")
+        kiro = docker(
+            "exec", cid, "jq", "-r", '.["chat.defaultAgent"]', "/home/dev/.kiro/settings/cli.json"
+        ).stdout.strip()
+        check(kiro == "quark8s", "Kiro defaults to the quark8s agent", kiro)
+        agent = docker("exec", cid, "jq", "-r", ".name", "/home/dev/.kiro/agents/quark8s.json").stdout.strip()
+        check(agent == "quark8s", "Kiro agent is seeded", agent)
+        pi = docker("exec", cid, "jq", "-c", ".", "/home/dev/.pi/agent/settings.json").stdout.strip()
+        check(pi == '{"cacheWarming":"off"}', "~/.pi/agent seeded: cache warming off, no provider", pi)
+    finally:
+        if failures:
+            logs = docker("logs", "--tail", "40", cid)
+            console.print("container logs:", style="dim")
+            console.print(logs.stdout + logs.stderr, markup=False)
+        docker("rm", "-f", cid)
+
+
+def main() -> None:
+    global PLATFORM
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--no-build", action="store_true", help="skip the build, test the existing tag")
+    p.add_argument(
+        "--target",
+        choices=TARGETS,
+        action="append",
+        help="Containerfile target to build and test (repeatable; default: all)",
+    )
+    p.add_argument("--timeout", type=int, default=180, help="seconds to wait for quarkd serve")
+    p.add_argument(
+        "--platform", choices=PLATFORMS, default=PLATFORM, help="image platform (default: %(default)s)"
+    )
+    args = p.parse_args()
+    PLATFORM = args.platform
+
+    v = pinned()
+    images = []
+    for target in args.target or TARGETS:
+        image = f"workspace/{target}:{v['IMAGE_VERSION']}"
+        images.append(image)
+        console.rule(image)
+        if not args.no_build:
+            cmd = [
+                "buildx",
+                "build",
+                f"--platform={PLATFORM}",
+                "--target",
+                target,
+                "-f",
+                str(CONTAINERFILE),
+                "-t",
+                image,
+                "--load",
+            ]
+            if docker(*cmd, str(CONTAINERFILE.parent), capture=False).returncode != 0:
+                sys.exit(f"build of {image} failed")
+        agents = target == "agents"
+        test_versions(image, v, agents)
+        test_versions_file(image, v, agents)
+        test_motd(image)
+        test_entrypoint(image, args.timeout, agents)
+    if failures:
+        console.print(f"[bold red]{len(failures)} check(s) failed[/] for {', '.join(images)}")
+        sys.exit(1)
+    console.print(f"[bold green]all checks passed[/] for {', '.join(images)}")
+
+
+if __name__ == "__main__":
+    main()

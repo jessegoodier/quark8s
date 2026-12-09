@@ -1,0 +1,12 @@
+9d519214c8873ac5c14d48d3631d1a2b5c8054f9d15de1cda119f1c4f5a7e0db  ./pr2241/ate-setup-changes.pr2241.patch
+cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  ./pr2241/LICENSE
+db351eb6edb4db49e21dd7e5bdf8e46c285212740726ee6f29223b5c1dfb63f6  ./pr2241/manifests/ate-install/aws-agentgateway/kustomization.yaml
+5b204503808e26f73737c31518b70519013fd27d97f1627924953cf8bbbb229f  ./pr2241/manifests/ate-install/aws/atelet/kustomization.yaml
+6dae1f0b259fb5a101dd46a0595e90c64afd0374c242e2386020b6056e1ee618  ./pr2241/manifests/ate-install/aws/kustomization.yaml
+b01b022b8cf8c59b715dcf51be9eca29ce8cce114340097ec4d79cafa26a3bba  ./pr2241/tools/setup-aws/cluster.yaml.tmpl
+8d4c6bd9a7971a58e661902b8d25030b85b9c2c67a95f8b73192f500478393b4  ./pr2241/tools/setup-aws/postgres-bootstrap.sql
+3d610308d029c784893882ea120668c881e76a4f7ac4fb0079cd2c89b7cf2346  ./pr2241/tools/setup-aws/README.md
+789fe82c3a9f4dcb487bdd35bd1490d7790abf8b8b2bd5ed4f42b6f0b9bc2378  ./pr2241/tools/setup-aws/setup-aws.sh
+2b7b2b6e6257870f11e113bba91346eacc0bbe90b988ccaa0bac72293ff021b8  ./pr2241/tools/setup-aws/teardown-aws.sh
+cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  ./v1.0.0/LICENSE
+609aa9900dcee152a9e8cc75b9fd6ec57f37e70ed9dfd73c820cf2e2bf310a09  ./v1.0.0/pkg/postgressetup/setup.sql

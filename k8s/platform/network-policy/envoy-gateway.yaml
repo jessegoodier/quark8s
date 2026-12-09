@@ -1,0 +1,76 @@
+# Envoy Gateway (k8s/platform/edge). The edge proxies are internet-facing (NLB, IP targets), so their listener ports
+# admit anyone; their egress is only the route backends plus xDS. The controller holds the cluster-wide config.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: edge-proxy
+  namespace: envoy-gateway-system
+spec:
+  podSelector:
+    matchLabels:
+      gateway.envoyproxy.io/owning-gateway-name: edge
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # Listener container ports for :80 and :443 (Envoy Gateway maps port N to 10000+N). :443 is TLS from the NLB.
+    - ports:
+        - { port: 10080, protocol: TCP }
+        - { port: 10443, protocol: TCP }
+  egress:
+    # xDS from the controller.
+    - to:
+        - podSelector:
+            matchLabels:
+              control-plane: envoy-gateway
+      ports:
+        - { port: 18000, protocol: TCP }
+    # Route backends; keep in step with the HTTPRoutes (oauth2-proxy values, website).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: oauth2-proxy
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: oauth2-proxy
+      ports:
+        - { port: 4180, protocol: TCP }
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: website
+          podSelector:
+            matchLabels:
+              app: website
+      ports:
+        - { port: 8080, protocol: TCP }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: envoy-gateway-controller
+  namespace: envoy-gateway-system
+spec:
+  podSelector:
+    matchLabels:
+      control-plane: envoy-gateway
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # xDS: only the proxies it configures.
+    - from:
+        - podSelector:
+            matchLabels:
+              gateway.envoyproxy.io/owning-gateway-name: edge
+      ports:
+        - { port: 18000, protocol: TCP }
+    # Topology-injector admission webhook, called by the API server from control-plane ENIs in the VPC (their IPs
+    # rotate, so the VPC CIDR). failurePolicy Ignore: if this breaks, pods lose zone labels, nothing fails.
+    - from:
+        - ipBlock:
+            cidr: 10.42.0.0/16
+      ports:
+        - { port: 9443, protocol: TCP }
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 172.20.0.1/32 # kube API ClusterIP
+      ports:
+        - { port: 443, protocol: TCP }

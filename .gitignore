@@ -1,0 +1,21 @@
+.terraform/
+*.local.auto.tfvars
+*.tfstate
+*.tfstate.*
+tfplan
+crash.log
+.env
+.env.local
+.venv/
+__pycache__/
+.DS_Store
+# go build outputs
+services/bedrock-finops-proxy/bedrock-finops-proxy
+services/github-credential-provider/github-credential-provider
+services/workspace-gateway/workspace-gateway
+
+# deepsec scan output
+.deepsec/
+.kubeconfig
+.todo.md
+temp/

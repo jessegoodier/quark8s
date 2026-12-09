@@ -1,0 +1,155 @@
+# Daily at 10:00 America/New_York (and on demand; `force` skips the release check): if Claude Code, Bob, Codex, Pi, Kiro or Quark has a new release, bump
+# images/base/Containerfile and its IMAGE_VERSION, open a PR, and start ci-workspace-image-build on the PR's branch. That
+# tests both architectures and publishes them to GHCR, so the image is ready when the PR merges: `just kind-up`.
+# Needs the repo setting "Allow GitHub Actions to create and approve pull requests" (Settings > Actions > General). No AWS access.
+name: update-workspace-images
+
+on:
+  schedule:
+    - cron: "0 14 * * *" # 10:00 EDT
+    - cron: "0 15 * * *" # 10:00 EST
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Build a new IMAGE_VERSION even if no agent has a new release (e.g. for Containerfile changes)
+        type: boolean
+        default: false
+
+permissions:
+  contents: write # push the bump branch
+  pull-requests: write
+  actions: write # start ci and ci-workspace-image-build on the bump branch
+  packages: read # see which image tags are taken
+
+concurrency:
+  group: update-workspace-images
+  cancel-in-progress: false
+
+env:
+  BRANCH: images/auto-bump
+  IMAGES: ghcr.io/${{ github.repository }} # the repository name must be lowercase
+
+jobs:
+  bump:
+    name: Bump the workspace images
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Cron is UTC: run only the entry that is 10:00 in New York today (delay-proof, unlike checking the hour).
+      - name: Skip unless it is 10:00 in New York (DST guard)
+        id: when
+        if: github.event_name == 'schedule'
+        run: |
+          want=$([ "${{ github.event.schedule }}" = "0 14 * * *" ] && echo -0400 || echo -0500)
+          [ "$(TZ=America/New_York date +%z)" = "$want" ] && echo run=true >> "$GITHUB_OUTPUT" || echo "not 10:00 ET, skipping"
+
+      - name: Decide whether this run proceeds
+        id: go
+        run: echo run=${{ github.event_name != 'schedule' || steps.when.outputs.run == 'true' }} >> "$GITHUB_OUTPUT"
+
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.go.outputs.run == 'true'
+      - name: Install uv for the image scripts
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: steps.go.outputs.run == 'true'
+
+      - name: Check Claude Code, Bob, Codex, Pi, Kiro and Quark for new releases
+        id: check
+        if: steps.go.outputs.run == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          if [ "$FORCE" = true ]; then echo update=true >> "$GITHUB_OUTPUT"
+          elif scripts/image-bump-versions.py --check; then echo update=false >> "$GITHUB_OUTPUT"; else
+            [ $? -eq 1 ] || exit 1
+            echo update=true >> "$GITHUB_OUTPUT"
+          fi
+
+      # An unmerged bump PR already holds the next IMAGE_VERSION; merge (or close) it first.
+      - name: Skip if an earlier bump PR is still open
+        id: pending
+        if: steps.check.outputs.update == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pr=$(gh pr list --head "$BRANCH" --state open --json url -q '.[0].url')
+          if [ -n "$pr" ]; then echo "::notice::bump PR still open, skipping: $pr"; printf 'open=true\npr=%s\n' "$pr" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Bump versions and IMAGE_VERSION in the Containerfile
+        id: bump
+        if: steps.check.outputs.update == 'true' && steps.pending.outputs.open != 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          scripts/image-bump-versions.py
+          echo "tag=$(sed -n 's/^ARG IMAGE_VERSION=//p' images/base/Containerfile)" >> "$GITHUB_OUTPUT"
+
+      # ci-workspace-image-build never pushes a tag twice, so a tag left by a closed PR would ship that PR's stale image.
+      # Only the registry saying "not there" counts as free; any other error stops the run.
+      - name: Make sure the new image tag is not already in GHCR
+        if: steps.bump.outcome == 'success'
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.bump.outputs.tag }}
+        run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          for name in base agents; do
+            for tag in "$TAG" "$TAG-amd64" "$TAG-arm64"; do
+              image="$IMAGES/workspace-$name:$tag"
+              if found=$(docker manifest inspect "$image" 2>&1); then
+                echo "::error::$image already in GHCR; raise IMAGE_VERSION on main by hand"; exit 1
+              fi
+              case "$found" in
+                *"manifest unknown"* | *"no such manifest"*) ;;
+                *) echo "::error::can't tell whether $image exists: $found"; exit 1 ;;
+              esac
+            done
+          done
+
+      - name: Open the image bump pull request
+        id: pr
+        if: steps.bump.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.bump.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898729+github-actions[bot]@users.noreply.github.com"
+          git switch -C "$BRANCH"
+          git commit -am "images: bump workspace images to $TAG"
+          git push -f origin "$BRANCH"
+          url=$(gh pr create --base "${{ github.ref_name }}" --head "$BRANCH" --title "images: bump workspace images to $TAG" \
+            --body "Automated by the \`update-workspace-images\` workflow ([run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})). \`ci-workspace-image-build\` is testing $TAG and publishing it to GHCR from this branch; merge when its checks pass, then \`just kind-up\` and \`just kind-migrate\`. If its checks fail, close this and raise \`IMAGE_VERSION\` on main: part of $TAG may already be published.")
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      # GitHub starts no pull_request or push runs for what this workflow's token does, only workflow_dispatch ones. They
+      # run on the PR's head commit, so the PR shows their checks. After the PR exists: a failure there publishes nothing.
+      - name: Start CI and the image build on the pull request's branch
+        if: steps.pr.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run workspace-image-build.yml --ref "$BRANCH"
+          gh workflow run ci.yml --ref "$BRANCH"
+
+      - name: Summarize what this run did
+        if: always()
+        env:
+          GO: ${{ steps.go.outputs.run }}
+          CHECK: ${{ steps.check.outcome }}
+          UPDATE: ${{ steps.check.outputs.update }}
+          PENDING: ${{ steps.pending.outputs.pr }}
+          PR: ${{ steps.pr.outputs.url }}
+          TAG: ${{ steps.bump.outputs.tag }}
+          STATUS: ${{ job.status }}
+        run: |
+          if [ "$GO" != true ]; then msg="Skipped: not 10:00 in New York (DST guard)."
+          elif [ "$CHECK" != success ]; then msg="Release check failed; see the logs."
+          elif [ "$UPDATE" != true ]; then msg="Up to date: no new agent releases, nothing built."
+          elif [ -n "$PENDING" ]; then msg="New releases found, but an earlier bump PR is still open: $PENDING"
+          elif [ "$STATUS" != success ]; then msg="Bump to workspace images ${TAG:-?} failed; see the logs. ${PR:+Opened $PR}"
+          else msg="Opened $PR and started the build of workspace images $TAG on it."; fi
+          echo "### Result" >> "$GITHUB_STEP_SUMMARY"
+          echo "$msg" >> "$GITHUB_STEP_SUMMARY"

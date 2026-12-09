@@ -1,0 +1,14 @@
+# Puts back the GitHub App k8s/kind/base/gateway-patch.yaml removes; moto holds it under the managed secret name.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: workspace-gateway
+  namespace: agent-system
+spec:
+  template:
+    spec:
+      containers:
+        - name: gateway
+          env:
+            - name: GITHUB_APP_SECRET_ID
+              value: agent-platform/github-app

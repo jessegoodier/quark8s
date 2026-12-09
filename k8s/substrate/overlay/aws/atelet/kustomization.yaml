@@ -1,0 +1,38 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../atelet.yaml
+
+# - S3 backend on the node objectstore-plugin sidecar (atelet exits if
+#   ATE_STORAGE_BACKEND is set on its own container). Credentials: EKS Pod
+#   Identity association ate-system/atelet; the env is inherited by the
+#   ecr-credential-provider subprocess atelet spawns (cmd.Env = os.Environ()).
+# - Kubelet image-credential-provider hostPaths move from the GKE layout to the
+#   AL2023 EKS layout written by nodeadm. volumes merge on name.
+patches:
+  - patch: |-
+      apiVersion: apps/v1
+      kind: DaemonSet
+      metadata:
+        name: atelet
+        namespace: ate-system
+      spec:
+        template:
+          spec:
+            initContainers:
+            - name: objectstore-plugin
+              env:
+              - name: ATE_STORAGE_BACKEND
+                value: s3
+              - name: AWS_REGION
+                value: us-east-1
+            volumes:
+            - name: image-credential-provider-bin
+              hostPath:
+                path: /etc/eks/image-credential-provider
+                type: Directory
+            - name: image-credential-provider-config
+              hostPath:
+                path: /etc/eks/image-credential-provider/config.json
+                type: File

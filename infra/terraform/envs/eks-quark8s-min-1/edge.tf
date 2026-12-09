@@ -1,0 +1,1 @@
+../eks-quark8s-1/edge.tf

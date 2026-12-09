@@ -1,0 +1,45 @@
+# Unprivileged OpenSSH server configuration for quark8s workspaces.
+#
+# Runs as UID 1000 (dev) on port 2222. Reached only through the SSH gateway
+# (services/workspace-gateway/ssh_gateway.go), which is off unless SSH_ACCESS is set.
+#
+# Host keys are passed on the command line (-h) from persistent durableDir
+# storage ($HOME/.local/state/workspace/ssh/) so clients do not see host-key
+# mismatch warnings across workspace suspends, cold boots, or image rebuilds.
+
+# ---- Network listener -------------------------------------------------------
+# Non-privileged port because sshd runs as UID 1000 (dev).
+Port 2222
+# Match quarkd serve and workspace-pairing; atenet-router dials the container IP.
+ListenAddress 0.0.0.0
+# Container runs as UID 1000, so /run/sshd.pid is not writable; /tmp is tmpfs.
+PidFile /tmp/sshd.pid
+
+# ---- Authentication policy (fail-closed, key-only) --------------------------
+# Only public-key authentication against ~/.ssh/authorized_keys is allowed.
+# Passwords, keyboard-interactive prompts, PAM, and root login are disabled.
+PubkeyAuthentication yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+UsePAM no
+PermitRootLogin no
+
+# quark8s gateway manages ~/.ssh/authorized_keys via workspace-pairing (0700 dir, 0600 file).
+AuthorizedKeysFile .ssh/authorized_keys
+# Substrate durableDir mounts /home/dev as root:root 0777 (which UID 1000 cannot chmod),
+# causing OpenSSH StrictModes to refuse pubkey auth ("bad ownership or modes for directory /home/dev").
+# This container is a single-user UID 1000 sandbox and workspace-pairing enforces 0700/0600 on ~/.ssh.
+StrictModes no
+
+# ---- Subsystems & forwarding ------------------------------------------------
+# In-process SFTP for scp/sftp and Remote-SSH file transfer without privilege separation issues.
+Subsystem sftp internal-sftp
+# Allow TCP port forwarding for VS Code / Cursor Remote-SSH and `ssh -L` tunnels.
+AllowTcpForwarding yes
+# Deny SSH agent forwarding so workspace agents cannot use a laptop's SSH_AUTH_SOCK.
+AllowAgentForwarding no
+# Deny X11 forwarding (not used in headless container workspaces).
+X11Forwarding no
+
+# Interactive login shells already display workspace-motd via /etc/profile.d.
+PrintMotd no

@@ -1,0 +1,5 @@
+# frontend-dev toolchains. Installed at build time into /opt/mise
+# (shared installs). Node.js itself comes from the base image (/usr/local).
+# Users can add or override versions per project; those land in ~/.local/share/mise.
+[tools]
+yarn = "1.22.22"

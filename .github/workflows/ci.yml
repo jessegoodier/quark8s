@@ -1,0 +1,190 @@
+# Fast checks on every PR and push to main (target: under 5 minutes; every job runs in parallel, no AWS access):
+# - go: gofmt, go vet and race tests for each service module
+# - python: pre-commit (ruff check/format, yaml, whitespace, secret scanning) and the unit tests
+# - terraform: fmt and validate (no backend, so no state or credentials)
+# - kubernetes: every kustomization renders
+# - containers: every service Containerfile builds
+# - lint: Containerfiles (hadolint), workflows (actionlint), entrypoint shell syntax
+# Image builds and smoke tests stay in ci-workspace-image-build; deploys stay in the justfile.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same PR cancels the old run; runs on main always finish.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  go:
+    name: Go (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [workspace-gateway, bedrock-finops-proxy, github-credential-provider]
+    defaults:
+      run:
+        working-directory: services/${{ matrix.service }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go from go.mod
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: services/${{ matrix.service }}/go.mod
+          cache-dependency-path: services/${{ matrix.service }}/go.sum
+      - name: Check gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          [ -z "$unformatted" ] || { echo "::error::gofmt needed: $unformatted"; exit 1; }
+      - name: Run go vet
+        run: go vet ./...
+      - name: Run tests with the race detector
+        run: go test -race -count=1 ./...
+
+  python:
+    name: Python and pre-commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Cache pre-commit hook environments
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
+      # Terraform hooks need the terraform binary; the terraform job covers them.
+      - name: Run pre-commit on all files
+        run: SKIP=terraform_fmt,terraform_validate uvx pre-commit run --all-files --show-diff-on-failure
+      - name: Scan Git history for secrets
+        run: uvx pre-commit run gitleaks-history --hook-stage manual --all-files
+      - name: Self-test the local setup scripts (no cluster, no AWS)
+        run: |
+          scripts/install.py selftest
+          scripts/kind.py selftest
+          scripts/github_app_setup.py selftest
+      - name: Test workspace-pairing
+        run: python3 -m unittest discover -s images/base/tests -v
+
+  terraform:
+    name: Terraform
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/.terraform-plugin-cache
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "~> 1.11" # versions.tf: >= 1.11
+          terraform_wrapper: false
+      - name: Cache Terraform providers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.TF_PLUGIN_CACHE_DIR }}
+          key: terraform-providers-${{ hashFiles('infra/terraform/**/.terraform.lock.hcl') }}
+      - name: Check terraform fmt
+        run: terraform fmt -check -recursive -diff infra/terraform
+      - name: Validate the eks-quark8s-1 environment
+        run: |
+          mkdir -p "$TF_PLUGIN_CACHE_DIR"
+          terraform -chdir=infra/terraform/envs/eks-quark8s-1 init -backend=false -input=false
+          terraform -chdir=infra/terraform/envs/eks-quark8s-1 validate
+      - name: Validate and test the eks-quark8s-min-1 environment
+        run: |
+          terraform -chdir=infra/terraform/envs/eks-quark8s-min-1 init -backend=false -input=false
+          terraform -chdir=infra/terraform/envs/eks-quark8s-min-1 validate
+          terraform -chdir=infra/terraform/envs/eks-quark8s-min-1 test
+
+  kubernetes:
+    name: Kubernetes manifests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # workspace-gateway pulls templates from ../../workspaces, as `just gateway-deploy` does.
+      # k8s/substrate/overlay is copied into the upstream checkout by install_substrate.py, so it can't render alone.
+      - name: Render every platform kustomization
+        run: |
+          for dir in k8s/platform/*/; do
+            [ -f "$dir/kustomization.yaml" ] || continue
+            echo "::group::$dir"
+            kubectl kustomize --load-restrictor LoadRestrictionsNone "$dir" >/dev/null
+            echo "::endgroup::"
+          done
+      # The local kind overlays (scripts/kind.py) patch the platform manifests, so a platform change can break them.
+      - name: Render the kind overlays
+        run: |
+          for dir in k8s/kind/base k8s/kind/github k8s/kind/ssh; do
+            echo "::group::$dir"
+            kubectl kustomize --load-restrictor LoadRestrictionsNone "$dir" >/dev/null
+            echo "::endgroup::"
+          done
+
+  # Builds each service image so base-image bumps (hi/go, hi/static, hi/python) are tested before merge.
+  # The workspace images under images/ are multi-GB and stay in ci-workspace-image-build.
+  containers:
+    name: Container (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [workspace-gateway, bedrock-finops-proxy, github-credential-provider]
+    defaults:
+      run:
+        working-directory: services/${{ matrix.service }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the Containerfile
+        run: docker build -f Containerfile -t "ci/${{ matrix.service }}" .
+
+  lint:
+    name: Containerfiles, workflows, shell
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check workspace-entrypoint shell syntax
+        run: bash -n images/base/rootfs/usr/local/bin/workspace-entrypoint
+      - name: Lint Containerfiles with hadolint
+        run: |
+          for f in images/*/Containerfile; do
+            echo "$f"
+            docker run --rm -i -v "$PWD/images/.hadolint.yaml:/hadolint.yaml:ro" hadolint/hadolint:v2.14.0@sha256:27086352fd5e1907ea2b934eb1023f217c5ae087992eb59fde121dce9c9ff21e \
+              hadolint --config /hadolint.yaml - <"$f"
+          done
+      - name: Lint workflows with actionlint
+        run: |
+          bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12
+          ./actionlint -color

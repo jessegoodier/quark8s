@@ -1,0 +1,59 @@
+# One PR per ecosystem per run, Tuesday and Thursday 06:30 America/New_York.
+# Groups take every update type (no update-types filter): majors and tags Dependabot can't
+# classify as semver (hi/go's -builder-<build> suffix) otherwise open one PR each.
+# CI (.github/workflows/ci.yml) is the gate: unit tests, terraform validate, kustomize renders,
+# and a build of every service Containerfile.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: cron
+      cronjob: "30 6 * * 2,4"
+      timezone: America/New_York
+    groups:
+      github-actions:
+        patterns: ["*"]
+  - package-ecosystem: gomod
+    # Glob: any new go.mod anywhere is covered; no per-service list to keep in sync.
+    directories:
+      - "**/*"
+    schedule:
+      interval: cron
+      cronjob: "30 6 * * 2,4"
+      timezone: America/New_York
+    groups:
+      gomod:
+        patterns: ["*"]
+  - package-ecosystem: terraform
+    directory: /infra/terraform/envs/eks-quark8s-1
+    schedule:
+      interval: cron
+      cronjob: "30 6 * * 2,4"
+      timezone: America/New_York
+    groups:
+      terraform:
+        patterns: ["*"]
+  - package-ecosystem: docker
+    directories:
+      - "**/*"
+    schedule:
+      interval: cron
+      cronjob: "30 6 * * 2,4"
+      timezone: America/New_York
+    # Python is pinned to 3.14 everywhere (scripts, CI, the workspace image): take its patches, move minors by hand.
+    ignore:
+      - dependency-name: hi/python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    groups:
+      docker:
+        patterns: ["*"]
+  - package-ecosystem: pre-commit
+    directory: /
+    schedule:
+      interval: cron
+      cronjob: "30 6 * * 2,4"
+      timezone: America/New_York
+    groups:
+      pre-commit:
+        patterns: ["*"]

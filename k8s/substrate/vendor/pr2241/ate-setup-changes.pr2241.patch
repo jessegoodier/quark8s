@@ -1,0 +1,304 @@
+diff --git a/cmd/ate-setup/internal/cmd/root.go b/cmd/ate-setup/internal/cmd/root.go
+index 5e8fac94..9177d880 100644
+--- a/cmd/ate-setup/internal/cmd/root.go
++++ b/cmd/ate-setup/internal/cmd/root.go
+@@ -92,6 +92,9 @@ func init() {
+ 	f := rootCmd.PersistentFlags()
+ 	f.BoolVar(&opts.Kind, "kind", false,
+ 		"Target a local Kind cluster: use the kind overlays, the local registry, and host-architecture builds (or ATE_INSTALL_KIND=true)")
++	f.BoolVar(&opts.AWS, "aws", false,
++		"Target an EKS cluster: use the aws overlay (S3 + IRSA + EKS kubelet credential-provider paths) rather than base. "+
++			"Requires AWS_REGION, ATE_API_SERVER_ROLE_ARN, and ATELET_ROLE_ARN in the environment (or ATE_INSTALL_AWS=true)")
+ 	f.StringVar(&opts.Kubeconfig, "kubeconfig", "", "Path to the kubeconfig file")
+ 	f.StringVar(&opts.Context, "context", "", "Name of the kubeconfig context to use (defaults to KUBECTL_CONTEXT)")
+ 	f.StringVar(&opts.Router, "atenet-dataplane", "", "Atenet ingress and egress dataplane: envoy or agentgateway (default envoy)")
+diff --git a/cmd/ate-setup/internal/config/config.go b/cmd/ate-setup/internal/config/config.go
+index da3f715b..02bd0149 100644
+--- a/cmd/ate-setup/internal/config/config.go
++++ b/cmd/ate-setup/internal/config/config.go
+@@ -93,6 +93,27 @@ type Config struct {
+ 	// Kind selects the local Kind install profile (ATE_INSTALL_KIND).
+ 	Kind bool
+ 
++	// AWS selects the EKS install profile (ATE_INSTALL_AWS). It swaps the
++	// kustomize overlay for one that targets S3 + IRSA + the EKS kubelet
++	// credential-provider layout; see manifests/ate-install/aws/. The AWS
++	// profile is mutually exclusive with Kind.
++	AWS bool
++
++	// AWSRegion is the AWS region the control plane runs in. Substituted into
++	// the aws overlay (${AWS_REGION}) alongside the IRSA role ARNs. Required
++	// when AWS is true; ignored otherwise.
++	AWSRegion string
++	// AteAPIServerRoleARN is the IRSA role ARN annotated onto the
++	// ate-api-server ServiceAccount (${ATE_API_SERVER_ROLE_ARN}). The AWS SDK
++	// in the pod exchanges the projected service-account token for AWS creds
++	// against this role, which must have the S3 bucket permissions for
++	// snapshot copy / tag / orphan-delete.
++	AteAPIServerRoleARN string
++	// AteletRoleARN is the IRSA role ARN annotated onto the atelet
++	// ServiceAccount (${ATELET_ROLE_ARN}). It needs the S3 bucket
++	// permissions atelet uses to put / get / delete snapshots.
++	AteletRoleARN string
++
+ 	// Namespace is the namespace the control plane is installed into, from
+ 	// ATE_NAMESPACE. It defaults to the canonical installdefaults.SystemNamespace,
+ 	// so an install that does not set it is unaffected. The checked-in manifests
+@@ -248,6 +269,7 @@ type CloudSQLConfig struct {
+ // defaulting and validation.
+ type Options struct {
+ 	Kind                           bool
++	AWS                            bool
+ 	Kubeconfig                     string
+ 	Context                        string
+ 	Router                         string
+@@ -280,6 +302,11 @@ func Load(opts Options) (*Config, error) {
+ 	// ATE_INSTALL_KIND is read as well as --kind: hack/install-ate-kind.sh
+ 	// selects the Kind profile by exporting it.
+ 	kind := opts.Kind || env["ATE_INSTALL_KIND"] == "true"
++	// Mirror for AWS/EKS. The two profiles are mutually exclusive and that
++	// is enforced in validate; selecting both would ask for the kind overlay
++	// (rustfs + static creds) and the aws overlay (S3 + IRSA) at the same
++	// time, which the overlay selector cannot represent.
++	aws := opts.AWS || env["ATE_INSTALL_AWS"] == "true"
+ 
+ 	// Sourcing is skipped for Kind installs the same way the shell kind installer
+ 	// exports NO_DEV_ENV: the GKE-shaped variables in a developer's file would
+@@ -345,6 +372,10 @@ func Load(opts Options) (*Config, error) {
+ 	cfg := &Config{
+ 		Root:                              root,
+ 		Kind:                              kind,
++		AWS:                               aws,
++		AWSRegion:                         env["AWS_REGION"],
++		AteAPIServerRoleARN:               env["ATE_API_SERVER_ROLE_ARN"],
++		AteletRoleARN:                     env["ATELET_ROLE_ARN"],
+ 		Namespace:                         firstNonEmpty(env["ATE_NAMESPACE"], installdefaults.SystemNamespace),
+ 		Kubeconfig:                        kubeconfig,
+ 		Context:                           firstNonEmpty(opts.Context, env["KUBECTL_CONTEXT"]),
+@@ -441,6 +472,12 @@ func validate(cfg *Config) error {
+ 	if err := cfg.Images.Validate(); err != nil {
+ 		return err
+ 	}
++	// The two cloud profiles each pick a different kustomize overlay (kind/
++	// vs aws/) with incompatible storage and identity assumptions; the
++	// overlay selector in steps/overlay.go cannot represent both at once.
++	if cfg.Kind && cfg.AWS {
++		return fmt.Errorf("--kind and --aws are mutually exclusive (ATE_INSTALL_KIND and ATE_INSTALL_AWS cannot both be true)")
++	}
+ 	switch cfg.Router {
+ 	case RouterEnvoy, RouterAgentgateway:
+ 	default:
+@@ -605,6 +642,12 @@ func (c *Config) Size10() bool {
+ 	return c.ClusterSize == ClusterSizeSize10
+ }
+ 
++// IsKind reports whether the local Kind install profile is selected.
++func (c *Config) IsKind() bool { return c.Kind }
++
++// IsAWS reports whether the AWS/EKS install profile is selected.
++func (c *Config) IsAWS() bool { return c.AWS }
++
+ // PostgresSchemaName returns the configured schema, falling back to the
+ // shell installer's default. ate-api-server rejects an empty value.
+ func (c *Config) PostgresSchemaName() string {
+diff --git a/cmd/ate-setup/internal/steps/overlay.go b/cmd/ate-setup/internal/steps/overlay.go
+index 180aa2a8..0bcf9df8 100644
+--- a/cmd/ate-setup/internal/steps/overlay.go
++++ b/cmd/ate-setup/internal/steps/overlay.go
+@@ -52,12 +52,16 @@ const cordonControlPlaneComponent = installDir + "/components/cordon-control-pla
+ // steps.
+ func SystemOverlay(cfg *config.Config) string {
+ 	switch {
+-	case cfg.Router == config.RouterAgentgateway && cfg.Kind:
++	case cfg.Router == config.RouterAgentgateway && cfg.IsKind():
+ 		return installDir + "/kind-agentgateway"
++	case cfg.Router == config.RouterAgentgateway && cfg.IsAWS():
++		return installDir + "/aws-agentgateway"
+ 	case cfg.Router == config.RouterAgentgateway:
+ 		return installDir + "/agentgateway"
+-	case cfg.Kind:
++	case cfg.IsKind():
+ 		return installDir + "/kind"
++	case cfg.IsAWS():
++		return installDir + "/aws"
+ 	default:
+ 		return installDir + "/base"
+ 	}
+diff --git a/cmd/ate-setup/internal/steps/overlay_aws_test.go b/cmd/ate-setup/internal/steps/overlay_aws_test.go
+new file mode 100644
+index 00000000..972cbc49
+--- /dev/null
++++ b/cmd/ate-setup/internal/steps/overlay_aws_test.go
+@@ -0,0 +1,140 @@
++// Copyright 2026 Ant Weiss
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++package steps
++
++import (
++	"strings"
++	"testing"
++
++	"github.com/agent-substrate/substrate/cmd/ate-setup/internal/config"
++)
++
++// SystemOverlay now has to pick one of six overlays, keyed on two orthogonal
++// switches (kind/AWS/neither × envoy/agentgateway) that config validation keeps
++// mutually exclusive. The table pins each cell, so later additions can't
++// silently collapse one case into another: if --aws stops picking the aws
++// overlay the install points atelet at GCS without saying so.
++func TestSystemOverlayAWSSelection(t *testing.T) {
++	for _, tc := range []struct {
++		name   string
++		cfg    config.Config
++		want   string
++	}{
++		{
++			name: "aws + envoy",
++			cfg:  config.Config{AWS: true, Router: config.RouterEnvoy},
++			want: installDir + "/aws",
++		},
++		{
++			name: "aws + agentgateway",
++			cfg:  config.Config{AWS: true, Router: config.RouterAgentgateway},
++			want: installDir + "/aws-agentgateway",
++		},
++		{
++			name: "kind + envoy (unaffected by aws plumbing)",
++			cfg:  config.Config{Kind: true, Router: config.RouterEnvoy},
++			want: installDir + "/kind",
++		},
++		{
++			name: "kind + agentgateway (unaffected by aws plumbing)",
++			cfg:  config.Config{Kind: true, Router: config.RouterAgentgateway},
++			want: installDir + "/kind-agentgateway",
++		},
++		{
++			name: "base (neither flag) + envoy",
++			cfg:  config.Config{Router: config.RouterEnvoy},
++			want: installDir + "/base",
++		},
++		{
++			name: "base (neither flag) + agentgateway",
++			cfg:  config.Config{Router: config.RouterAgentgateway},
++			want: installDir + "/agentgateway",
++		},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			if got := SystemOverlay(&tc.cfg); got != tc.want {
++				t.Errorf("SystemOverlay(%+v) = %q, want %q", tc.cfg, got, tc.want)
++			}
++		})
++	}
++}
++
++// --aws and --kind pick two overlays that cannot coexist (kind points atelet
++// at in-cluster rustfs with static creds, aws points it at S3 with IRSA), so
++// config.Load must reject the combination. Both profiles reaching
++// SystemOverlay at once would mean one silently wins and the install drifts
++// from what the operator asked for.
++func TestConfigRejectsAWSAndKindTogether(t *testing.T) {
++	t.Setenv("ATE_INSTALL_KIND", "true")
++	t.Setenv("ATE_INSTALL_AWS", "true")
++	// Isolate from any ambient dev-env the test host may have exported.
++	t.Setenv("NO_DEV_ENV", "1")
++
++	_, err := config.Load(config.Options{})
++	if err == nil {
++		t.Fatal("config.Load() accepted --kind and --aws together")
++	}
++	if !strings.Contains(err.Error(), "mutually exclusive") {
++		t.Errorf("error is missing the mutual-exclusion phrasing: %v", err)
++	}
++}
++
++// SubstituteVersion is the one place the AWS overlay's ${AWS_REGION} +
++// ${ATE_*_ROLE_ARN} placeholders are expanded. On an AWS install they must be
++// gone from the rendered bytes; on a non-AWS install the same call must leave
++// a manifest without them untouched.
++func TestSubstituteVersionExpandsAWSPlaceholders(t *testing.T) {
++	in := []byte("metadata:\n" +
++		"  annotations:\n" +
++		"    eks.amazonaws.com/role-arn: ${ATE_API_SERVER_ROLE_ARN}\n" +
++		"env:\n" +
++		"- name: AWS_REGION\n" +
++		"  value: ${AWS_REGION}\n" +
++		"- name: ATELET_ROLE_ARN\n" +
++		"  value: ${ATELET_ROLE_ARN}\n")
++
++	e := &Env{
++		Cfg: &config.Config{
++			AWS:                 true,
++			AWSRegion:           "us-west-2",
++			AteAPIServerRoleARN: "arn:aws:iam::111:role/api",
++			AteletRoleARN:       "arn:aws:iam::111:role/atelet",
++		},
++		substrateVersion:       "v1.2.3",
++		substrateVersionSuffix: "v1-2-3",
++	}
++	got, err := e.SubstituteVersion(in)
++	if err != nil {
++		t.Fatalf("SubstituteVersion: %v", err)
++	}
++	for _, want := range []string{
++		"us-west-2",
++		"arn:aws:iam::111:role/api",
++		"arn:aws:iam::111:role/atelet",
++	} {
++		if !strings.Contains(string(got), want) {
++			t.Errorf("rendered manifest is missing %q:\n%s", want, got)
++		}
++	}
++	for _, leftover := range []string{
++		"${AWS_REGION}",
++		"${ATE_API_SERVER_ROLE_ARN}",
++		"${ATELET_ROLE_ARN}",
++	} {
++		if strings.Contains(string(got), leftover) {
++			t.Errorf("rendered manifest still carries placeholder %q:\n%s", leftover, got)
++		}
++	}
++}
+diff --git a/cmd/ate-setup/internal/steps/version.go b/cmd/ate-setup/internal/steps/version.go
+index 8ac5ac72..8d8525a1 100644
+--- a/cmd/ate-setup/internal/steps/version.go
++++ b/cmd/ate-setup/internal/steps/version.go
+@@ -78,7 +78,11 @@ func (e *Env) AteletDaemonSetName() (string, error) {
+ var unquotedVersionScalar = regexp.MustCompile(`(?m)^(\s*[^:\n]+): \$\{SUBSTRATE_VERSION\}$`)
+ 
+ // SubstituteVersion fills the ${SUBSTRATE_VERSION} and
+-// ${SUBSTRATE_VERSION_SUFFIX} placeholders in a rendered manifest.
++// ${SUBSTRATE_VERSION_SUFFIX} placeholders in a rendered manifest, plus the
++// AWS-overlay placeholders ${AWS_REGION}, ${ATE_API_SERVER_ROLE_ARN}, and
++// ${ATELET_ROLE_ARN}. The AWS placeholders only appear in the aws overlays;
++// substituting the empty string on non-AWS installs is a no-op there and
++// leaves the rendered manifest unchanged.
+ func (e *Env) SubstituteVersion(manifest []byte) ([]byte, error) {
+ 	version, suffix, err := e.SubstrateVersion()
+ 	if err != nil {
+@@ -87,6 +91,14 @@ func (e *Env) SubstituteVersion(manifest []byte) ([]byte, error) {
+ 	s := unquotedVersionScalar.ReplaceAllString(string(manifest), `$1: "$${SUBSTRATE_VERSION}"`)
+ 	s = strings.ReplaceAll(s, "${SUBSTRATE_VERSION}", version)
+ 	s = strings.ReplaceAll(s, "${SUBSTRATE_VERSION_SUFFIX}", suffix)
++	// Cfg is nil in a handful of narrowly-scoped unit tests that only exercise
++	// the version placeholders; skip the AWS pass there rather than making
++	// every such test construct an empty config.
++	if e.Cfg != nil {
++		s = strings.ReplaceAll(s, "${AWS_REGION}", e.Cfg.AWSRegion)
++		s = strings.ReplaceAll(s, "${ATE_API_SERVER_ROLE_ARN}", e.Cfg.AteAPIServerRoleARN)
++		s = strings.ReplaceAll(s, "${ATELET_ROLE_ARN}", e.Cfg.AteletRoleARN)
++	}
+ 	return []byte(s), nil
+ }
+ 

@@ -1,0 +1,411 @@
+package main
+
+// Provisioning through ate-api with the gateway's own ServiceAccount token (principal
+// system:serviceaccount:agent-system:workspace-gateway, a global owner through the global AccessPolicy in
+// k8s/platform/workspace-gateway/ate-access-policy.yaml), and browser pairing through the workspace's
+// pairing endpoint (images/base/rootfs/usr/local/bin/workspace-pairing) on actor port 8081, via atenet-router.
+// The idle controller (idle.go) uses the same client and endpoint to suspend, resume and probe workspaces.
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	ateapi "go.ate.dev/substrate/api/ateapi/v1"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+	"sigs.k8s.io/yaml"
+)
+
+type provisioner interface {
+	// Provision creates atespace, template, actor and egress policy as needed and resumes the actor until it runs.
+	// The template is the persona's (persona.go).
+	Provision(ctx context.Context, ref actorRef, persona string) error
+	// GitIdentity sets git's global user.name/user.email in the workspace.
+	GitIdentity(ctx context.Context, ref actorRef, name, email string) error
+	// HostLabel sets what the workspace shows as its host (shell prompt, Quark's environment name) and the GitHub login
+	// its login banner reports ("" when not connected).
+	HostLabel(ctx context.Context, ref actorRef, label, github string) error
+	// AuthorizedKeys atomically replaces ~/.ssh/authorized_keys in the workspace via workspace-pairing.
+	AuthorizedKeys(ctx context.Context, ref actorRef, keys []string) error
+	Assignment(ctx context.Context, ref actorRef) (pod, node string)
+	// Delete removes the actor and its egress policy (an extra workspace, extra.go); gone already is fine.
+	Delete(ctx context.Context, ref actorRef) error
+}
+
+type ateProvisioner struct {
+	addr, serverName string // api.ate-system.svc:443, api.ate-system.svc
+	caFile           string // servicedns ClusterTrustBundle (same signer as the router's serving cert)
+	tokenFile        string // projected ServiceAccount token, audience api.ate-system.svc
+	templateDir      string // holds k8s/workspaces/template-<persona>.yaml (protojson as YAML)
+	egressFile       string // k8s/workspaces/egress-policy.yaml; egress-policy-<persona>.yaml beside it adds rules
+	image            string // overrides the base persona's image when set
+	pairPort         int
+	pair             *http.Client // DialContext through atenet-router
+	pollEvery        time.Duration
+	control          func() (ateapi.ControlClient, func(), error) // tests; nil: dial ate-api
+}
+
+// Substrate gives each actor a single egress policy named "default".
+const actorEgressPolicyName = "default"
+
+// bearerFile re-reads the projected token on every call: kubelet rotates it in place.
+type bearerFile string
+
+func (f bearerFile) GetRequestMetadata(context.Context, ...string) (map[string]string, error) {
+	b, err := os.ReadFile(string(f))
+	if err != nil {
+		return nil, err
+	}
+	return map[string]string{"authorization": "Bearer " + strings.TrimSpace(string(b))}, nil
+}
+
+func (bearerFile) RequireTransportSecurity() bool { return true }
+
+// client dials per operation (they are rare), so a rotated trust bundle is always picked up.
+func (p *ateProvisioner) client() (ateapi.ControlClient, func(), error) {
+	if p.control != nil {
+		return p.control()
+	}
+	ca, err := os.ReadFile(p.caFile)
+	if err != nil {
+		return nil, nil, err
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(ca) {
+		return nil, nil, errors.New("ate-api CA bundle has no certificates")
+	}
+	cc, err := grpc.NewClient(p.addr,
+		grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{ServerName: p.serverName, RootCAs: pool, MinVersion: tls.VersionTLS13})),
+		grpc.WithPerRPCCredentials(bearerFile(p.tokenFile)))
+	if err != nil {
+		return nil, nil, err
+	}
+	return ateapi.NewControlClient(cc), func() { _ = cc.Close() }, nil
+}
+
+// loadProto parses a protojson YAML file the way kubectl-ate -f does.
+func loadProto[T any, P interface {
+	*T
+	proto.Message
+}](path string) (P, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	j, err := yaml.YAMLToJSON(b)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	var v T
+	if err := protojson.Unmarshal(j, P(&v)); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return &v, nil
+}
+
+func ignoreExists(err error) error {
+	if status.Code(err) == codes.AlreadyExists {
+		return nil
+	}
+	return err
+}
+
+func (p *ateProvisioner) Provision(ctx context.Context, ref actorRef, persona string) error {
+	if persona == "" {
+		persona = defaultPersona
+	}
+	if !personaName.MatchString(persona) { // it becomes a file name
+		return fmt.Errorf("bad persona %q", persona)
+	}
+	tmpl, err := loadProto[ateapi.ActorTemplate](templatePath(p.templateDir, persona))
+	if err != nil {
+		return err
+	}
+	pol, err := loadProto[ateapi.EgressPolicy](p.egressFile)
+	if err != nil {
+		return err
+	}
+	// The persona's own rules (bedrock-users: bedrock-proxy). No file: the shared rules only, so no Bedrock.
+	switch extra, err := loadProto[ateapi.EgressPolicy](strings.TrimSuffix(p.egressFile, ".yaml") + "-" + persona + ".yaml"); {
+	case err == nil:
+		pol.Rules = append(pol.Rules, extra.Rules...)
+	case !errors.Is(err, fs.ErrNotExist):
+		return err
+	}
+	tmpl.Metadata.Atespace = ref.atespace
+	pol.Metadata = &ateapi.ResourceMetadata{Atespace: ref.atespace, Name: actorEgressPolicyName}
+	if p.image != "" && persona == defaultPersona {
+		tmpl.Containers[0].Image = p.image
+	}
+	c, done, err := p.client()
+	if err != nil {
+		return err
+	}
+	defer done()
+	obj := &ateapi.ObjectRef{Atespace: ref.atespace, Name: ref.name}
+	if _, err := c.CreateAtespace(ctx, &ateapi.CreateAtespaceRequest{Atespace: &ateapi.Atespace{
+		Metadata: &ateapi.ResourceMetadata{Name: ref.atespace}}}); ignoreExists(err) != nil {
+		return fmt.Errorf("create atespace: %w", err)
+	}
+	if _, err := c.CreateActorTemplate(ctx, &ateapi.CreateActorTemplateRequest{ActorTemplate: tmpl}); ignoreExists(err) != nil {
+		return fmt.Errorf("create actor template: %w", err)
+	}
+	if _, err := c.CreateActor(ctx, &ateapi.CreateActorRequest{Actor: &ateapi.Actor{
+		Metadata:      &ateapi.ResourceMetadata{Atespace: ref.atespace, Name: ref.name},
+		ActorTemplate: &ateapi.ObjectRef{Atespace: ref.atespace, Name: tmpl.GetMetadata().GetName()},
+	}}); ignoreExists(err) != nil {
+		return fmt.Errorf("create actor: %w", err)
+	}
+	// Before the first resume, so the actor never runs without its policy. A retry keeps an existing one.
+	if _, err := c.CreateActorEgressPolicy(ctx, &ateapi.CreateActorEgressPolicyRequest{Actor: obj, EgressPolicy: pol}); ignoreExists(err) != nil {
+		return fmt.Errorf("create egress policy: %w", err)
+	}
+	for resumed := false; ; {
+		a, err := c.GetActor(ctx, &ateapi.GetActorRequest{Actor: obj})
+		if err != nil {
+			return fmt.Errorf("get actor: %w", err)
+		}
+		switch st := a.GetStatus().GetState(); st {
+		case ateapi.ActorState_ACTOR_STATE_RUNNING:
+			return nil
+		case ateapi.ActorState_ACTOR_STATE_SUSPENDED, ateapi.ActorState_ACTOR_STATE_UNSPECIFIED:
+			if !resumed {
+				if _, err := c.ResumeActor(ctx, &ateapi.ResumeActorRequest{Actor: obj}); err != nil && status.Code(err) != codes.Aborted {
+					return fmt.Errorf("resume actor: %w", err)
+				}
+				resumed = true
+			}
+		case ateapi.ActorState_ACTOR_STATE_CRASHED:
+			if resumed { // crashed again after our resume: don't loop
+				return fmt.Errorf("actor is %s", st)
+			}
+			if _, err := c.RevertActor(ctx, &ateapi.RevertActorRequest{Actor: obj}); err != nil {
+				return fmt.Errorf("revert crashed actor: %w", err)
+			}
+			continue // SUSPENDED now: the next GetActor takes the resume branch
+		case ateapi.ActorState_ACTOR_STATE_DELETING:
+			return fmt.Errorf("actor is %s", st)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("waiting for the actor to run: %w", ctx.Err())
+		case <-time.After(p.pollEvery):
+		}
+	}
+}
+
+func (p *ateProvisioner) Delete(ctx context.Context, ref actorRef) error {
+	c, done, err := p.client()
+	if err != nil {
+		return err
+	}
+	defer done()
+	obj := &ateapi.ObjectRef{Atespace: ref.atespace, Name: ref.name}
+	if _, err := c.DeleteActorEgressPolicy(ctx, &ateapi.DeleteActorEgressPolicyRequest{Actor: obj, Name: actorEgressPolicyName}); ignoreNotFound(err) != nil {
+		return fmt.Errorf("delete egress policy: %w", err)
+	}
+	if _, err := c.DeleteActor(ctx, &ateapi.DeleteActorRequest{Actor: obj}); ignoreNotFound(err) != nil {
+		return fmt.Errorf("delete actor: %w", err)
+	}
+	return nil
+}
+
+func ignoreNotFound(err error) error {
+	if status.Code(err) == codes.NotFound {
+		return nil
+	}
+	return err
+}
+
+// Revert discards a crashed actor's lost execution and leaves it SUSPENDED on its durable snapshot.
+func (p *ateProvisioner) Revert(ctx context.Context, atespace, actor string) error {
+	c, done, err := p.client()
+	if err != nil {
+		return err
+	}
+	defer done()
+	_, err = c.RevertActor(ctx, &ateapi.RevertActorRequest{Actor: &ateapi.ObjectRef{Atespace: atespace, Name: actor}})
+	return err
+}
+
+func (p *ateProvisioner) Assignment(ctx context.Context, ref actorRef) (string, string) {
+	c, done, err := p.client()
+	if err != nil {
+		return "", ""
+	}
+	defer done()
+	a, err := c.GetActor(ctx, &ateapi.GetActorRequest{Actor: &ateapi.ObjectRef{Atespace: ref.atespace, Name: ref.name}})
+	if err != nil {
+		return "", ""
+	}
+	w := a.GetStatus().GetWorkerAssignment()
+	if w == nil {
+		return "", ""
+	}
+	return w.GetWorkerNamespace() + "/" + w.GetWorkerPod(), w.GetNodeName()
+}
+
+// Actor reads the actor from ate-api (admin.go).
+func (p *ateProvisioner) Actor(ctx context.Context, ref actorRef) (*ateapi.Actor, error) {
+	c, done, err := p.client()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	return c.GetActor(ctx, &ateapi.GetActorRequest{Actor: &ateapi.ObjectRef{Atespace: ref.atespace, Name: ref.name}})
+}
+
+// ActorState is the actor's Substrate state (idle.go).
+func (p *ateProvisioner) ActorState(ctx context.Context, ref actorRef) (ateapi.ActorState, error) {
+	c, done, err := p.client()
+	if err != nil {
+		return 0, err
+	}
+	defer done()
+	a, err := c.GetActor(ctx, &ateapi.GetActorRequest{Actor: &ateapi.ObjectRef{Atespace: ref.atespace, Name: ref.name}})
+	return a.GetStatus().GetState(), err
+}
+
+// Suspend is a synchronous suspend: it returns once the snapshot is in S3, so a lost node can't take it along.
+func (p *ateProvisioner) Suspend(ctx context.Context, ref actorRef) error {
+	c, done, err := p.client()
+	if err != nil {
+		return err
+	}
+	defer done()
+	_, err = c.SuspendActor(ctx, &ateapi.SuspendActorRequest{Actor: &ateapi.ObjectRef{Atespace: ref.atespace, Name: ref.name},
+		Options: &ateapi.SuspendOptions{Mode: ateapi.DurabilityMode_DURABILITY_MODE_SYNCHRONOUS}})
+	return err
+}
+
+// Resume starts a suspended actor; ABORTED (someone else is resuming it) counts as done.
+func (p *ateProvisioner) Resume(ctx context.Context, ref actorRef) error {
+	c, done, err := p.client()
+	if err != nil {
+		return err
+	}
+	defer done()
+	_, err = c.ResumeActor(ctx, &ateapi.ResumeActorRequest{Actor: &ateapi.ObjectRef{Atespace: ref.atespace, Name: ref.name}})
+	if status.Code(err) == codes.Aborted {
+		return nil
+	}
+	return err
+}
+
+// Activity reads what Quark is doing from the workspace endpoint (GET /activity). Call it only for a RUNNING actor:
+// through the router, a request to a suspended one resumes it. Older images answer 404, which is an error here.
+func (p *ateProvisioner) Activity(ctx context.Context, ref actorRef) (quarkActivity, error) {
+	var a quarkActivity
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+upstreamHost(ref.atespace, ref.name, p.pairPort)+"/activity", nil)
+	if err != nil {
+		return a, err
+	}
+	resp, err := p.pair.Do(req)
+	if err != nil {
+		return a, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return a, fmt.Errorf("activity endpoint: HTTP %d", resp.StatusCode)
+	}
+	return a, json.NewDecoder(io.LimitReader(resp.Body, 4<<10)).Decode(&a)
+}
+
+// Eviction is when the workspace's PID1 last got SIGTERM (GET /eviction; idle.go). RUNNING actors only, like Activity.
+// Images without the endpoint (0.3.0 and older) answer 404, which is no SIGTERM: their PID1 exits on one anyway.
+func (p *ateProvisioner) Eviction(ctx context.Context, ref actorRef) (time.Time, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+upstreamHost(ref.atespace, ref.name, p.pairPort)+"/eviction", nil)
+	if err != nil {
+		return time.Time{}, err
+	}
+	resp, err := p.pair.Do(req)
+	if err != nil {
+		return time.Time{}, err
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound:
+		return time.Time{}, nil
+	default:
+		return time.Time{}, fmt.Errorf("eviction endpoint: HTTP %d", resp.StatusCode)
+	}
+	var e struct {
+		SIGTERM int64 `json:"sigterm"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<10)).Decode(&e); err != nil || e.SIGTERM <= 0 {
+		return time.Time{}, err
+	}
+	return time.Unix(e.SIGTERM, 0), nil
+}
+
+// GitIdentity posts to the workspace-pairing endpoint (port 8081), retrying across a cold boot.
+func (p *ateProvisioner) GitIdentity(ctx context.Context, ref actorRef, name, email string) error {
+	body, _ := json.Marshal(map[string]string{"name": name, "email": email})
+	return p.post(ctx, ref, "/git-identity", body)
+}
+
+func (p *ateProvisioner) HostLabel(ctx context.Context, ref actorRef, label, github string) error {
+	body, _ := json.Marshal(map[string]string{"label": label, "github": github})
+	return p.post(ctx, ref, "/host-label", body)
+}
+
+func (p *ateProvisioner) AuthorizedKeys(ctx context.Context, ref actorRef, keys []string) error {
+	if keys == nil {
+		keys = []string{}
+	}
+	body, _ := json.Marshal(map[string][]string{"keys": keys})
+	return p.post(ctx, ref, "/authorized-keys", body)
+}
+
+// post sends body to path on the workspace endpoint, expecting 204, with cold-boot retries.
+func (p *ateProvisioner) post(ctx context.Context, ref actorRef, path string, body []byte) error {
+	var err error
+	for i := 0; i < 3; i++ {
+		if err = p.postOnce(ctx, ref, path, body); err == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+	}
+	return err
+}
+
+func (p *ateProvisioner) postOnce(ctx context.Context, ref actorRef, path string, body []byte) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+upstreamHost(ref.atespace, ref.name, p.pairPort)+path, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := p.pair.Do(req)
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("workspace endpoint %s: HTTP %d", path, resp.StatusCode)
+	}
+	return nil
+}
