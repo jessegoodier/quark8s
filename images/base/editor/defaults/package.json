@@ -1,0 +1,13 @@
+{
+  "name": "editor-defaults",
+  "displayName": "quark8s Editor Defaults",
+  "publisher": "quark8s",
+  "version": "1.0.0",
+  "engines": { "vscode": "^1.105.0" },
+  "contributes": {
+    "configurationDefaults": {
+      "workbench.colorTheme": "Dark 2026",
+      "window.autoDetectColorScheme": false
+    }
+  }
+}

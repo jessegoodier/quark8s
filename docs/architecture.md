@@ -29,7 +29,9 @@ flowchart LR
     end
 
     subgraph Actor["Workspace actor · gVisor · atespace u-&lt;id&gt;"]
-        Quark["quarkd serve :8080"]
+        Web["workspace-web :8080"]
+        Quark["Quark hosted UI · loopback :8082"]
+        Editor["VSCodium Web · loopback :8787"]
         Pair["workspace-pairing :8081"]
         SSHD["sshd :2222"]
     end
@@ -45,7 +47,8 @@ flowchart LR
     Browser --> NLB --> SSO --> GW
     GW --> Router
     SSHClient["ssh"] --> SSHGW["ssh-gateway"] --> Router
-    Router --> Quark & Pair
+    Router --> Web & Pair
+    Web --> Quark & Editor
     Pair --> SSHD
     Actor --> Egress
     Egress --> FinOps --> Bedrock
@@ -96,7 +99,7 @@ sequenceDiagram
         R->>A: resume if suspended
         R-->>G: 503/504 while resuming
         G->>R: retry up to RESUME_WAIT (90 s)
-        A-->>B: Quark UI / WebSocket
+        A-->>B: Quark or VSCodium UI / WebSocket
     end
 ```
 

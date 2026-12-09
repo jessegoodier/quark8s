@@ -388,6 +388,18 @@ class QuarkdActivityEndpointTests(unittest.TestCase):
         self.assertEqual(self.fake_path, "/v1/internal/activity")
         self.assertIsNone(self.fake_origin, "no Origin header: quarkd rejects disallowed origins")
 
+    def test_editor_edits_advance_workspace_activity(self) -> None:
+        self.fake_body = b'{"version":1,"busy":false,"waiting":false}'
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "activity"
+            with mock.patch.dict(os.environ, {"WORKSPACE_EDITOR_ACTIVITY": str(path)}):
+                self.assertEqual(json.loads(self.get("/activity")[1])["lastActivity"], 0)
+                path.touch()
+                os.utime(path, (1795288134, 1795288134))
+                status, body = self.get("/activity")
+                self.assertEqual(status, 200)
+                self.assertEqual(json.loads(body)["lastActivity"], 1795288134)
+
     def test_bad_probes_are_5xx(self) -> None:
         cases = {
             "http 500": (500, b'{"version":1,"busy":false,"waiting":false}'),

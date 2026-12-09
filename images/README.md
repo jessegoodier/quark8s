@@ -5,7 +5,7 @@ Ubuntu 24.04 is used so workspaces have a full shell, package manager, and offic
 
 ```
 ubuntu:24.04@sha256:…            (pinned by digest)
-└── base                         quark, Claude Code, Codex, Node LTS, Python/uv/ruff/pre-commit, git/gh,
+└── base                         Quark, VSCodium Web, Claude Code, Codex, Node LTS, Python/uv/ruff/pre-commit, git/gh,
     │                            CLI tools, mise, Chrome for Testing + chrome-devtools-mcp,
     │                            base/mise.toml: IT tools (kubectl, helm, kustomize, terraform, shellcheck,
     │                            hadolint, trivy, crane, sops, aws, vault) and workspace tools (Go,
@@ -78,6 +78,11 @@ For ECR, push by digest and reference the digest in the ActorTemplate. Pushing i
 1. **Base OS:** `crane digest ubuntu:24.04`, update `UBUNTU_IMAGE` in `base/Containerfile`.
 2. **Base tools:** edit the `ARG`s at the top of `base/Containerfile` (`NODE_VERSION`, `UV_VERSION`, `RUFF_VERSION`, `PRE_COMMIT_VERSION`, `JUST_VERSION`, `YQ_VERSION`, `GH_VERSION`, `MISE_VERSION`, `CLAUDE_CODE_VERSION`, `BOB_VERSION`, `CHROME_VERSION`, `CHROME_DEVTOOLS_MCP_VERSION`). Checksums are fetched from the upstream release at build time, so there is nothing to recompute. Latest versions: `npm view <pkg> version`, `gh api repos/<o>/<r>/releases/latest -q .tag_name`, Chrome for Testing: `curl -s https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json`.
    **Quark:** built from source in the Containerfile's `quark-build` stage (`scripts/build-quark.sh`) from `QUARK_REPO` at `QUARK_REF` (a branch or tag, resolved at build time). The revision is recorded in `/opt/quark/COMMIT`. It installs `/opt/quark/bin/quarkd` and `/opt/quark/web`.
+
+   **VSCodium Web:** the Linux `reh-web` release and Jesse Goodier's Good Branch Manager VSIX are pinned by version
+   and SHA-256 in the Containerfile. The workspace serves `/code/` behind the same SSO as Quark. VSCodium defaults
+   to Dark 2026 and respects user theme settings. VSCodium telemetry is off. Recent text edits count toward the idle
+   timeout, and editor settings and user-installed extensions live in the durable home.
 3. **Toolchains:** edit `base/mise.toml` (every profile) or `<persona>/mise.toml` (`mise ls-remote <tool>` to list versions). `RUST_VERSION` is an `ARG` in `base/Containerfile`; Playwright and Postgres major are `ARG`s in the persona Containerfiles.
 4. Rebuild, run the smoke test, then publish by digest. A new digest means a new ActorTemplate version (keeping the same volumes and mounts).
 5. **Agents:** `just images-bump` (`scripts/image-bump-versions.py`) sets `CLAUDE_CODE_VERSION`, `BOB_VERSION`, `CODEX_VERSION` and `PI_VERSION` (npm `latest`) and `KIRO_VERSION`/`KIRO_SHA256` (Kiro's stable manifest), and raises the patch of `IMAGE_VERSION` on **every** run, even with no agent change (ECR tags are immutable; skipped versions are fine). Minor/major bumps of `IMAGE_VERSION` are by hand. `--check` only reports. Quark is whatever `QUARK_REF` points at when that image is built.
@@ -88,8 +93,8 @@ For ECR, push by digest and reference the digest in the ActorTemplate. Pushing i
 `workspace/agents:<IMAGE_VERSION>`, checks that `quark`, `claude` and `codex` report the
 pinned versions in both images, and that Bob, Kiro and Pi are present only in agents, and that the other tools run; that `/versions.txt` lists the
 image version and the pinned agents (printed as a markdown table, appended to `$GITHUB_STEP_SUMMARY` when set); then
-starts the entrypoint and checks `quarkd serve` on :8080, a pairing credential and `/activity` (Quark's state, read by the
-gateway's idle suspend) from :8081, that SIGTERM leaves the container and quark running and shows on `/eviction`, the Bob, Kiro and Quark settings seeds, the chrome-devtools MCP seed in `~/.claude.json` and, in agents, the Pi seed. `--target base|agents` limits it to one
+starts the entrypoint and checks Quark and VSCodium Web on :8080, `/activity` on :8081 for idle suspend,
+that SIGTERM leaves the container and Quark running and shows on `/eviction`, the Bob, Kiro and Quark settings seeds, the chrome-devtools MCP seed in `~/.claude.json` and, in agents, the Pi seed. `--target base|agents` limits it to one
 image; `--no-build` tests existing tags.
 Publish with `just images-base-push` (`scripts/image-push.py`): it pushes `IMAGE_VERSION` of both and pins the digests
 in the persona templates (`TEMPLATES` in the script). If the tag already exists in ECR it warns and pins the existing digest instead of

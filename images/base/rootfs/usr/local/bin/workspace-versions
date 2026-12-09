@@ -29,6 +29,7 @@ tmp=$(mktemp)
   npm ls -g --depth=0 --json 2>/dev/null | jq -r '.dependencies | to_entries[] | "\(.key) \(.value.version)"'
   ver node node --version
   ver quarkd quarkd --version
+  ver vscodium /opt/vscodium/bin/codium-server --version
   # /opt/quark/COMMIT is "<sha> <ref> <repo>": the source quarkd was built from.
   printf 'quarkd-commit %s\n' "$(awk '{ print $1 }' /opt/quark/COMMIT 2>/dev/null | grep . || echo unknown)"
   if command -v kiro-cli >/dev/null; then

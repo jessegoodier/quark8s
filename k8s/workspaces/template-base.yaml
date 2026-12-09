@@ -21,7 +21,7 @@ containers:
 - name: workspace
   # Pinned by scripts/image-push.py; the trailing comment is the image tag.
   image: QUARK8S_ECR_REGISTRY/workspace/base@sha256:46548be8ffd66b8cdfc62bcb6fbe29dad5a557890d095abbcc0e5b6f41389704  # workspace/base:0.3.10
-  # Image ENTRYPOINT: workspace-entrypoint -> quarkd serve --hosted-listen 0.0.0.0:8080 --web-dir /opt/quark/web
+  # Image ENTRYPOINT: workspace-entrypoint -> workspace-web on :8080 (Quark and VSCodium)
   # No Bedrock: this persona's egress policy has no bedrock-proxy rule (egress-policy.yaml); see template-bedrock-users.yaml.
   wakeupProbe:
     httpGet:

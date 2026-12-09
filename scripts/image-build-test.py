@@ -14,7 +14,8 @@ scripts/image-bump-versions.py). Quark is whatever QUARK_REF points at when the 
 
 Checks, per image:
   1. Tool versions: quarkd, claude, codex (plus bob, kiro-cli and pi in agents) report exactly the pinned versions; node, uv,
-     ruff, gh, just, mise, chrome (headless) and chrome-devtools-mcp all run. The optional agents are absent in base.
+     ruff, gh, just, mise, chrome (headless), VSCodium and chrome-devtools-mcp all run.
+     Good Branch Manager is bundled. The optional agents are absent in base.
   2. /versions.txt: lists the image version, the image's installed agents at the pinned versions, and quarkd with
      its commit. It is printed as a markdown table and appended to $GITHUB_STEP_SUMMARY when that is set.
   3. Entrypoint: the container starts as uid 1000 and quarkd's hosted listener answers on :8080 (GET / is HTML with
@@ -119,6 +120,8 @@ def pinned() -> dict[str, str]:
         "KIRO_VERSION",
         "CODEX_VERSION",
         "PI_VERSION",
+        "VSCODIUM_VERSION",
+        "GOOD_BRANCH_MANAGER_VERSION",
     ):
         m = re.search(rf"^ARG {arg}=(\S+)$", text, re.MULTILINE)
         if not m:
@@ -212,6 +215,7 @@ def test_versions(image: str, v: dict[str, str], agents: bool) -> None:
 BASE_TOOLS = {
     "@anthropic-ai/claude-code": "CLAUDE_CODE_VERSION",
     "@openai/codex": "CODEX_VERSION",
+    "vscodium": "VSCODIUM_VERSION",
 }
 AGENT_TOOLS = {
     "@earendil-works/pi-coding-agent": "PI_VERSION",
@@ -288,7 +292,7 @@ def test_telemetry_off(cid: str, agents: bool) -> None:
     )
 
 
-def test_entrypoint(image: str, timeout: int, agents: bool) -> None:
+def test_entrypoint(image: str, timeout: int, agents: bool, versions: dict[str, str]) -> None:
     r = docker(
         "run",
         "-d",
@@ -337,6 +341,34 @@ def test_entrypoint(image: str, timeout: int, agents: bool) -> None:
         # The idle probe is loopback-only (127.0.0.1:7380); the hosted listener must not serve it.
         code, _ = http(f"http://{ports['8080']}/v1/internal/activity")
         check(code == 404, "/v1/internal/activity is not served on :8080", f"HTTP {code}")
+
+        # VSCodium starts alongside Quark and may need its own startup window.
+        editor = f"http://{ports['8080']}/code/?folder=%2Fhome%2Fdev"
+        deadline = time.monotonic() + timeout
+        while True:
+            code, body = http(editor)
+            if code == 200 or time.monotonic() >= deadline:
+                break
+            time.sleep(1)
+        check(code == 200 and "vscode-workbench-web-configuration" in body, "VSCodium Web serves /code/")
+        code, _ = http(editor, headers={"Origin": "https://other.example"})
+        check(code == 403, "VSCodium rejects cross-origin requests", f"HTTP {code}")
+        r = docker(
+            "exec", cid, "jq", "-r", '.publisher + "." + .name + "@" + .version',
+            "/opt/vscodium/extensions/good-branch-manager/package.json",
+        )  # fmt: skip
+        check(
+            r.returncode == 0
+            and r.stdout.strip()
+            == f"JesseGoodier.good-branch-manager@{versions['GOOD_BRANCH_MANAGER_VERSION']}",
+            "Good Branch Manager is bundled",
+            r.stdout.strip(),
+        )
+        args = docker("exec", cid, "ps", "-eww", "-o", "args=").stdout
+        check(
+            any("server-main.js" in line and "--telemetry-level off" in line for line in args.splitlines()),
+            "VSCodium server telemetry is off",
+        )
 
         # The gateway's idle suspend reads quarkd's probe through this; any probe failure must be a 5xx there.
         code, body = http(f"http://{ports['8081']}/activity")
@@ -464,7 +496,7 @@ def main() -> None:
         test_versions(image, v, agents)
         test_versions_file(image, v, agents)
         test_motd(image)
-        test_entrypoint(image, args.timeout, agents)
+        test_entrypoint(image, args.timeout, agents, v)
     if failures:
         console.print(f"[bold red]{len(failures)} check(s) failed[/] for {', '.join(images)}")
         sys.exit(1)
