@@ -16,7 +16,7 @@ ARG UBUNTU_IMAGE=ubuntu:24.04@sha256:73b999393d07f2bf65a40373778a44dc9a6d54ad771
 # Published tag of both images (semver). scripts/image-bump-versions.py raises the patch on every run; minor/major by
 # hand. ECR is immutable: a rebuilt image needs a new value, or image-push.py pins the old digest. Each stage takes it
 # in only before its last layer, so a bump rebuilds just that layer (and the agents stage).
-ARG IMAGE_VERSION=0.4.0
+ARG IMAGE_VERSION=0.4.1
 # Quark, built from source by scripts/build-quark.sh in the quark-build stage below. QUARK_REF is a branch or tag.
 # The checkout below resolves it at build time, so a moved branch rebuilds this stage. The revision lands in
 # /opt/quark/COMMIT; it is not pinned in this file. A published image still needs a new IMAGE_VERSION (ECR tags
@@ -297,7 +297,7 @@ ENV RUSTUP_HOME=/opt/rustup \
 ARG CLAUDE_CODE_VERSION=2.1.337
 # OpenAI Codex CLI (`codex`): npm package; the native binary comes from a per-platform optional dependency, no
 # install script.
-ARG CODEX_VERSION=0.174.0
+ARG CODEX_VERSION=0.175.0
 RUN without-trust-env npm install -g --no-fund --no-audit --registry=https://registry.npmjs.org/ \
       "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
       "@openai/codex@${CODEX_VERSION}" \
@@ -356,9 +356,9 @@ ARG BOB_VERSION=2.1.0
 # scripts/image-bump-versions.py bumps all three together. Users
 # sign in themselves (`kiro-cli login`, billed to their Kiro subscription, not Bedrock); it goes out through the
 # open tls_passthrough rule.
-ARG KIRO_VERSION=3.8.2
-ARG KIRO_SHA256=dc3777edc1b4f6a8dfcaf3ad14bfc8ac5dea92d899a8561b8cf410954e7cc0ad
-ARG KIRO_SHA256_ARM64=a0d1bcba01e20490db307a170571504bbffe7ef54587c43f896dbba1d4269fa0
+ARG KIRO_VERSION=3.10.1
+ARG KIRO_SHA256=3a710a9fc95cc0e5f8a3ebdd531e4ee2edc956c322dc4c1a3114a8b9a9853a5a
+ARG KIRO_SHA256_ARM64=347535d2ac07d18777e444e7cdcbe49e20fa4059525030dd02718313a20f4744
 
 # Bob sends a placeholder API key that the credential provider replaces at egress.
 ENV BOB_API_KEY=placeholder KIRO_DEFAULT_SETTINGS=/etc/kiro/default-settings.json
@@ -383,7 +383,7 @@ RUN --mount=type=bind,source=scripts,target=/scripts \
 
 # Pi coding agent (`pi`): npm package, installed with --ignore-scripts. No credentials: users sign in with their own
 # account (`/login` in pi). workspace-entrypoint seeds its settings only where it is installed.
-ARG PI_VERSION=1.8.0
+ARG PI_VERSION=1.9.0
 RUN without-trust-env npm install -g --ignore-scripts --no-fund --no-audit --registry=https://registry.npmjs.org/ \
       "@earendil-works/pi-coding-agent@${PI_VERSION}" \
  && npm cache clean --force
