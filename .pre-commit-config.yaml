@@ -29,10 +29,13 @@ repos:
       - id: gitleaks
         always_run: true
         stages: [pre-commit]
+      # Scans the checked-out commit's history only, not --all: CI fetches every branch, and another branch's commits
+      # judged by this branch's .gitleaks.toml miss that branch's own allowlist entries. Each branch gets scanned
+      # by its own PR run with its own config.
       - id: gitleaks
         alias: gitleaks-history
         name: Scan Git history for secrets
-        entry: gitleaks git --redact --log-opts=--all
+        entry: gitleaks git --redact --log-opts=HEAD
         always_run: true
         stages: [manual]
   - repo: local
