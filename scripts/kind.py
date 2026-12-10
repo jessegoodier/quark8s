@@ -81,7 +81,7 @@ ROOT = Path(__file__).resolve().parent.parent
 _spec = importlib.util.spec_from_file_location("install_substrate", ROOT / "scripts/install_substrate.py")
 _pilot = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_pilot)
-UPSTREAM, COMMIT = _pilot.UPSTREAM, _pilot.COMMIT
+UPSTREAM, COMMIT, RELEASE = _pilot.UPSTREAM, _pilot.COMMIT, _pilot.RELEASE  # k8s/substrate/release.json
 INGRESS_SPIFFE_IDS, CREDENTIAL_PROVIDER = _pilot.INGRESS_SPIFFE_IDS, _pilot.CREDENTIAL_PROVIDER
 
 CLUSTER = "quark8s"
@@ -90,7 +90,9 @@ CACHE = Path.home() / ".cache/quark8s"
 SRC = CACHE / f"substrate-{COMMIT[:7]}"
 ATE = CACHE / f"kubectl-ate-{COMMIT[:7]}"  # same binary scripts/workspace.py builds
 IMAGE_REPO = "ghcr.io/agent-substrate/substrate"  # released multi-arch (amd64 + arm64) images
-IMAGE_TAG = "v1.0.0"  # the release COMMIT is tagged as
+IMAGE_TAG = (
+    RELEASE.version
+)  # the release COMMIT is tagged as; install_substrate() checks the digests it resolves to
 DEMO_ATESPACE, DEMO_ACTOR, DEMO_PORT = "ate-demo-counter", "kind-gate", 8000
 
 AWS_REGION = "us-east-1"  # moto's
@@ -244,6 +246,7 @@ def ensure_checkout() -> None:
     CACHE.mkdir(parents=True, exist_ok=True)
     run(["git", "clone", "-q", UPSTREAM, str(SRC)])
     run(["git", "checkout", "-q", COMMIT], cwd=SRC)
+    _pilot.substrate_release.check_checkout(SRC, RELEASE)
 
 
 def ensure_kubectl_ate() -> None:
@@ -347,6 +350,8 @@ def install_substrate(env: dict) -> None:
         "ate-system",
         "--sandbox-classes=gvisor",
     )
+    if problems := _pilot.substrate_release.running_image_problems(CONTEXT, RELEASE):
+        raise SystemExit("Substrate images that are not the pinned digests:\n  " + "\n  ".join(problems))
 
 
 def demo(env: dict) -> None:

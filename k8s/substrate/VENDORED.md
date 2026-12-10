@@ -32,6 +32,12 @@ Our own derivative work is **not** under `vendor/`: `overlay/aws/` (a v1.0.0 rew
 It keeps the Apache-2.0 terms; the files carry no upstream header because they share no text with the PR files
 beyond the kustomize schema, but they follow the PR's structure and credit it.
 
+`vendor/v1.0.0/pkg/postgressetup/setup.sql` (and the credential provider proto in
+`services/github-credential-provider/credprovider/`) are byte-identical at every release since: `release.json` records
+the upstream sha256 of each vendored file at the pinned commit, `scripts/substrate-bump.py` refuses a bump that changes
+one, and its `--verify` (pre-commit) fails if a local copy drifts. The directory keeps its `v1.0.0` name because that is
+the tag it was copied from.
+
 ## Re-vendoring
 
 ```sh

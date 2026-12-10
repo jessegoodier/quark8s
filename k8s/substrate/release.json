@@ -1,0 +1,50 @@
+{
+  "version": "v1.0.1",
+  "commit": "20778a6dbb01f13024642851bb592bf67c9fec05",
+  "published": "2026-11-20",
+  "images": {
+    "ate-idp-server": "sha256:5d9302255998a3f376cbea8d8860488d20b6c030417c0c3ea7fba53a67f2c9f7",
+    "ateapi": "sha256:5d9f6da2e1446766a48908764891cc3c66cc6ff657279415c0d3839d5e9476ee",
+    "atecontroller": "sha256:b63519a821f4c702a689caf5b1ff549a8d6134ac3da94def30c71f914a70d614",
+    "atelet": "sha256:f6707957b470d8a8529e65a4ec3eb1ad5182a607b313b6b1628c7fe6c0e5a9e6",
+    "atenet": "sha256:ccfa3265be2f45d5ffa7d86ffbe32fa0976426eb1fe1bb28dffbce451c1ea5d7",
+    "ateworker-gvisor": "sha256:fd0c6a46d6c69d485856171e632906e774594bea9d00011a4d7038be3e084a2a",
+    "ateworker-microvm": "sha256:c424bf0ca945bf0b4328d40b2709030f56195e90d7a7599a92b74423769111ab",
+    "envoy-dataplane": "sha256:6f59332e4e45da4b1600cf1f0c2104c595d875b661be86b4b8c5b16603ad8191",
+    "kubernetes-secrets": "sha256:46a2872c624c6e3af98984f1097d2205f012ea6c471516ac5189ceb3adef96e5",
+    "objectstore-plugin": "sha256:311cc9cfb9ee8c344f3ebc3e4d5cafb88468840023b62d1c47c6338ed32b0352",
+    "podcertcontroller": "sha256:46aa01a624053c23080da41ea37937afc5b544cecf77088ab2196b4ffb734b4f"
+  },
+  "gvisor": [
+    {
+      "name": "v6",
+      "release": "20261026.0",
+      "arch": "x86_64",
+      "sha256": "708afc62f2ee82d19930c703e85f9dab4f27a78c0aec40c0f55eb1040107f1a7"
+    },
+    {
+      "name": "v6",
+      "release": "20261026.0",
+      "arch": "aarch64",
+      "sha256": "6257e49955f13e6caceb2c4181c5dc5406c460e805940c944e67ad65553f5b02"
+    },
+    {
+      "name": "v7",
+      "release": "20261102.0",
+      "arch": "x86_64",
+      "sha256": "a1439ffbba7d212e0fde32ea79fa9bb51cbc4c5f6c16af1f047260290b861d42"
+    },
+    {
+      "name": "v7",
+      "release": "20261102.0",
+      "arch": "aarch64",
+      "sha256": "f702ae92ad7a0c4134be34ca23f52966dbb696db0c0f5b8ec439210ab2cd7c6a"
+    }
+  ],
+  "vendored": {
+    "api/credprovider/v1/credprovider.pb.go": "0a9feddc66e450fb4171e8f5b9055db1bf13a671703635a039cf1b5d71b006fb",
+    "api/credprovider/v1/credprovider.proto": "6721d5f5dc83d3dc2e37db1e67afea02fc4c200134e899225ce5ec0c0bd1a754",
+    "api/credprovider/v1/credprovider_grpc.pb.go": "529b89bcec6166491a6b28567b4d604d0a5467a2f887efa5a76999b94ddf2aa4",
+    "pkg/postgressetup/setup.sql": "609aa9900dcee152a9e8cc75b9fd6ec57f37e70ed9dfd73c820cf2e2bf310a09"
+  }
+}

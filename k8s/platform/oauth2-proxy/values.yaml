@@ -17,14 +17,21 @@ config:
     email_domains = [ "example.com" ]
     oidc_groups_claim = "group_claims"
     allowed_groups = [ "quark8s_admins", "quark8s_users", "quark8s_profile_bedrock_users", "quark8s_profile_engineering" ]
-    cookie_refresh = "12h"
+    # cookie_refresh: on the first request after a session is this old, oauth2-proxy redeems its refresh token with the
+    # issuer and stores the new ID token, before it proxies that request (v7.15 storedSessionLoader). So the ID token it
+    # forwards to the gateway is at most 30 minutes old, well inside any provider's ID token lifetime (1h or more; the
+    # gateway's `id token ok` log shows ours as `lifetime`), and the gateway can check `exp` strictly
+    # (ID_TOKEN_ENFORCE, ID_TOKEN_EXPIRY_GRACE=0). It also means a user disabled at the issuer loses access within 30
+    # minutes: a refresh answered with invalid_grant clears the session. Keep it under half the ID token lifetime.
+    # cookie_expire: a session not used for 13h (a working day) must sign in again; each refresh renews the cookie.
+    cookie_refresh = "30m"
     cookie_expire = "13h"
     reverse_proxy = true
     pass_user_headers = true
     # Forward the user's OIDC ID token upstream as `Authorization: Bearer <id_token>` (replacing any client value). The
     # gateway verifies its signature, audience (this client id) and email against X-Forwarded-Email
     # (services/workspace-gateway/idtoken.go), so a forged header alone no longer gets in, and strips it before Quark.
-    # oauth2-proxy sends the token captured at login (refreshed only after cookie_refresh): it can be older than its exp.
+    # oauth2-proxy sends the token from the last login or refresh (cookie_refresh above).
     pass_authorization_header = true
     # Everything goes to the gateway.
     upstreams = [ "http://workspace-gateway.agent-system.svc.cluster.local:8080" ]

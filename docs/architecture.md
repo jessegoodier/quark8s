@@ -74,7 +74,8 @@ Also in the cluster: Prometheus/Grafana (`k8s/platform/monitoring`, `just monito
 
 oauth2-proxy sets `X-Forwarded-Email`; the gateway trusts only that header, and checks it two ways: its NetworkPolicy
 admits only oauth2-proxy, and oauth2-proxy also forwards the user's OIDC ID token (`Authorization: Bearer`), whose
-signature, audience and email the gateway verifies (`idtoken.go`; shadow mode, log-only, until `ID_TOKEN_ENFORCE=true`).
+signature, audience and email the gateway verifies (`idtoken.go`; shadow mode, log-only, until `ID_TOKEN_ENFORCE=true`;
+[id-token-enforcement.md](id-token-enforcement.md) is the rollout).
 It strips SSO cookies and tokens, `Authorization` included, before forwarding. Quark has no login or pairing of its own: oauth2-proxy and the gateway are the only auth.
 
 ```mermaid

@@ -8,9 +8,9 @@
 # ]
 # ///
 
-"""Install Agent Substrate v1.0.0 (gVisor only) on the eks-quark8s-1 EKS cluster.
+"""Install the pinned Agent Substrate release (k8s/substrate/release.json; gVisor only) on the eks-quark8s-1 EKS cluster.
 
-1. Fresh-clones upstream at the pinned v1.0.0 commit into a new temp dir, applies
+1. Fresh-clones upstream at the pinned commit into a new temp dir (refusing any other HEAD), applies
    k8s/substrate/patches/ate-setup-aws.patch and copies k8s/substrate/overlay/aws
    into manifests/ate-install/aws (see k8s/substrate/README.md).
 2. Reads every input from `terraform output` and Secrets Manager at run time; the
@@ -18,6 +18,8 @@
 3. Runs `go run ./cmd/ate-setup --aws deploy ate-system`.
 4. Re-applies the gVisor SandboxConfig with s3:// URLs for our assets mirror (same
    sha256 as upstream's gs:// ones), because ate-setup applies the stock gs:// one.
+5. Fails unless every Substrate image running in ate-system is the digest release.json pins: ate-setup resolves the
+   tag itself, so a tag moved in ECR or ghcr would otherwise install unnoticed.
 
 Prereqs: go, git, kubectl, terraform; RDS already bootstrapped
 (scripts/bootstrap_substrate_db.py). Re-running is safe (ate-setup is idempotent).
@@ -35,14 +37,15 @@ from pathlib import Path
 from urllib.parse import quote
 
 import boto3
+import substrate_release
 from rich.console import Console
 
 console = Console()
 
 ROOT = Path(__file__).resolve().parent.parent
 SUBSTRATE = ROOT / "k8s/substrate"
-UPSTREAM = "https://github.com/agent-substrate/substrate.git"
-COMMIT = "b34fbee742906494b5eb4f1f36987176bf8770a4"
+RELEASE = substrate_release.load()
+UPSTREAM, COMMIT = substrate_release.UPSTREAM, RELEASE.commit
 # Clients atenet-router lets reach actors: `kubectl ate proxy` (counter demo, ws-open), workspace-gateway and the SSH gateway.
 INGRESS_SPIFFE_IDS = [
     "spiffe://cluster.local/ns/ate-system/sa/atenet-client",
@@ -114,6 +117,11 @@ def main() -> int:
             ).stdout
         ).items()
     }
+    if tfo["substrate_image_tag"] != RELEASE.version:
+        raise SystemExit(
+            f"terraform output substrate_image_tag is {tfo['substrate_image_tag']}, release.json pins {RELEASE.version}: "
+            "terraform apply first"
+        )
     sess = boto3.Session(profile_name=a.profile, region_name=a.region)
 
     def dsn(which: str) -> str:
@@ -128,6 +136,8 @@ def main() -> int:
     if not a.src:
         run(["git", "clone", "-q", UPSTREAM, str(work)])
         run(["git", "checkout", "-q", COMMIT], cwd=work)
+    substrate_release.check_checkout(work, RELEASE)
+    if not a.src:
         run(["git", "apply", str(SUBSTRATE / "patches/ate-setup-aws.patch")], cwd=work)
     dst = work / "manifests/ate-install/aws"
     run(["rm", "-rf", str(dst)])
@@ -216,7 +226,12 @@ def main() -> int:
     )
     assert n == 4, f"expected 4 gVisor URLs, found {n}"
     run(["kubectl", "--context", a.context, "apply", "-f", "-"], stdin=mirrored)
-    console.print("[green]Substrate installed; SandboxConfig gvisor-default now uses the S3 mirror.[/]")
+    if problems := substrate_release.running_image_problems(a.context, RELEASE):
+        raise SystemExit("Substrate images that are not the pinned digests:\n  " + "\n  ".join(problems))
+    console.print(
+        f"[green]Substrate {RELEASE.version} installed with the pinned digests; "
+        "SandboxConfig gvisor-default now uses the S3 mirror.[/]"
+    )
     return 0
 
 

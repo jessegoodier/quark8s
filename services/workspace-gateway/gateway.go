@@ -132,7 +132,7 @@ func stripForwarded(h http.Header) {
 	h.Del("X-Forwarded-Id-Token")
 	var keep []string
 	for _, c := range (&http.Request{Header: h}).Cookies() {
-		if !strings.HasPrefix(c.Name, "_oauth2_proxy") && c.Name != noticeCookie && c.Name != extraCookie {
+		if !strings.HasPrefix(c.Name, "_oauth2_proxy") && c.Name != noticeCookie && c.Name != extraCookie && c.Name != reauthCookie {
 			keep = append(keep, c.String())
 		}
 	}
@@ -153,9 +153,11 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		page(w, http.StatusUnauthorized, "No signed-in identity on this request.")
 		return
 	}
-	if g.idToken != nil && !g.idToken.allow(r, email) { // shadow mode (ID_TOKEN_ENFORCE=false) always allows
-		page(w, http.StatusUnauthorized, "Your sign-in could not be verified. Sign in again.")
-		return
+	if g.idToken != nil { // shadow mode (ID_TOKEN_ENFORCE=false) always allows
+		if ok, problem := g.idToken.allow(r, email); !ok {
+			rejectIDToken(w, r, problem)
+			return
+		}
 	}
 	if to := legacyRedirect(r.URL.Path); to != "" {
 		target := url.URL{Path: to, RawQuery: r.URL.RawQuery, ForceQuery: r.URL.ForceQuery}

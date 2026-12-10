@@ -1,11 +1,17 @@
-# Agent Substrate v1.0.0 (gVisor) on eks-quark8s-1. Imported by the root justfile, which pins
-# AWS_PROFILE/AWS_REGION. Every input comes from `terraform output`; see k8s/substrate/README.md.
+# Agent Substrate (gVisor) on eks-quark8s-1, the release pinned in k8s/substrate/release.json. Imported by the root
+# justfile, which pins AWS_PROFILE/AWS_REGION. Every input comes from `terraform output`; see k8s/substrate/README.md.
 
 # One-off: create the Substrate DB roles/schema on RDS from inside the cluster (idempotent).
 substrate-db:
     scripts/bootstrap_substrate_db.py --context {{cluster}}
 
-# Install/upgrade Substrate: fresh clone @ b34fbee + AWS patch + overlay, ate-setup deploy, S3 gVisor SandboxConfig.
+# Copy the pinned release's images (ghcr -> ECR) and gVisor tarballs (-> S3), each only if it matches release.json.
+substrate-mirror: _aws-login
+    scripts/mirror_substrate.py images --apply --profile {{AWS_PROFILE}} --region {{AWS_REGION}}
+    scripts/mirror_substrate.py gvisor --apply --profile {{AWS_PROFILE}} --region {{AWS_REGION}} --assets-bucket "$(terraform -chdir={{tf_dir}} output -raw substrate_assets_bucket)"
+
+# Install/upgrade Substrate: fresh clone @ the pinned commit + AWS patch + overlay, ate-setup deploy, S3 gVisor
+# SandboxConfig, then a check that every running Substrate image is a pinned digest.
 # The egress MITM CA is restored from Secrets Manager first (ate-setup keeps an existing one) and backed up after, so a
 # wake keeps the CA that resumed workspaces already trust (scripts/egress_ca.py says why).
 substrate-install: _aws-login

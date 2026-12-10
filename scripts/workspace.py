@@ -40,6 +40,7 @@ import time
 from pathlib import Path
 from typing import Self
 
+import substrate_release
 from rich.console import Console
 from rich.prompt import Confirm
 
@@ -47,7 +48,7 @@ console = Console()
 ROOT = Path(__file__).resolve().parent.parent
 WS = ROOT / "k8s/workspaces"
 TF_DIR = ROOT / "infra/terraform/envs/eks-quark8s-1"
-COMMIT = "b34fbee742906494b5eb4f1f36987176bf8770a4"
+COMMIT = substrate_release.load().commit  # k8s/substrate/release.json
 ATE_BIN = Path.home() / ".cache/quark8s" / f"kubectl-ate-{COMMIT[:7]}"
 ATESPACE = "u-jesse"  # must match metadata.atespace in the template-<persona>.yaml files
 PERSONA = "bedrock-users"  # u-jesse's persona (up/down)
@@ -126,6 +127,7 @@ def kubectl_ate() -> str:
                 ]
             )
             sh(["git", "checkout", "-q", COMMIT], cwd=src)
+            substrate_release.check_checkout(src, substrate_release.load())
             ATE_BIN.parent.mkdir(parents=True, exist_ok=True)
             sh(["go", "build", "-o", str(ATE_BIN), "./cmd/kubectl-ate"], cwd=src)
     return str(ATE_BIN)

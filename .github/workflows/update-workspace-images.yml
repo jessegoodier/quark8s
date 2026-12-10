@@ -70,13 +70,14 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: steps.go.outputs.run == 'true'
 
-      # image-bump-tools.py looks versions up with `mise latest`: the release the image pins, checksum-verified.
+      # image-bump-tools.py looks versions up with `mise latest`: the release the image pins, checked against its
+      # committed sha256 (images/base/scripts/sha256sums.txt).
       - name: Install mise for the tool version lookups
         if: steps.go.outputs.run == 'true'
         run: |
           v=$(sed -n 's/^ARG MISE_VERSION=//p' images/base/Containerfile | head -n1)
           url=https://github.com/jdx/mise/releases/download/v$v
-          images/base/scripts/fetch-verified.sh "$url/mise-v$v-linux-x64.tar.gz" "$url/SHASUMS256.txt" "$RUNNER_TEMP/mise.tgz"
+          images/base/scripts/fetch-verified.sh "$url/mise-v$v-linux-x64.tar.gz" "$RUNNER_TEMP/mise.tgz"
           tar -xzf "$RUNNER_TEMP/mise.tgz" -C "$RUNNER_TEMP" mise/bin/mise
           echo "$RUNNER_TEMP/mise/bin" >> "$GITHUB_PATH"
 

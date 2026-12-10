@@ -123,6 +123,11 @@ and verify the local tip matches the final PR head or that its changes are inclu
   built: `gh workflow run update-workspace-images -f force=true`, merge its PR once its image build passes, then
   `just kind-up` and `just kind-migrate` (EKS: `just ws-deploy` and `just ws-migrate`). A PR that changes `images/` should
   say so in its rollout steps.
+- **Substrate changes:** the release is pinned in `k8s/substrate/release.json` (commit, image digests, gVisor sums),
+  written only by `scripts/substrate-bump.py`. A merged bump isn't live until `just substrate-mirror`, `terraform apply`
+  (`substrate_image_tag`), `just substrate`, then `just ws-deploy` / `just ws-migrate` for the worker image.
+- **Downloads by URL** (image build, CI tools) are checked against `images/base/scripts/sha256sums.txt`. After moving a
+  version `ARG` by hand, run `scripts/image-checksums.py`; never edit the sums or fetch a checksum at build time.
 - **Verify:** nodes and the WorkerPool are Ready (`kubectl get workerpools -A`), and the gateway logs show no
   `idle probe; not suspending` or `eviction probe` warnings a minute after rollout (those mean the image lacks
   `/activity` or `/eviction`).

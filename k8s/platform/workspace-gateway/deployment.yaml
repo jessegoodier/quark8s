@@ -52,8 +52,10 @@ spec:
               value: https://idp.example.com/oidc/endpoint/default
             - name: OIDC_CLIENT_ID # oauth2-proxy's client id (token audience); `just gateway-deploy` reads it from Secrets Manager
               value: GATEWAY_OIDC_CLIENT_ID
-            # Flip to "true" after clean shadow logs. Ensure oauth2-proxy's cookie_refresh is shorter than your OIDC
-            # provider's ID token lifetime (or set ID_TOKEN_EXPIRY_GRACE) before enforcing.
+            # Shadow mode until the checks in docs/id-token-enforcement.md pass on the live cluster (`just
+            # gateway-id-token-report` after a day on oauth2-proxy's 30m cookie_refresh), then "true". Enforced, an
+            # expired token on a page load goes through a fresh sign-in once (idtoken.go reauthOnFailure); anything
+            # else gets a 401 page. ID_TOKEN_EXPIRY_GRACE stays 0: cookie_refresh keeps forwarded tokens unexpired.
             - name: ID_TOKEN_ENFORCE
               value: "false"
             - name: ROUTER_ADDR
