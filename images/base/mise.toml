@@ -21,7 +21,7 @@ vault = "2.2.2"
 # ---- Workspace languages and build tools ----
 go = "1.27.5"
 golangci-lint = "2.16.0"
-goreleaser = "2.20.5"
+goreleaser = "2.20.6"
 # This version takes precedence over Ubuntu's system Python on PATH.
 python = "3.14.11"
 java = "temurin-21"
