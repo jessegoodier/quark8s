@@ -138,6 +138,11 @@ type egressOptions struct {
 // kiroRulesFile holds the Kiro API key rules, beside egress-policy.yaml.
 const kiroRulesFile = "egress-rules-kiro-api-key.yaml"
 
+func (p *ateProvisioner) hasKiroRules() bool {
+	_, err := os.Stat(filepath.Join(filepath.Dir(p.egressFile), kiroRulesFile))
+	return err == nil
+}
+
 // egressPolicy is an actor's egress policy, built from three rule sets, in this order:
 //   - egress-policy.yaml, everyone's: open passthrough, plus GitHub and Bob credentials.
 //   - egress-policy-<persona>.yaml, if the persona has one (bedrock-users: bedrock-proxy). No file: no extra rules.
@@ -201,20 +206,25 @@ func putEgressPolicy(ctx context.Context, c ateapi.ControlClient, obj *ateapi.Ob
 }
 
 func (p *ateProvisioner) EgressPolicy(ctx context.Context, ref actorRef, persona string, opts egressOptions) error {
-	pol, err := p.egressPolicy(ref, persona, opts)
-	if err != nil {
-		return err
-	}
 	c, done, err := p.client()
 	if err != nil {
 		return err
 	}
 	defer done()
 	obj := &ateapi.ObjectRef{Atespace: ref.atespace, Name: ref.name}
-	if _, err := c.GetActor(ctx, &ateapi.GetActorRequest{Actor: obj}); status.Code(err) == codes.NotFound {
+	a, err := c.GetActor(ctx, &ateapi.GetActorRequest{Actor: obj})
+	if status.Code(err) == codes.NotFound {
 		return nil
 	} else if err != nil {
 		return fmt.Errorf("get actor: %w", err)
+	}
+	// Prefer the live actor template's persona: `ws-migrate --assign` updates the actor without touching USER#.persona.
+	if m := personaOf.FindStringSubmatch(a.GetActorTemplate().GetName()); m != nil {
+		persona = m[1]
+	}
+	pol, err := p.egressPolicy(ref, persona, opts)
+	if err != nil {
+		return err
 	}
 	if err := putEgressPolicy(ctx, c, obj, pol); err != nil {
 		return fmt.Errorf("egress policy: %w", err)

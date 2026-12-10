@@ -83,8 +83,14 @@ func TestEgressPolicyKiroRules(t *testing.T) {
 			t.Errorf("%s: metadata %v", persona, m)
 		}
 	}
-	// A missing rules file fails the policy instead of leaving the key out silently.
+	// A missing rules file fails the policy instead of leaving the key out silently, and hasKiroRules reports it.
+	if !p.hasKiroRules() {
+		t.Error("hasKiroRules false with real manifests")
+	}
 	p.egressFile = t.TempDir() + "/egress-policy.yaml"
+	if p.hasKiroRules() {
+		t.Error("hasKiroRules true without rules file")
+	}
 	if _, err := p.egressPolicy(ref, "base", egressOptions{KiroAPIKey: true}); err == nil {
 		t.Error("policy built without its files")
 	}
@@ -125,6 +131,22 @@ func TestPutEgressPolicy(t *testing.T) {
 	fc = &fakeControl{noActor: true}
 	if err := newProv(fc).EgressPolicy(context.Background(), ref, "engineering", egressOptions{KiroAPIKey: true}); err != nil || len(fc.calls) != 0 {
 		t.Fatalf("no actor: %v %v", err, fc.calls)
+	}
+	// Live actor template's persona wins over a stale stored persona (e.g. after `ws-migrate --assign`).
+	fc = &fakeControl{actorTemplate: "workspace-bedrock-users-v3"}
+	if err := newProv(fc).EgressPolicy(context.Background(), ref, "base", egressOptions{KiroAPIKey: true}); err != nil {
+		t.Fatal(err)
+	}
+	hasBedrock := false
+	for _, r := range fc.pol.GetRules() {
+		for _, h := range r.GetHttp().GetHostnames() {
+			if strings.Contains(h, "bedrock-proxy") {
+				hasBedrock = true
+			}
+		}
+	}
+	if !hasBedrock || len(kiroRules(fc.pol)) != 1 {
+		t.Fatalf("migrated actor lost bedrock or kiro rules: bedrock=%v kiro=%d", hasBedrock, len(kiroRules(fc.pol)))
 	}
 	// Provision replaces a policy left by an earlier run, so it matches the user's settings now.
 	fc = &fakeControl{state: ateapi.ActorState_ACTOR_STATE_RUNNING}
@@ -202,10 +224,13 @@ func TestKiroKeyForm(t *testing.T) {
 		t.Fatalf("egress %v, want %v", prov.egress, want)
 	}
 
-	// Remove: the rules come out first; if that fails, the key stays (and the page says it is still in use).
+	// Remove: the rules come out first; if that fails, the key stays (and the page keeps its saved timestamp).
+	savedAt := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	reg.ws[email].KiroKeySaved = savedAt
 	prov.egress, prov.egressErr = nil, errors.New("ate-api down")
 	if w := kiroForm(g, email, origin, url.Values{"remove": {"1"}}); !strings.Contains(w.Body.String(), "still in use") ||
-		st.keys["jane-doe"] != testKiroKey || !strings.Contains(w.Body.String(), "Remove key") {
+		st.keys["jane-doe"] != testKiroKey || !strings.Contains(w.Body.String(), "Remove key") ||
+		!strings.Contains(w.Body.String(), "2026-12-01 10:00 UTC") {
 		t.Fatalf("failed remove: %v %s", st.keys, w.Body)
 	}
 	prov.egress, prov.egressErr = nil, nil

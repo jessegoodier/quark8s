@@ -14,7 +14,7 @@ resources:
 patches:
   - path: gateway-patch.yaml
 # kind.py adds the persona templates. Egress is without the credential rules that need github-credential-provider
-# (k8s/kind/github adds them, the Kiro API key rules included: without them saving a Kiro key fails).
+# (k8s/kind/github adds them, the Kiro API key rules included: without them the Kiro key form is hidden).
 configMapGenerator:
   - name: workspace-gateway-manifests
     namespace: agent-system

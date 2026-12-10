@@ -578,8 +578,9 @@ type fakeControl struct {
 	pol                  *ateapi.EgressPolicy
 	state                ateapi.ActorState
 	gets                 int
-	noActor              bool // GetActor answers NotFound
-	conflicts            int  // UpdateActorEgressPolicy answers Aborted this many times first
+	noActor              bool   // GetActor answers NotFound
+	actorTemplate        string // GetActor's ActorTemplate.Name, when set
+	conflicts            int    // UpdateActorEgressPolicy answers Aborted this many times first
 }
 
 func (f *fakeControl) rec(c string) {
@@ -653,7 +654,11 @@ func (f *fakeControl) GetActor(context.Context, *ateapi.GetActorRequest, ...grpc
 	if f.gets == 3 { // running a couple of polls after the resume
 		f.state = ateapi.ActorState_ACTOR_STATE_RUNNING
 	}
-	return &ateapi.Actor{Status: &ateapi.ActorStatus{State: f.state}}, nil
+	a := &ateapi.Actor{Status: &ateapi.ActorStatus{State: f.state}}
+	if f.actorTemplate != "" {
+		a.ActorTemplate = &ateapi.ObjectRef{Name: f.actorTemplate}
+	}
+	return a, nil
 }
 func (f *fakeControl) ResumeActor(context.Context, *ateapi.ResumeActorRequest, ...grpc.CallOption) (*ateapi.ResumeActorResponse, error) {
 	f.rec("resume")

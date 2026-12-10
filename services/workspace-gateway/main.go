@@ -204,7 +204,9 @@ func main() {
 		ddbClient := dynamodb.NewFromConfig(cfg)
 		kmsClient := kms.NewFromConfig(cfg)
 		g.bob = &awsAPIKeys{kind: bobAPIKey, ddb: ddbClient, kms: kmsClient, table: users, keyID: k}
-		g.kiro = &awsAPIKeys{kind: kiroAPIKey, ddb: ddbClient, kms: kmsClient, table: users, keyID: k}
+		if prov.hasKiroRules() { // absent on clusters without github-credential-provider
+			g.kiro = &awsAPIKeys{kind: kiroAPIKey, ddb: ddbClient, kms: kmsClient, table: users, keyID: k}
+		}
 		g.sshKeys = &awsSSHKeyStore{ddb: ddbClient, kms: kmsClient, table: users, keyID: k, now: time.Now}
 		g.fetchGHKeys = newGitHubKeyFetcher("https://api.github.com", nil)
 		g.actorRunning = func(ctx context.Context, ref actorRef) (bool, error) {

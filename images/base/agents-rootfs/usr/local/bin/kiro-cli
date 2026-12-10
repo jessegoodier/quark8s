@@ -35,11 +35,11 @@ needs_sign_in() {
 probe() { # $1: region; prints the HTTP status, 000 on network trouble
   curl -sS -o /dev/null -w '%{http_code}' --max-time 5 -X POST "https://management.$1.kiro.dev/" \
     -H 'content-type: application/x-amz-json-1.0' -H 'x-amz-target: AmazonCodeWhispererService.GetProfile' \
-    -H 'tokentype: API_KEY' -H "authorization: Bearer $placeholder" --data '{}' 2>/dev/null || echo 000
+    -H 'tokentype: API_KEY' -H "authorization: Bearer $placeholder" --data '{}' 2>/dev/null || true
 }
 
 key_injected() {
-  local now at answer region
+  local now at answer region dir tmp
   now=$(date +%s)
   if read -r at answer 2>/dev/null <"$cache" && [[ $at =~ ^[0-9]+$ ]] && ((now - at >= 0 && now - at < ttl)); then
     [ "$answer" = yes ]
@@ -52,7 +52,10 @@ key_injected() {
       break
     fi
   done
-  mkdir -p "$(dirname "$cache")" 2>/dev/null && echo "$now $answer" >"$cache" 2>/dev/null
+  dir=$(dirname "$cache")
+  if mkdir -p "$dir" 2>/dev/null && tmp=$(mktemp "$dir/.kiro-api-key.XXXXXX" 2>/dev/null); then
+    printf '%s %s\n' "$now" "$answer" >"$tmp" 2>/dev/null && mv -f "$tmp" "$cache" 2>/dev/null || rm -f "$tmp"
+  fi
   [ "$answer" = yes ]
 }
 

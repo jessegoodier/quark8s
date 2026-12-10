@@ -59,12 +59,16 @@ func (g *gateway) saveKiroKey(w http.ResponseWriter, r *http.Request, email stri
 		// Rules out first, then the key: if this stops halfway, the key is still saved and still used (the page
 		// says so), instead of rules left behind that fail every Kiro request with 403.
 		e.Result, failed = "removed", "Removing failed. Your key is still in use. Try again."
+		prev := ws.KiroKeySaved
 		ws.KiroKeySaved = time.Time{}
 		if err = g.applyEgress(ctx, ws, ownerEgress(ws)); err == nil {
 			err = g.kiro.DeleteKey(ctx, ws.User)
 		}
 		if err != nil { // the record still has kiro_ct; show it as saved
-			ws.KiroKeySaved = time.Now()
+			if prev.IsZero() {
+				prev = time.Now()
+			}
+			ws.KiroKeySaved = prev
 		}
 	} else {
 		key := strings.TrimSpace(r.PostFormValue("key"))
