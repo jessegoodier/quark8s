@@ -116,15 +116,49 @@
   <header>
     <h1>quark8s build service</h1>
     <p>Container image builds from workspaces, on shared BuildKit builders with a warm cache and native amd64 and arm64
-      nodes. The workspace runs only the buildx client.</p>
+      nodes, pushing to an in-cluster Harbor. The workspace runs only the buildx client and holds no registry credential.</p>
     <span class="status">proposed · not built</span>
   </header>
 
   <div class="rule">
     <strong>A builder is shared only by people who already trust each other, and nothing it builds ships to production.</strong>
     <p>BuildKit has no tenancy: everyone who reaches a daemon shares its cache, and that cache can be poisoned. So each
-      build group (a team) gets its own pair of daemons, and images that ship are still built in CI from reviewed code.</p>
+      build group (a team) gets its own pair of daemons and Harbor project, and images that ship are still built in CI
+      from reviewed code.</p>
   </div>
+
+  <section aria-labelledby="why-heading">
+    <h2 id="why-heading">Why</h2>
+    <p class="lead">Every choice in this design is judged on three things.</p>
+    <div class="grid">
+      <div class="card"><span class="tag">performance</span><h3>Faster builds</h3>
+        <ul><li>native amd64 and arm64 nodes: no QEMU emulation</li>
+          <li>warm NVMe cache per group: unchanged steps don't run again</li>
+          <li>Harbor in the same cluster: pushes, pulls and cache stay in the VPC</li></ul></div>
+      <div class="card" style="--c: var(--push)"><span class="tag">resources</span><h3>Less memory, better use of nodes</h3>
+        <ul><li>workspace memory is reserved, not overcommitted: 19 × 6 GiB fill a worker</li>
+          <li>build-peak memory in every workspace would cost 2 to 3 more workers</li>
+          <li>one builder pair serves a whole group; builds are short bursts</li>
+          <li>builds no longer compete with agents for overcommitted worker CPU</li>
+          <li>layers stored once; base images pulled once per cluster</li></ul></div>
+      <div class="card" style="--c: var(--sandbox)"><span class="tag">security</span><h3>Safer builds</h3>
+        <ul><li>build steps run on dedicated nodes, away from workspaces and snapshots</li>
+          <li>per-group builders and projects: no cross-team cache poisoning</li>
+          <li>no registry credential in the workspace: injected at egress</li>
+          <li>scan on push, SBOM and provenance, quotas, audit log</li></ul></div>
+    </div>
+    <div class="table-wrap" style="margin-top: .8rem">
+      <table>
+        <thead><tr><th>Workspace memory limit</th><th>Workspaces per worker</th><th>Workers for 57</th><th>Extra cost, on demand</th></tr></thead>
+        <tbody>
+          <tr><td>6 GiB (today)</td><td>19</td><td>3</td><td>baseline</td></tr>
+          <tr><td>8 GiB</td><td>14</td><td>5</td><td>+2 r7a.4xlarge, ~$1,780/month</td></tr>
+          <tr><td>10 GiB</td><td>11</td><td>6</td><td>+3 r7a.4xlarge, ~$2,670/month</td></tr>
+          <tr><td>Shared builders</td><td>19</td><td>3</td><td>one builder pair per group, ~$660 to ~$1,220/month, plus Harbor</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
 
   <section aria-labelledby="use-heading">
     <h2 id="use-heading">What a user runs</h2>
@@ -132,7 +166,8 @@
       each platform to its native node, then pushes one multi-arch index.</p>
 <pre><code>workspace-build-login          # actor JWT → 12 h client certificate for this user's build group
 docker buildx build --builder quark8s --platform linux/amd64,linux/arm64 \
-  -t &lt;account&gt;.dkr.ecr.&lt;region&gt;.amazonaws.com/builds/&lt;group&gt;/&lt;name&gt;:&lt;tag&gt; --push .</code></pre>
+  --sbom=true --provenance=mode=max \
+  -t harbor.&lt;domain&gt;/&lt;group&gt;/&lt;name&gt;:&lt;tag&gt; --push .</code></pre>
   </section>
 
   <section aria-labelledby="arch-heading">
@@ -143,8 +178,8 @@ docker buildx build --builder quark8s --platform linux/amd64,linux/arm64 \
         <desc id="svg-desc">The workspace's buildx client gets a client certificate from build-gateway with an actor JWT,
           then connects over mTLS through atenet-egress, which passes the TLS through by SNI. build-gateway checks the
           certificate and relays to the user's group builder for the requested architecture on tainted builder nodes.
-          The builders run steps against the public internet and push layers and cache to ECR. buildx pushes the
-          multi-arch index to ECR through atenet-egress.</desc>
+          The builders run steps against the public internet and push layers and cache to Harbor in the cluster. buildx
+          gets Harbor tokens and pushes the multi-arch index through atenet-egress, which injects the robot credential.</desc>
         <defs>
           <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
             <path d="M0 0L10 5L0 10z" style="fill: var(--flow)"/></marker>
@@ -166,7 +201,7 @@ docker buildx build --builder quark8s --platform linux/amd64,linux/arm64 \
         <rect class="zone" x="618" y="20" width="240" height="460" rx="10"/>
         <text class="zone-label" x="630" y="42">Builder nodes · tainted</text>
         <rect class="zone" x="866" y="20" width="206" height="460" rx="10"/>
-        <text class="zone-label" x="878" y="42">External</text>
+        <text class="zone-label" x="878" y="42">Egress targets</text>
 
         <!-- wires (drawn under boxes) -->
         <!-- lane A: build connection (mTLS, passthrough) -->
@@ -193,7 +228,7 @@ docker buildx build --builder quark8s --platform linux/amd64,linux/arm64 \
         <text class="s" x="32" y="118">buildx · remote driver</text>
         <text class="s" x="32" y="136">12 h client cert</text>
         <text class="s" x="32" y="154">no container runtime</text>
-        <text class="s" x="32" y="172">group-scoped ECR token</text>
+        <text class="s" x="32" y="172">no registry credential</text>
 
         <rect class="box" x="228" y="70" width="146" height="180" rx="8"/>
         <text class="t" x="240" y="96">atenet-egress</text>
@@ -201,6 +236,8 @@ docker buildx build --builder quark8s --platform linux/amd64,linux/arm64 \
         <text class="s" x="240" y="134">by SNI, bytes unread</text>
         <text class="s" x="240" y="160">http rule: placeholder</text>
         <text class="s" x="240" y="176">→ actor JWT</text>
+        <text class="s" x="240" y="202">https rule (Harbor):</text>
+        <text class="s" x="240" y="218">placeholder → robot</text>
 
         <rect class="box new" x="406" y="70" width="192" height="90" rx="8"/>
         <text class="t" x="418" y="96">build-gateway</text>
@@ -226,16 +263,16 @@ docker buildx build --builder quark8s --platform linux/amd64,linux/arm64 \
         <text class="t" x="890" y="86">public internet</text>
         <text class="s" x="890" y="106">apt · npm · PyPI · :80 :443</text>
 
-        <rect class="box ext" x="878" y="268" width="182" height="100" rx="8"/>
-        <text class="t" x="890" y="294">ECR</text>
-        <text class="s" x="890" y="314">builds/&lt;group&gt;/*</text>
-        <text class="s" x="890" y="332">build-cache/&lt;group&gt;/*</text>
-        <text class="s" x="890" y="350">pull-through mirrors</text>
+        <rect class="box new" x="878" y="268" width="182" height="100" rx="8"/>
+        <text class="t" x="890" y="294">Harbor · in cluster</text>
+        <text class="s" x="890" y="314">project per group · quota</text>
+        <text class="s" x="890" y="332">proxy cache · Trivy</text>
+        <text class="s" x="890" y="350">S3 storage · RDS database</text>
 
         <!-- wire labels -->
         <text class="wl" x="520" y="232">group lookup</text>
-        <text class="wl" x="520" y="430">multi-arch index</text>
-        <text class="wl" x="745" y="290">layers · cache</text>
+        <text class="wl" x="470" y="430">token request · multi-arch index</text>
+        <text class="wl" x="742" y="290">layers · cache</text>
 
         <!-- step badges -->
         <g class="badge"><circle cx="209" cy="145" r="10"/><text x="209" y="145">1</text></g>
@@ -276,12 +313,12 @@ docker buildx build --builder quark8s --platform linux/amd64,linux/arm64 \
       <li><div><span class="who">buildkitd → public internet</span>
         <code>RUN</code> steps fetch packages and downloads. They don't pass through atenet-egress, so no GitHub token is injected.
         <span class="auth"><b>Network:</b> public TCP 80 and 443 only; no VPC, Service CIDR, IMDS, Pod Identity or kube API.</span></div></li>
-      <li style="--c: var(--push)"><div><span class="who">buildkitd → ECR</span>
-        Each daemon pushes its platform's layers and manifest and exports registry cache. Base images come through pull-through mirrors.
-        <span class="auth"><b>Auth:</b> the client's token, handed over per build through BuildKit's session. The daemon holds none.</span></div></li>
-      <li style="--c: var(--push)"><div><span class="who">buildx → atenet-egress → ECR</span>
-        buildx pushes the multi-arch index that joins the two platform manifests.
-        <span class="auth"><b>Auth:</b> ECR token from <code>docker-credential-quark8s</code>, minted by the gateway under a session policy limited to the group's two prefixes.</span></div></li>
+      <li style="--c: var(--push)"><div><span class="who">buildkitd → Harbor</span>
+        Each daemon pushes its platform's layers and manifest and exports registry cache, inside the cluster. Base images come through Harbor's proxy cache.
+        <span class="auth"><b>Auth:</b> a Harbor bearer token (~30 min, the group's project only), fetched by the client and handed over through BuildKit's session. The daemon holds no credential.</span></div></li>
+      <li style="--c: var(--push)"><div><span class="who">buildx → atenet-egress → Harbor</span>
+        buildx asks Harbor for that token, then pushes the multi-arch index that joins the two platform manifests.
+        <span class="auth"><b>Auth:</b> the workspace sends <code>Basic placeholder</code>; egress swaps in the user's Harbor robot from the credential provider, the same way it injects GitHub tokens.</span></div></li>
     </ol>
   </section>
 
@@ -290,24 +327,29 @@ docker buildx build --builder quark8s --platform linux/amd64,linux/arm64 \
     <p class="lead">One new service and the builders (blue), with small changes to existing pieces. What each holds is chosen so a compromise of one is small.</p>
     <div class="grid">
       <div class="card"><span class="tag">new</span><h3>build-gateway</h3>
-        <dl><dt>Holds</dt><dd>the build CA key, the cert the daemons trust, the <code>build-push</code> role</dd>
+        <dl><dt>Holds</dt><dd>the build CA key, the cert the daemons trust, a Harbor robot that only manages build robots, KMS encrypt</dd>
           <dt>Reached by</dt><dd>atenet-egress only</dd>
-          <dt>Cannot</dt><dd>reach ate-api, KMS or any actor</dd></dl></div>
+          <dt>Cannot</dt><dd>reach ate-api or any actor; decrypt stored secrets</dd></dl></div>
       <div class="card"><span class="tag">new · runs untrusted code</span><h3>buildkitd per group and arch</h3>
         <dl><dt>Holds</dt><dd>that group's cache</dd>
           <dt>Reached by</dt><dd>build-gateway only</dd>
-          <dt>Cannot</dt><dd>reach the cluster, the VPC, IMDS or Pod Identity</dd></dl></div>
+          <dt>Cannot</dt><dd>reach the cluster, the VPC, IMDS or Pod Identity; only Harbor</dd></dl></div>
+      <div class="card"><span class="tag">new · system nodes</span><h3>Harbor</h3>
+        <dl><dt>Holds</dt><dd>images, cache, SBOMs and provenance per group</dd>
+          <dt>Storage</dt><dd>S3 through the gateway endpoint; database on the existing RDS</dd>
+          <dt>Gives</dt><dd>quotas, retention, immutability, scan on push, proxy cache, audit log</dd></dl></div>
       <div class="card"><span class="tag">new</span><h3>Builder node groups</h3>
         <ul><li><code>builders-amd64</code>, <code>builders-arm64</code>, NVMe instance store as the BuildKit root</li>
           <li>own taint, so <code>atelet</code> (which can read every workspace snapshot) and workspaces never land there</li>
           <li>IMDSv2, hop limit 1</li></ul></div>
       <div class="card" style="--c: var(--sandbox)"><span class="tag">changed · sandbox</span><h3>Workspace image</h3>
-        <ul><li>buildx, <code>workspace-build-login</code>, <code>docker-credential-quark8s</code></li>
+        <ul><li>buildx, <code>workspace-build-login</code>, a placeholder Harbor login</li>
           <li>still no container runtime: <code>--load</code> and <code>docker run</code> don't work</li></ul></div>
       <div class="card" style="--c: var(--muted-text)"><span class="tag">changed</span><h3>Egress policy and NetworkPolicy</h3>
         <ul><li><code>http</code> rule for <code>build-gateway:8080</code> with an actor JWT</li>
-          <li>atenet-egress may dial <code>build-gateway</code> <code>:8080</code> and <code>:8443</code></li>
-          <li>new <code>build-system</code> namespace, default deny</li></ul></div>
+          <li><code>https</code> rule for Harbor: robot credential injected from the credential provider</li>
+          <li>atenet-egress may dial <code>build-gateway</code> and Harbor</li>
+          <li>new <code>build-system</code> and <code>harbor</code> namespaces, default deny</li></ul></div>
       <div class="card" style="--c: var(--muted-text)"><span class="tag">changed</span><h3>workspace-gateway</h3>
         <ul><li><code>BUILD_GROUPS</code>: SSO group → build group</li>
           <li><code>/quark8s/admin/builds</code>: groups, builders, recent builds, kill switch (<code>isAdmin</code>)</li></ul></div>
@@ -331,17 +373,18 @@ docker buildx build --builder quark8s --platform linux/amd64,linux/arm64 \
         <ul><li><code>hostUsers: false</code>: root only in its own user namespace</li>
           <li>no ServiceAccount token, no Pod Identity</li>
           <li>a node compromise reaches the node role and one group's cache, not snapshots or the control plane</li></ul></div>
-      <div class="card" style="--c: var(--push)"><span class="tag">credentials</span><h3>Registry</h3>
-        <ul><li>the one exception to "no credentials in the sandbox": a 12 h ECR token</li>
-          <li>push only to <code>builds/&lt;group&gt;/*</code> and <code>build-cache/&lt;group&gt;/*</code></li>
-          <li>quark8s never deploys from <code>builds/</code></li></ul></div>
+      <div class="card" style="--c: var(--push)"><span class="tag">registry</span><h3>Harbor</h3>
+        <ul><li>no registry credential in the workspace: per-user robot injected at egress, secret rotated every 12 h</li>
+          <li>bearer tokens scoped to the group's project, ~30 min</li>
+          <li>scan on push; block pulls above a severity; SBOM and provenance stored with the image</li>
+          <li>quotas, retention, tag immutability; quark8s never deploys from it</li></ul></div>
       <div class="card"><span class="tag">platform</span><h3>Caller identity on every hop</h3>
         <ul><li>actor JWT for certs and registry tokens</li>
           <li>mTLS end to end through egress</li>
           <li>mTLS gateway → daemon, pinned CA</li>
           <li>default-deny NetworkPolicy, probe rows for allows and denies</li></ul></div>
       <div class="card" style="--c: var(--muted-text)"><span class="tag">operations</span><h3>Audit and stop</h3>
-        <ul><li>every connection logged: user, group, arch, duration, bytes</li>
+        <ul><li>every connection logged: user, group, arch, duration, bytes; every push and pull in Harbor's audit log</li>
           <li>BuildKit garbage collection keeps the cache within the disk</li>
           <li>one kill switch, checked at issuance and on every connection</li></ul></div>
     </div>
@@ -359,9 +402,11 @@ docker buildx build --builder quark8s --platform linux/amd64,linux/arm64 \
           <tr><td>Stolen client cert from a snapshot</td><td>12 h lifetime; only works from inside the cluster, through the gateway</td></tr>
           <tr><td><code>RUN</code> step escapes to the node</td><td>user namespace; builder-only nodes; no atelet, no SA token, no Pod Identity</td></tr>
           <tr><td><code>RUN</code> step probes the cluster</td><td>builder NetworkPolicy: public internet only</td></tr>
-          <tr><td>Leaked registry token</td><td>12 h; push to the group's own prefixes only; nothing deploys from them</td></tr>
+          <tr><td>Registry credential stolen from a workspace</td><td>there is none: the robot secret is injected at egress; the workspace holds only ~30 min bearer tokens for its group's project</td></tr>
+          <tr><td>Vulnerable base image used by a build</td><td>Trivy scan on push; pulls above a chosen severity refused</td></tr>
+          <tr><td>One group fills the registry</td><td>per-project quota, retention and garbage collection</td></tr>
           <tr><td>Secrets in build history</td><td>use <code>--secret</code>, never build args; history is visible within the group</td></tr>
-          <tr><td>Docker Hub rate limits behind one NAT IP</td><td>ECR pull-through mirrors</td></tr>
+          <tr><td>Docker Hub rate limits behind one NAT IP</td><td>Harbor proxy-cache projects</td></tr>
         </tbody>
       </table>
     </div>
@@ -377,7 +422,8 @@ docker buildx build --builder quark8s --platform linux/amd64,linux/arm64 \
           <tr><td>Warm NVMe cache</td><td>one daemon per (group, arch), so every build hits the same cache</td></tr>
           <tr><td>Shared in-flight work</td><td>two people building the same base run its steps once</td></tr>
           <tr><td>Registry cache</td><td>a cold daemon after <code>just sleep</code> starts warm</td></tr>
-          <tr><td>Pull-through mirrors</td><td>base images stay in the region</td></tr>
+          <tr><td>In-cluster registry</td><td>pushes, pulls and cache imports a hop from the builders, no NAT</td></tr>
+          <tr><td>Proxy cache</td><td>base images pulled once per cluster, then served locally</td></tr>
           <tr><td>Incremental context</td><td>only changed files are sent; still through atenet-egress (measure it)</td></tr>
         </tbody>
       </table>
@@ -387,10 +433,10 @@ docker buildx build --builder quark8s --platform linux/amd64,linux/arm64 \
   <section aria-labelledby="rollout-heading">
     <h2 id="rollout-heading">Rollout</h2>
     <ol class="steps">
-      <li><div><span class="who">Spike</span> one amd64 daemon, a hand-issued cert: prove a long build survives atenet-egress, user namespaces work on AL2023, and measure warm builds against CI</div></li>
+      <li><div><span class="who">Spike</span> one amd64 daemon, Harbor from its chart, a hand-issued cert: prove a long build survives atenet-egress, user namespaces work on AL2023 and Harbor credential injection works; measure warm builds against CI and Harbor's memory</div></li>
       <li><div><span class="who">amd64, admins only</span> one build group</div></li>
       <li><div><span class="who">arm64</span> and multi-platform builds</div></li>
-      <li><div><span class="who">More groups</span> registry cache and pull-through mirrors</div></li>
+      <li><div><span class="who">More groups</span> registry cache, proxy cache, scanning policies</div></li>
       <li><div><span class="who">Later</span> scale to zero, build-side private dependencies, per-user ephemeral builders</div></li>
     </ol>
   </section>
