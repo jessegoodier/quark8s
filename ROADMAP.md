@@ -7,7 +7,7 @@ quark8s is in early development. Local kind clusters are tested end to end; the 
 - **Workspaces:** Quark and coding agents in the browser, in gVisor sandboxes with a persistent `/home/dev`
 - **Deployment:** local kind cluster (with optional GitHub App, SSH gateway, and Prometheus)
 - **Onboarding:** self-service workspaces, group-based personas, and admin usage/resource dashboards
-- **Credentials:** GitHub and Bob tokens injected at the egress layer; never stored inside the sandbox
+- **Credentials:** GitHub tokens and Bob and Kiro API keys injected at the egress layer; never stored inside the sandbox
 - **Cost control:** idle and eviction suspend to object storage with automatic resume on next request
 
 ## Now: a dependable managed AWS deployment

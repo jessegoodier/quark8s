@@ -350,9 +350,10 @@ ARG TARGETARCH
 ARG BOB_VERSION=2.1.0
 # Kiro CLI (`kiro-cli`): the release zip holds one self-contained binary. The host publishes per-version sha256s only
 # in https://prod.download.cli.kiro.dev/stable/index.json, so the checksums are pinned here (x86_64 and aarch64 zips);
-# scripts/image-bump-versions.py bumps all three together. Users
-# sign in themselves (`kiro-cli login`, billed to their Kiro subscription, not Bedrock); it goes out through the
-# open tls_passthrough rule.
+# scripts/image-bump-versions.py bumps all three together. Users sign in themselves (`kiro-cli login`) or save a Kiro
+# API key on /quark8s/settings; either way it is billed to their Kiro subscription, not Bedrock. The binary goes in
+# /usr/local/libexec/kiro-cli: /usr/local/bin/kiro-cli (agents-rootfs) is a wrapper that sets
+# KIRO_API_KEY=ksk_placeholder when egress puts the saved key in (k8s/workspaces/egress-rules-kiro-api-key.yaml).
 ARG KIRO_VERSION=3.10.1
 ARG KIRO_SHA256=3a710a9fc95cc0e5f8a3ebdd531e4ee2edc956c322dc4c1a3114a8b9a9853a5a
 ARG KIRO_SHA256_ARM64=347535d2ac07d18777e444e7cdcbe49e20fa4059525030dd02718313a20f4744
@@ -374,8 +375,10 @@ RUN --mount=type=bind,source=scripts,target=/scripts \
  && without-trust-env curl -fsSL --retry 3 -o "$d/kiro.zip" \
       "https://prod.download.cli.kiro.dev/stable/${KIRO_VERSION}/kirocli-${gnu}-linux.zip" \
  && echo "${sha}  $d/kiro.zip" | sha256sum -c - \
- && unzip -q -j "$d/kiro.zip" kirocli/bin/kiro-cli -d /usr/local/bin \
- && chmod 0755 /usr/local/bin/kiro-cli \
+ && install -d -m 0755 /usr/local/libexec/kiro-cli \
+ && unzip -q -j "$d/kiro.zip" kirocli/bin/kiro-cli -d /usr/local/libexec/kiro-cli \
+ && chmod 0755 /usr/local/libexec/kiro-cli/kiro-cli \
+ && grep -q 'kiro-cli wrapper' /usr/local/bin/kiro-cli \
  && rm -rf "$d"
 
 # Pi coding agent (`pi`): npm package, installed with --ignore-scripts. No credentials: users sign in with their own

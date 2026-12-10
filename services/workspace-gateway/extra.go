@@ -94,7 +94,7 @@ func (g *gateway) provisionExtra(owner, x *workspace) {
 	ctx, cancel := context.WithTimeout(context.Background(), provisionTimeout)
 	defer cancel()
 	e := requestLog{User: x.User, Email: owner.Email, Action: "create-extra", Result: statusReady, Ref: x.Ref, Detail: x.Persona}
-	err := g.prov.Provision(ctx, x.Ref, x.Persona)
+	err := g.prov.Provision(ctx, x.Ref, x.Persona, ownerEgress(owner))
 	if err != nil {
 		slog.Error("provision extra", "user", x.User, "name", x.Name, "err", err)
 		e.Result, e.Detail = statusFailed, err.Error()

@@ -14,6 +14,12 @@ paths = ['^services/workspace-gateway/bob_test\.go$']
 regexes = ['^bob_live_0123456789abcdef$']
 
 [[allowlists]]
+description = "Synthetic Kiro API key"
+condition = "AND"
+paths = ['^services/workspace-gateway/kiro_test\.go$']
+regexes = ['^ksk_synthetic0123456789abcdef$']
+
+[[allowlists]]
 description = "Synthetic Quark pairing token"
 condition = "AND"
 paths = ['^services/workspace-gateway/(onboard|ui)_test\.go$']

@@ -4,7 +4,7 @@ package main
 // from the finops tables (finops.tf). GET /quark8s/admin is the page, GET /quark8s/admin/stats.json the same data as
 // JSON. The old /admin paths redirect here (gateway.go).
 // Only admins (ADMIN_GROUPS, persona.go) may open it.
-// The users-table projection never includes github_ct or bob_ct (the encrypted tokens and Bob API keys).
+// The users-table projection never includes github_ct, bob_ct or kiro_ct (the encrypted tokens and API keys).
 
 import (
 	"context"

@@ -66,7 +66,8 @@ def template_name(text: str) -> str:
 
 
 def egress_manifest(persona: str) -> str:
-    """egress-policy.yaml plus the rules of egress-policy-<persona>.yaml, if any (as workspace-gateway does)."""
+    """egress-policy.yaml plus the rules of egress-policy-<persona>.yaml, if any (as workspace-gateway does). Never the
+    Kiro API key rules: workspace-gateway adds those when a user saves a key on /quark8s/settings."""
     base = (WS / "egress-policy.yaml").read_text()
     extra = WS / f"egress-policy-{persona}.yaml"
     if not extra.exists():

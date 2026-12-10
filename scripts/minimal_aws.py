@@ -442,6 +442,7 @@ def gateway_manifests(tfo, github, images):
             del config[key]
     if not github:
         config["egress-policy.yaml"] = (K8S / "kind/base/egress-policy-passthrough.yaml").read_text()
+        del config["egress-rules-kiro-api-key.yaml"]  # needs github-credential-provider
     for persona, target in personas.items():
         path = f"template-{persona}.yaml"
         template = yaml.safe_load(config[path])

@@ -23,13 +23,23 @@ import (
 //	github_ver         N  bumped on every token write      github_lease_until N  refresh lease (unix seconds)
 //	github_status      S  "ok" | "reauth_required"         github_login S, github_updated N (unix seconds)
 //	bob_ct             B  KMS ciphertext of the user's Bob API key, context {purpose: bob-api-key, user}
-//	                      (written by services/workspace-gateway/bob.go; same KMS key)
-const (
-	tokenPurpose  = "github-user-token"
-	bobKeyPurpose = "bob-api-key"
+//	kiro_ct            B  KMS ciphertext of the user's Kiro API key, context {purpose: kiro-api-key, user}
+//	                      (both written by services/workspace-gateway/apikeys.go; same KMS key; decrypt only here)
+const tokenPurpose = "github-user-token"
+
+// apiKeyKind names an API key's attribute and the KMS encryption-context purpose that seals it. The purpose keeps the
+// kinds apart: a ciphertext copied from one attribute to another does not decrypt. Same as workspace-gateway's.
+type apiKeyKind struct {
+	attr    string // USER# attribute <attr>_ct
+	purpose string
+}
+
+var (
+	bobAPIKey  = apiKeyKind{attr: "bob", purpose: "bob-api-key"}
+	kiroAPIKey = apiKeyKind{attr: "kiro", purpose: "kiro-api-key"}
 )
 
-var errNoBobKey = errors.New("no bob api key saved")
+var errNoAPIKey = errors.New("no api key saved")
 
 type kmsAPI interface {
 	Encrypt(context.Context, *kms.EncryptInput, ...func(*kms.Options)) (*kms.EncryptOutput, error)
@@ -85,7 +95,7 @@ type awsStore struct {
 
 	mu    sync.Mutex
 	plain map[string]cachedPair // user -> last decrypted pair, so a request costs a GetItem but no KMS call
-	bob   map[string]cachedPair // user -> last decrypted Bob key (in pair.Access)
+	keys  map[string]cachedPair // "<attr>#<user>" -> last decrypted API key (in pair.Access)
 }
 
 type cachedPair struct {
@@ -204,42 +214,44 @@ func (a *awsStore) MarkReauth(ctx context.Context, user string, version int64) e
 	return err
 }
 
-// BobKey returns user's Bob API key, decrypting only when bob_ct changed.
-func (a *awsStore) BobKey(ctx context.Context, user string) (string, error) {
+// APIKey returns user's API key of kind, decrypting only when its ciphertext changed.
+func (a *awsStore) APIKey(ctx context.Context, user string, kind apiKeyKind) (string, error) {
+	attr := kind.attr + "_ct"
 	out, err := a.ddb.GetItem(ctx, &dynamodb.GetItemInput{
-		TableName: &a.table, Key: key(user), ConsistentRead: aws.Bool(true), ProjectionExpression: aws.String("bob_ct"),
+		TableName: &a.table, Key: key(user), ConsistentRead: aws.Bool(true), ProjectionExpression: aws.String(attr),
 	})
 	if err != nil {
 		return "", err
 	}
-	ct, ok := out.Item["bob_ct"].(*types.AttributeValueMemberB)
+	ct, ok := out.Item[attr].(*types.AttributeValueMemberB)
 	if !ok {
-		return "", errNoBobKey
+		return "", errNoAPIKey
 	}
+	cacheKey := kind.attr + "#" + user
 	a.mu.Lock()
-	c, hit := a.bob[user]
+	c, hit := a.keys[cacheKey]
 	a.mu.Unlock()
 	if hit && bytes.Equal(c.ct, ct.Value) {
 		return c.pair.Access, nil
 	}
-	k, err := a.seal.openBobKey(ctx, user, ct.Value)
+	k, err := a.seal.openAPIKey(ctx, user, kind, ct.Value)
 	if err != nil {
 		return "", err
 	}
 	a.mu.Lock()
-	a.bob[user] = cachedPair{ct: bytes.Clone(ct.Value), pair: sealedPair{Access: k}}
+	a.keys[cacheKey] = cachedPair{ct: bytes.Clone(ct.Value), pair: sealedPair{Access: k}}
 	a.mu.Unlock()
 	return k, nil
 }
 
-func (s *sealer) openBobKey(ctx context.Context, user string, ct []byte) (string, error) {
+func (s *sealer) openAPIKey(ctx context.Context, user string, kind apiKeyKind, ct []byte) (string, error) {
 	out, err := s.kms.Decrypt(ctx, &kms.DecryptInput{KeyId: &s.keyID, CiphertextBlob: ct,
-		EncryptionContext: map[string]string{"purpose": bobKeyPurpose, "user": user}})
+		EncryptionContext: map[string]string{"purpose": kind.purpose, "user": user}})
 	if err != nil {
 		return "", err
 	}
 	if len(out.Plaintext) == 0 {
-		return "", errors.New("sealed bob key is empty")
+		return "", errors.New("sealed " + kind.attr + " api key is empty")
 	}
 	return string(out.Plaintext), nil
 }

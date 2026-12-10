@@ -18,6 +18,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -33,8 +34,11 @@ import (
 
 type provisioner interface {
 	// Provision creates atespace, template, actor and egress policy as needed and resumes the actor until it runs.
-	// The template is the persona's (persona.go).
-	Provision(ctx context.Context, ref actorRef, persona string) error
+	// The template is the persona's (persona.go); the egress policy is egressPolicy's (persona and opts).
+	Provision(ctx context.Context, ref actorRef, persona string, opts egressOptions) error
+	// EgressPolicy replaces the actor's egress policy with egressPolicy's. Running actors use it from their next
+	// connection. An actor that doesn't exist (yet) is left alone: Provision gives it the policy.
+	EgressPolicy(ctx context.Context, ref actorRef, persona string, opts egressOptions) error
 	// GitIdentity sets git's global user.name/user.email in the workspace.
 	GitIdentity(ctx context.Context, ref actorRef, name, email string) error
 	// HostLabel sets what the workspace shows as its host (shell prompt, Quark's environment name) and the GitHub login
@@ -52,7 +56,7 @@ type ateProvisioner struct {
 	caFile           string // servicedns ClusterTrustBundle (same signer as the router's serving cert)
 	tokenFile        string // projected ServiceAccount token, audience api.ate-system.svc
 	templateDir      string // holds k8s/workspaces/template-<persona>.yaml (protojson as YAML)
-	egressFile       string // k8s/workspaces/egress-policy.yaml; egress-policy-<persona>.yaml beside it adds rules
+	egressFile       string // k8s/workspaces/egress-policy.yaml; the per-persona and Kiro rules beside it (egressPolicy)
 	image            string // overrides the base persona's image when set
 	pairPort         int
 	pair             *http.Client // DialContext through atenet-router
@@ -125,30 +129,112 @@ func ignoreExists(err error) error {
 	return err
 }
 
-func (p *ateProvisioner) Provision(ctx context.Context, ref actorRef, persona string) error {
+// egressOptions are the per-user parts of an actor's egress policy.
+type egressOptions struct {
+	// KiroAPIKey: the user saved a Kiro API key (kiro.go), so Kiro's hosts get it at egress.
+	KiroAPIKey bool
+}
+
+// kiroRulesFile holds the Kiro API key rules, beside egress-policy.yaml.
+const kiroRulesFile = "egress-rules-kiro-api-key.yaml"
+
+// egressPolicy is an actor's egress policy, built from three rule sets, in this order:
+//   - egress-policy.yaml, everyone's: open passthrough, plus GitHub and Bob credentials.
+//   - egress-policy-<persona>.yaml, if the persona has one (bedrock-users: bedrock-proxy). No file: no extra rules.
+//   - egress-rules-kiro-api-key.yaml, only with opts.KiroAPIKey. Without a saved key these rules would overwrite a
+//     `kiro-cli login` token and answer 403 to everyone else, so no saved key means no rules (the file says more).
+//
+// A file that is named but can't be read fails the whole policy: the actor keeps the policy it has.
+func (p *ateProvisioner) egressPolicy(ref actorRef, persona string, opts egressOptions) (*ateapi.EgressPolicy, error) {
 	if persona == "" {
 		persona = defaultPersona
 	}
 	if !personaName.MatchString(persona) { // it becomes a file name
-		return fmt.Errorf("bad persona %q", persona)
+		return nil, fmt.Errorf("bad persona %q", persona)
+	}
+	pol, err := loadProto[ateapi.EgressPolicy](p.egressFile)
+	if err != nil {
+		return nil, err
+	}
+	switch extra, err := loadProto[ateapi.EgressPolicy](strings.TrimSuffix(p.egressFile, ".yaml") + "-" + persona + ".yaml"); {
+	case err == nil:
+		pol.Rules = append(pol.Rules, extra.Rules...)
+	case !errors.Is(err, fs.ErrNotExist):
+		return nil, err
+	}
+	if opts.KiroAPIKey {
+		kiro, err := loadProto[ateapi.EgressPolicy](filepath.Join(filepath.Dir(p.egressFile), kiroRulesFile))
+		if err != nil {
+			return nil, err
+		}
+		pol.Rules = append(pol.Rules, kiro.Rules...)
+	}
+	pol.Metadata = &ateapi.ResourceMetadata{Atespace: ref.atespace, Name: actorEgressPolicyName}
+	return pol, nil
+}
+
+// putEgressPolicy creates the actor's egress policy, or replaces the one it has. Update needs the current uid and
+// version, so a concurrent change makes it fail with Aborted or FailedPrecondition; it tries again then.
+func putEgressPolicy(ctx context.Context, c ateapi.ControlClient, obj *ateapi.ObjectRef, pol *ateapi.EgressPolicy) error {
+	var err error
+	for range 3 {
+		var cur *ateapi.EgressPolicy
+		cur, err = c.GetActorEgressPolicy(ctx, &ateapi.GetActorEgressPolicyRequest{Actor: obj, Name: actorEgressPolicyName})
+		switch {
+		case status.Code(err) == codes.NotFound:
+			_, err = c.CreateActorEgressPolicy(ctx, &ateapi.CreateActorEgressPolicyRequest{Actor: obj, EgressPolicy: pol})
+			if status.Code(err) == codes.AlreadyExists {
+				continue // created meanwhile: replace that one
+			}
+			return err
+		case err != nil:
+			return err
+		}
+		next := proto.Clone(pol).(*ateapi.EgressPolicy)
+		next.Metadata = cur.GetMetadata() // uid and version are the update's preconditions
+		_, err = c.UpdateActorEgressPolicy(ctx, &ateapi.UpdateActorEgressPolicyRequest{Actor: obj, EgressPolicy: next})
+		if c := status.Code(err); c != codes.Aborted && c != codes.FailedPrecondition {
+			return err
+		}
+	}
+	return err
+}
+
+func (p *ateProvisioner) EgressPolicy(ctx context.Context, ref actorRef, persona string, opts egressOptions) error {
+	pol, err := p.egressPolicy(ref, persona, opts)
+	if err != nil {
+		return err
+	}
+	c, done, err := p.client()
+	if err != nil {
+		return err
+	}
+	defer done()
+	obj := &ateapi.ObjectRef{Atespace: ref.atespace, Name: ref.name}
+	if _, err := c.GetActor(ctx, &ateapi.GetActorRequest{Actor: obj}); status.Code(err) == codes.NotFound {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("get actor: %w", err)
+	}
+	if err := putEgressPolicy(ctx, c, obj, pol); err != nil {
+		return fmt.Errorf("egress policy: %w", err)
+	}
+	return nil
+}
+
+func (p *ateProvisioner) Provision(ctx context.Context, ref actorRef, persona string, opts egressOptions) error {
+	if persona == "" {
+		persona = defaultPersona
+	}
+	pol, err := p.egressPolicy(ref, persona, opts)
+	if err != nil {
+		return err
 	}
 	tmpl, err := loadProto[ateapi.ActorTemplate](templatePath(p.templateDir, persona))
 	if err != nil {
 		return err
 	}
-	pol, err := loadProto[ateapi.EgressPolicy](p.egressFile)
-	if err != nil {
-		return err
-	}
-	// The persona's own rules (bedrock-users: bedrock-proxy). No file: the shared rules only, so no Bedrock.
-	switch extra, err := loadProto[ateapi.EgressPolicy](strings.TrimSuffix(p.egressFile, ".yaml") + "-" + persona + ".yaml"); {
-	case err == nil:
-		pol.Rules = append(pol.Rules, extra.Rules...)
-	case !errors.Is(err, fs.ErrNotExist):
-		return err
-	}
 	tmpl.Metadata.Atespace = ref.atespace
-	pol.Metadata = &ateapi.ResourceMetadata{Atespace: ref.atespace, Name: actorEgressPolicyName}
 	if p.image != "" && persona == defaultPersona {
 		tmpl.Containers[0].Image = p.image
 	}
@@ -171,9 +257,10 @@ func (p *ateProvisioner) Provision(ctx context.Context, ref actorRef, persona st
 	}}); ignoreExists(err) != nil {
 		return fmt.Errorf("create actor: %w", err)
 	}
-	// Before the first resume, so the actor never runs without its policy. A retry keeps an existing one.
-	if _, err := c.CreateActorEgressPolicy(ctx, &ateapi.CreateActorEgressPolicyRequest{Actor: obj, EgressPolicy: pol}); ignoreExists(err) != nil {
-		return fmt.Errorf("create egress policy: %w", err)
+	// Before the first resume, so the actor never runs without its policy. A retry replaces an existing one, so it
+	// matches the user's settings now.
+	if err := putEgressPolicy(ctx, c, obj, pol); err != nil {
+		return fmt.Errorf("egress policy: %w", err)
 	}
 	for resumed := false; ; {
 		a, err := c.GetActor(ctx, &ateapi.GetActorRequest{Actor: obj})

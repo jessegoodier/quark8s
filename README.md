@@ -48,7 +48,7 @@ flowchart LR
     Egress --> Internet["Internet"]
 ```
 
-1. Sign in through corporate SSO. `workspace-gateway` maps your identity to your workspace and serves the setup pages under `/quark8s/` (workspace creation, GitHub connection, git identity, Bob key).
+1. Sign in through corporate SSO. `workspace-gateway` maps your identity to your workspace and serves the setup pages under `/quark8s/` (workspace creation, GitHub connection, git identity, Bob and Kiro keys).
 2. Substrate's router connects to that workspace, resuming it if suspended. HTTP and WebSocket traffic reach Quark, which serves its own web UI (`quarkd serve`, port 8080); agents and tools run in the container. The Quark desktop/phone apps wait for VPN access at the VPC level. SSH goes through its own gateway ([docs/architecture.md](docs/architecture.md#ssh)) and is off until set up.
 3. For the Bedrock persona, the egress gateway swaps the placeholder token for an actor JWT. The FinOps proxy checks quotas, records usage, and calls Bedrock through tagged application inference profiles.
 4. GitHub and Bob requests get the user's token injected at the egress layer by `github-credential-provider`. The sandbox only holds placeholders; tokens and AWS credentials stay outside it.

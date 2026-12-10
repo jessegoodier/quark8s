@@ -2,7 +2,7 @@ package main
 
 // Workspace registry in the users table (finops.tf):
 //   EMAIL#<email>   {user}                                    one claim per SSO identity
-//   USER#<id>       {email, ws_atespace, ws_actor, ws_status (creating/ready/failed/updating), ws_updated, ws_detail, persona, sso_groups, sso_groups_seen, git_name, git_email, bob_ct, bob_updated, github_*, idle_* (idle.go) ...}
+//   USER#<id>       {email, ws_atespace, ws_actor, ws_status (creating/ready/failed/updating), ws_updated, ws_detail, persona, sso_groups, sso_groups_seen, git_name, git_email, bob_ct, bob_updated, kiro_ct, kiro_updated, github_*, idle_* (idle.go) ...}
 //   META#workspaces {n}                                       claimed workspaces, capped at WORKSPACE_CAP
 //   SEEN#<email>    {email, sso_seen, sso_groups, sso_groups_seen} an SSO visitor without a workspace (admin Groups page)
 //   WS#<id>#<name>  {email, user, name, ws_atespace, ws_actor, ws_status, ws_updated, ws_detail, persona, idle_* (idle.go)}
@@ -56,6 +56,7 @@ type workspace struct {
 	GitName, GitEmail, GitHubLogin string
 	GitHubID                       int64
 	BobKeySaved                    time.Time     // when the Bob API key was saved (bob.go); zero: none
+	KiroKeySaved                   time.Time     // when the Kiro API key was saved (kiro.go); zero: none
 	IdleTimeout                    time.Duration // the user's idle timeout (idle.go); 0: IDLE_TIMEOUT
 	IdleSuspended                  time.Time     // last idle suspend; zero: never
 	SSOSeen                        time.Time     // last corporate SSO visit (oauth2-proxy); zero: never recorded
@@ -211,6 +212,9 @@ func (d *ddbRegistry) user(ctx context.Context, user string) (*workspace, string
 	}
 	if _, ok := u.Item["bob_ct"]; ok {
 		ws.BobKeySaved = time.Unix(num(u.Item, "bob_updated"), 0)
+	}
+	if _, ok := u.Item["kiro_ct"]; ok {
+		ws.KiroKeySaved = time.Unix(num(u.Item, "kiro_updated"), 0)
 	}
 	if ws.Status == statusUpdating && d.now().Sub(ws.Updated) > staleUpdate {
 		ws.Status = statusReady

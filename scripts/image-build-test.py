@@ -14,7 +14,8 @@ scripts/image-bump-versions.py). Quark is whatever QUARK_REF points at when the 
 
 Checks, per image:
   1. Tool versions: quarkd, claude, codex (plus bob, kiro-cli and pi in agents) report exactly the pinned versions; node, uv,
-     ruff, gh, just, mise, chrome (headless), VSCodium and chrome-devtools-mcp all run.
+     ruff, gh, just, mise, chrome (headless), VSCodium and chrome-devtools-mcp all run. In agents, kiro-cli on PATH is
+     the Kiro API key wrapper in front of /usr/local/libexec/kiro-cli/kiro-cli.
      Good Branch Manager is bundled. The optional agents are absent in base.
   2. /versions.txt: lists the image version, the image's installed agents at the pinned versions, and quarkd with
      its commit. It is printed as a markdown table and appended to $GITHUB_STEP_SUMMARY when that is set.
@@ -199,6 +200,11 @@ def test_versions(image: str, v: dict[str, str], agents: bool) -> None:
         check(v["BOB_VERSION"] in got.get("bob", ""), f"bob is {v['BOB_VERSION']}")
         check(v["KIRO_VERSION"] in got.get("kiro", ""), f"kiro-cli is {v['KIRO_VERSION']}")
         check(v["PI_VERSION"] == got.get("pi", "").strip(), f"pi is {v['PI_VERSION']}")
+        r = docker(
+            "run", "--rm", f"--platform={PLATFORM}", "--entrypoint", "bash", image, "-c",
+            "grep -q 'kiro-cli wrapper' \"$(command -v kiro-cli)\" && test -x /usr/local/libexec/kiro-cli/kiro-cli",
+        )  # fmt: skip
+        check(r.returncode == 0, "kiro-cli on PATH is the API key wrapper", r.stderr.strip()[-300:])
     else:
         r = docker(
             "run", "--rm", f"--platform={PLATFORM}", "--entrypoint", "bash", image,

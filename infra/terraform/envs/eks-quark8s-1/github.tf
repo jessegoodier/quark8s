@@ -8,6 +8,8 @@ locals {
   github_token_purpose = "github-user-token"
   # Per-user Bob API keys (services/workspace-gateway/bob.go), sealed with the same key.
   bob_key_purpose = "bob-api-key"
+  # Per-user Kiro API keys (services/workspace-gateway/kiro.go), sealed with the same key.
+  kiro_key_purpose = "kiro-api-key"
   # Per-user manual SSH authorized_keys (services/workspace-gateway/ssh_keys.go), sealed with the same key.
   ssh_keys_purpose = "ssh-authorized-keys"
 }
@@ -16,7 +18,7 @@ data "aws_secretsmanager_secret" "github_app" {
   name = "agent-platform/github-app" # aws/secretsmanager default key: no KMS grant needed to read it
 }
 
-# Dedicated key so only these two roles (and the account admins) can ever decrypt user tokens and Bob API keys.
+# Dedicated key so only these two roles (and the account admins) can ever decrypt user tokens and Bob/Kiro API keys.
 resource "aws_kms_key" "github_tokens" {
   description             = "${var.cluster_name}: GitHub App user tokens in the users table"
   enable_key_rotation     = true
@@ -94,12 +96,12 @@ data "aws_iam_policy_document" "github_gateway" {
     condition {
       test     = "StringEquals"
       variable = "kms:EncryptionContext:purpose"
-      values   = [local.github_token_purpose, local.bob_key_purpose]
+      values   = [local.github_token_purpose, local.bob_key_purpose, local.kiro_key_purpose]
     }
   }
   # Manual SSH public keys stored on USER#<id> (ssh_keys_ct): workspace-gateway both seals them on save
   # and unseals them when provisioning or syncing ~/.ssh/authorized_keys, isolated by purpose so it still
-  # cannot decrypt GitHub user tokens or Bob API keys.
+  # cannot decrypt GitHub user tokens or Bob/Kiro API keys.
   statement {
     sid       = "EncryptDecryptSSHKeys"
     actions   = ["kms:Encrypt", "kms:Decrypt"]
@@ -134,15 +136,15 @@ data "aws_iam_policy_document" "github_provider" {
       values   = [local.github_token_purpose]
     }
   }
-  # Bob API keys: decrypt only (the gateway writes them).
+  # Bob and Kiro API keys: decrypt only (the gateway writes them).
   statement {
-    sid       = "DecryptBobKeys"
+    sid       = "DecryptAPIKeys"
     actions   = ["kms:Decrypt"]
     resources = [aws_kms_key.github_tokens.arn]
     condition {
       test     = "StringEquals"
       variable = "kms:EncryptionContext:purpose"
-      values   = [local.bob_key_purpose]
+      values   = [local.bob_key_purpose, local.kiro_key_purpose]
     }
   }
 }

@@ -36,7 +36,7 @@ browser ─▶ Envoy Gateway `edge` ─▶ oauth2-proxy (SSO) ─▶ workspace-g
   for 10 s (`readyTTL`). `just gateway-assign <email> <id> <atespace>` registers a workspace that was made by hand.
 * **Self-service** (`onboard.go`, `provision.go`).
   * `GET /quark8s/settings` shows the user's state as numbered setup steps: workspace, GitHub (connectable while the
-    workspace is still being created), git identity, and the optional Bob key, each checked off when done.
+    workspace is still being created), git identity, and the optional Bob and Kiro keys, each checked off when done.
   * `GET /quark8s/settings/advanced` (Quark app pairing, extra workspaces) and its forms are only for
     admins (`ADMIN_GROUPS`, `isAdmin`, from oauth2-proxy's `X-Forwarded-Groups`); everyone else gets 403, and the
     settings nav only links it for admins.
@@ -45,7 +45,7 @@ browser ─▶ Envoy Gateway `edge` ─▶ oauth2-proxy (SSO) ─▶ workspace-g
     Deployment: [docs/architecture.md](../../docs/architecture.md#ssh).
   * **Extra workspaces** (`extra.go`, admins, on the advanced page): any number beside the main one, e.g. one per
     persona. Each is actor `<name>` in the owner's atespace `u-<id>`, so Bedrock spend (one daily quota), the GitHub
-    token and the Bob key are the owner's; the owner's idle timeout and SSO freshness apply (`idle.go` scans
+    token and the Bob and Kiro keys are the owner's; the owner's idle timeout and SSO freshness apply (`idle.go` scans
     `WS#<id>#<name>` too), and SSH keys and git identity are pushed to each running one. `<name>` is unique across
     users (`NAME#<name>`; it will be a hostname) and counts toward `WORKSPACE_CAP`. Delete removes the actor and its
     egress policy and marks the record deleted (the gateway has no DeleteItem), freeing the name and the slot. Way in: the
@@ -59,7 +59,8 @@ browser ─▶ Envoy Gateway `edge` ─▶ oauth2-proxy (SSO) ─▶ workspace-g
     done. Provisioning goes through ate-api as the gateway's own ServiceAccount (projected token, audience
     `api.ate-system.svc`): atespace, the persona's template (below; the base image can be overridden by
     `WORKSPACE_IMAGE`), the actor, the egress policy (`egress-policy.yaml` plus the rules of
-    `egress-policy-<persona>.yaml` when that exists), then resume until RUNNING.
+    `egress-policy-<persona>.yaml` when that exists, and `egress-rules-kiro-api-key.yaml` when the user saved a Kiro
+    key; an existing policy is replaced), then resume until RUNNING.
   * **Personas** (`persona.go`). A persona is `k8s/workspaces/template-<persona>.yaml`; `WORKSPACE_TEMPLATE_DIR`
     (`/etc/workspace-gateway`) is scanned at start, `DEFAULT_PERSONA` (`base`) must be one of them. How to assign and add them: [docs/personas.md](../../docs/personas.md). Today:
 
@@ -95,6 +96,14 @@ browser ─▶ Envoy Gateway `edge` ─▶ oauth2-proxy (SSO) ─▶ workspace-g
     `Encrypt` with the GitHub token key, context `{purpose: bob-api-key, user: <id>}`, as `bob_ct` (+ `bob_updated`) on
     `USER#<id>`. The page only shows when it was saved. github-credential-provider hands it to atenet-egress for
     `api.us-east.bob.ibm.com` (`Authorization: apikey …`); the workspace only has `BOB_API_KEY=placeholder`.
+  * `POST /quark8s/kiro` (same switch, `kiro.go`) saves or removes the user's Kiro API key (`ksk_…`) the same way:
+    `kiro_ct` (+ `kiro_updated`), context `{purpose: kiro-api-key, user: <id>}`. Unlike Bob's, its egress rule
+    (`k8s/workspaces/egress-rules-kiro-api-key.yaml`, `Authorization: Bearer …` on Kiro's hosts) is only in the
+    policies of users who saved a key: egress overwrites the header whatever it holds, which would break `kiro-cli
+    login` for everyone else. So saving the key also replaces the egress policy of each of the user's workspaces
+    (`UpdateActorEgressPolicy`, running ones included), removing it takes the rules out first, and provisioning adds
+    them for a user who has a key. The image's `kiro-cli` wrapper sets `KIRO_API_KEY=ksk_placeholder` only when its
+    probe shows a key is put in.
   * **First-visit notice** (`notice.go`). Until a browser has the `t4_notice` cookie (value `noticeVersion`; bump it
     when the text changes), `GET /quark8s/settings` shows the usage and telemetry notice and `GET /` redirects
     there. `POST /quark8s/notice` sets the cookie (1 year, Secure, HttpOnly) and logs `notice-ack`. The cookie is

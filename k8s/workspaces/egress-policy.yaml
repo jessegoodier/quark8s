@@ -14,6 +14,8 @@
 #   * https (MITM) api.us-east.bob.ibm.com: Bob's `Authorization: apikey placeholder` (BOB_API_KEY=placeholder in the
 #     image; /etc/bob/policy.json pins this gateway URL) is replaced with the user's Bob API key, saved at
 #     /quark8s/settings (services/workspace-gateway/bob.go) and served by github-credential-provider. No key saved: 403.
+#   * NOT Kiro: egress-rules-kiro-api-key.yaml (Authorization: Bearer on Kiro's hosts) is added by workspace-gateway only
+#     for users who saved a Kiro API key; the file says why.
 #   * NOT bedrock-proxy: Bedrock is per persona. egress-policy-<persona>.yaml (bedrock-users) adds its rules to these,
 #     in workspace-gateway (provision.go) and scripts/workspace.py. Without the rule the proxy receives the placeholder
 #     bearer instead of an actor JWT and refuses the call.
