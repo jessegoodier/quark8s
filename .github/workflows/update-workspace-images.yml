@@ -5,8 +5,9 @@
 #      tool ARGs in the Containerfile) has a release at least 2 days old (scripts/image-bump-tools.py). The cooldown keeps a
 #      pulled or compromised release out; a fixable CRITICAL drops it and takes the newest tools now. A fixable CRITICAL
 #      in Ubuntu's packages forces a rebuild even with nothing to bump: the Containerfile's apt-get upgrade fixes it.
-#   3. Open a PR with the new IMAGE_VERSION and start ci-workspace-image-build on its branch. That tests both
-#      architectures and publishes them to GHCR, so the image is ready when the PR merges: `just kind-up`.
+#   3. Open a PR with the new IMAGE_VERSION, run ci and ci-workspace-image-build on its head commit (testing both
+#      architectures and publishing them to GHCR), and merge the PR automatically when both pass, so the image is ready
+#      to pull (`just kind-up`).
 # Needs the repo setting "Allow GitHub Actions to create and approve pull requests" (Settings > Actions > General). No AWS access.
 name: update-workspace-images
 
@@ -21,12 +22,7 @@ on:
         type: boolean
         default: false
 
-permissions:
-  contents: write # push the bump branch
-  pull-requests: write
-  actions: write # start ci and ci-workspace-image-build on the bump branch
-  packages: read # see which image tags are taken, and pull the published image to scan it
-  issues: write # the vulnerability report issue
+permissions: {}
 
 concurrency:
   group: update-workspace-images
@@ -41,6 +37,19 @@ jobs:
     name: Bump the workspace images
     runs-on: ubuntu-latest
     timeout-minutes: 40 # the scan reads a multi-GB image
+    permissions:
+      contents: write # push the bump branch
+      pull-requests: write
+      packages: read # see which image tags are taken, and pull the published image to scan it
+      issues: write # the vulnerability report issue
+    outputs:
+      go: ${{ steps.go.outputs.run }}
+      check: ${{ steps.check.outcome }}
+      update: ${{ steps.check.outputs.update }}
+      pending: ${{ steps.pending.outputs.pr }}
+      pr: ${{ steps.pr.outputs.url }}
+      sha: ${{ steps.pr.outputs.sha }}
+      tag: ${{ steps.bump.outputs.tag }}
     steps:
       # Cron is UTC: run only the entry that is 10:00 in New York today (delay-proof, unlike checking the hour).
       - name: Skip unless it is 10:00 in New York (DST guard)
@@ -180,37 +189,92 @@ jobs:
           git config user.email "41898729+github-actions[bot]@users.noreply.github.com"
           git switch -C "$BRANCH"
           git commit -am "images: bump workspace images to $TAG"
+          sha=$(git rev-parse HEAD)
           git push -f origin "$BRANCH"
           url=$(gh pr create --base "${{ github.ref_name }}" --head "$BRANCH" --title "images: bump workspace images to $TAG" \
-            --body "Automated by the \`update-workspace-images\` workflow ([run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}); reason: $REASON; the run's summary lists the version changes). \`ci-workspace-image-build\` is testing $TAG and publishing it to GHCR from this branch; merge when its checks pass, then \`just kind-up\` and \`just kind-migrate\`. If its checks fail, close this and raise \`IMAGE_VERSION\` on main: part of $TAG may already be published.")
-          echo "url=$url" >> "$GITHUB_OUTPUT"
+            --body "Automated by the \`update-workspace-images\` workflow ([run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}); reason: $REASON; the run's summary lists the version changes). \`ci\` and \`ci-workspace-image-build\` are testing $TAG and publishing it to GHCR; this PR auto-merges when both pass, then run \`just kind-up\` and \`just kind-migrate\`. If the build fails, close this and raise \`IMAGE_VERSION\` on main: part of $TAG may already be published.")
+          printf 'url=%s\nsha=%s\n' "$url" "$sha" >> "$GITHUB_OUTPUT"
 
-      # GitHub starts no pull_request or push runs for what this workflow's token does, only workflow_dispatch ones. They
-      # run on the PR's head commit, so the PR shows their checks. After the PR exists: a failure there publishes nothing.
-      - name: Start CI and the image build on the pull request's branch
-        if: steps.pr.outcome == 'success'
+  ci:
+    name: Run CI on bump PR
+    needs: bump
+    if: needs.bump.outputs.pr != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.bump.outputs.sha }}
+
+  image-build:
+    name: Build and publish workspace images
+    needs: bump
+    if: needs.bump.outputs.pr != ''
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/workspace-image-build.yml
+    with:
+      ref: ${{ needs.bump.outputs.sha }}
+
+  merge:
+    name: Merge the image bump pull request
+    needs: [bump, ci, image-build]
+    if: needs.bump.outputs.pr != '' && needs.ci.result == 'success' && needs.image-build.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      state: ${{ steps.merge.outputs.state }}
+    steps:
+      - name: Merge pull request
+        id: merge
         env:
           GH_TOKEN: ${{ github.token }}
+          PR: ${{ needs.bump.outputs.pr }}
+          SHA: ${{ needs.bump.outputs.sha }}
         run: |
-          gh workflow run workspace-image-build.yml --ref "$BRANCH"
-          gh workflow run ci.yml --ref "$BRANCH"
+          state=$(gh pr view "$PR" --json state -q .state)
+          if [ "$state" != OPEN ]; then
+            echo "::notice::$PR is already $state; nothing to merge"
+            echo "state=$state" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gh pr merge "$PR" --merge --match-head-commit "$SHA"
+          gh api -X DELETE "repos/${{ github.repository }}/git/refs/heads/$BRANCH" >/dev/null 2>&1 || true
+          echo "state=AUTO_MERGED" >> "$GITHUB_OUTPUT"
 
+  summary:
+    name: Summarize what this run did
+    needs: [bump, ci, image-build, merge]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
       - name: Summarize what this run did
-        if: always()
         env:
-          GO: ${{ steps.go.outputs.run }}
-          CHECK: ${{ steps.check.outcome }}
-          UPDATE: ${{ steps.check.outputs.update }}
-          PENDING: ${{ steps.pending.outputs.pr }}
-          PR: ${{ steps.pr.outputs.url }}
-          TAG: ${{ steps.bump.outputs.tag }}
-          STATUS: ${{ job.status }}
+          GO: ${{ needs.bump.outputs.go }}
+          CHECK: ${{ needs.bump.outputs.check }}
+          UPDATE: ${{ needs.bump.outputs.update }}
+          PENDING: ${{ needs.bump.outputs.pending }}
+          PR: ${{ needs.bump.outputs.pr }}
+          TAG: ${{ needs.bump.outputs.tag }}
+          BUMP_RESULT: ${{ needs.bump.result }}
+          CI_RESULT: ${{ needs.ci.result }}
+          BUILD_RESULT: ${{ needs.image-build.result }}
+          MERGE_RESULT: ${{ needs.merge.result }}
+          MERGE_STATE: ${{ needs.merge.outputs.state }}
         run: |
           if [ "$GO" != true ]; then msg="Skipped: not 10:00 in New York (DST guard)."
           elif [ "$CHECK" != success ]; then msg="Release check failed; see the logs."
           elif [ "$UPDATE" != true ]; then msg="Up to date: no new agent or tool releases, nothing built."
           elif [ -n "$PENDING" ]; then msg="New releases found, but an earlier bump PR is still open: $PENDING"
-          elif [ "$STATUS" != success ]; then msg="Bump to workspace images ${TAG:-?} failed; see the logs. ${PR:+Opened $PR}"
-          else msg="Opened $PR and started the build of workspace images $TAG on it."; fi
+          elif [ "$BUMP_RESULT" != success ]; then msg="Bump to workspace images ${TAG:-?} failed; see the logs. ${PR:+Opened $PR}"
+          elif [ "$CI_RESULT" != success ] || [ "$BUILD_RESULT" != success ]; then msg="Opened $PR for workspace images $TAG, but checks did not pass (ci: $CI_RESULT, image-build: $BUILD_RESULT); PR left open."
+          elif [ "$MERGE_RESULT" != success ]; then msg="Built and published workspace images $TAG on $PR, but auto-merge failed; merge it manually."
+          elif [ "$MERGE_STATE" = AUTO_MERGED ]; then msg="Built, published, and auto-merged workspace images $TAG ($PR)."
+          else msg="Built and published workspace images $TAG; $PR was already $MERGE_STATE."; fi
           echo "### Result" >> "$GITHUB_STEP_SUMMARY"
           echo "$msg" >> "$GITHUB_STEP_SUMMARY"
