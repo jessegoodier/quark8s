@@ -61,7 +61,8 @@ type updateView struct {
 
 const dashboardCSS = `
 .cards{display:grid;gap:16px;margin-bottom:32px}
-.ws-card{margin:0;padding:0;overflow:hidden}
+.ws-card{margin:0;padding:0}
+.ws-card>:first-child{border-radius:5px 5px 0 0}.ws-card>:last-child{border-radius:0 0 5px 5px}
 .ws-head{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:16px}
 .ws-head .who{flex:1;min-width:200px}.ws-head h2{margin:0;font-size:16px;font-weight:600;border:0;padding:0}
 .facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));margin:0;border-top:1px solid var(--border-muted)}
@@ -89,9 +90,16 @@ details.drawer.new{border-color:rgba(187,128,9,.5)}
 .versions{display:flex;flex-wrap:wrap;align-items:stretch;gap:12px}
 .versions .v{flex:1;min-width:160px;display:flex;flex-direction:column;gap:2px;padding:12px 16px;border:1px solid var(--border);border-radius:6px;background:var(--bg)}
 .versions .v b{font:600 20px var(--mono)}.versions .v.to{border-color:rgba(46,160,67,.6)}
+.versions .v .ver-row{display:flex;align-items:center;gap:4px}
 .versions .arrow{align-self:center;color:var(--fg-muted);font-size:20px}
+.tip-wrap{position:relative;display:inline-flex;align-items:center;vertical-align:middle;margin-left:4px}
+.tip-btn{display:inline-flex;align-items:center;justify-content:center;padding:0;border:0;background:none;color:var(--fg-muted);cursor:help;line-height:1;border-radius:50%}
+.tip-btn:hover,.tip-btn:focus-visible{color:var(--fg)}
+.tip-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.tip{position:absolute;left:50%;bottom:calc(100% + 8px);transform:translateX(-50%);width:max-content;max-width:280px;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg-inset);color:var(--fg);font:400 12px/1.45 var(--font);white-space:normal;text-align:left;box-shadow:0 4px 12px rgba(0,0,0,.45);opacity:0;visibility:hidden;pointer-events:none;transition:opacity .12s;z-index:20}
+.tip-wrap:hover .tip,.tip-wrap:focus-within .tip{opacity:1;visibility:visible}
 h2.sub{font-size:20px;font-weight:400;margin:24px 0 8px;padding-bottom:8px;border-bottom:1px solid var(--border-muted)}
-@media (max-width:760px){.facts div{border-right:0;border-bottom:1px solid var(--border-muted)}.facts div:last-child{border-bottom:0}}
+@media (max-width:760px){.facts div{border-right:0;border-bottom:1px solid var(--border-muted)}.facts div:last-child{border-bottom:0}.tip{left:auto;right:-8px;transform:none;max-width:min(260px,calc(100vw - 48px))}}
 `
 
 // changeDrawers renders []changeView as drawers.
@@ -104,7 +112,10 @@ const changeDrawers = `{{define "drawers"}}{{range .}}
 {{if .Personas}}<p class="muted small">For the {{range $i, $p := .Personas}}{{if $i}}, {{end}}{{$p}}{{end}} persona{{if gt (len .Personas) 1}}s{{end}}.</p>{{end}}</div>
 </details>{{end}}{{end}}`
 
-var dashboardPage = template.Must(template.New("d").Parse(changeDrawers + pageHead + `<title>Dashboard · quark8s</title>
+// versionTip explains the backend settings version (vNUMBER) next to the target version.
+const versionTip = `{{define "versionTip"}}<span class="tip-wrap"><button type="button" class="tip-btn" aria-label="About this version"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path d="M8 7v4" stroke-linecap="round"/><circle cx="8" cy="4.75" r=".75" fill="currentColor" stroke="none"/></svg></button><span class="tip" role="tooltip">This is the backend settings version. If the image is current, you can generally ignore backend settings changes unless your workspace is experiencing a problem.</span></span>{{end}}`
+
+var dashboardPage = template.Must(template.New("d").Parse(changeDrawers + versionTip + pageHead + `<title>Dashboard · quark8s</title>
 {{if .Refresh}}<meta http-equiv="refresh" content="5">{{end}}
 <style>` + dashboardCSS + `</style>` + pageBar + `
 <div class="user"><div class="avatar" aria-hidden="true">{{.Initial}}</div><div><b>{{.Email}}</b><span>Your workspaces</span></div></div>
@@ -129,7 +140,7 @@ var dashboardPage = template.Must(template.New("d").Parse(changeDrawers + pageHe
 <div><dt>Latest</dt><dd><span class="mono">{{or .LatestVersion "-"}}</span>{{if .LatestImage}} <span class="muted">· image {{.LatestImage}}</span>{{end}}</dd></div>
 </dl>
 {{if eq .State "current"}}<div class="state current"><div class="what"><b>✓ Up to date</b> <span class="muted">It runs the latest {{.Persona}} version.</span></div></div>
-{{else if eq .State "update"}}<div class="state update"><div class="what"><b>Update available</b> <span class="mono">{{.Version}} → {{.LatestVersion}}</span>
+{{else if eq .State "update"}}<div class="state update"><div class="what"><b>Update available</b> <span class="mono">{{.Version}} → {{.LatestVersion}}</span>{{template "versionTip"}}
 {{if .Pending}}<br><span class="muted small">{{len .Pending}} release{{if gt (len .Pending) 1}}s{{end}} of changes: {{(index .Pending 0).Title}}{{if gt (len .Pending) 1}}, and more{{end}}</span>{{end}}</div>
 {{if $.Updates}}<a class="btn primary" href="{{.UpdateLink}}">Review update</a>{{else}}<span class="muted small">An admin updates it.</span>{{end}}</div>
 {{else if eq .State "unknown"}}<div class="state unknown"><div class="what">Its version can't be read right now. Reload in a minute.</div></div>{{end}}
@@ -149,7 +160,7 @@ var dashboardPage = template.Must(template.New("d").Parse(changeDrawers + pageHe
 {{end}}
 {{end}}` + pageEnd))
 
-var updatePage = template.Must(template.New("u").Parse(changeDrawers + pageHead + `<title>Update {{.Card.Label}} · quark8s</title>
+var updatePage = template.Must(template.New("u").Parse(changeDrawers + versionTip + pageHead + `<title>Update {{.Card.Label}} · quark8s</title>
 <style>` + dashboardCSS + `</style>` + pageBar + `
 <div style="max-width:760px;margin:0 auto">
 {{if .Error}}<div class="flash err" role="alert">{{.Error}}</div>{{end}}
@@ -158,7 +169,7 @@ var updatePage = template.Must(template.New("u").Parse(changeDrawers + pageHead 
 <div class="versions">
 <div class="v"><span class="muted small">Now</span><b>{{or .Card.Version "-"}}</b><span class="muted small">{{.Card.Persona}}{{if .Card.Image}} · image {{.Card.Image}}{{end}}</span></div>
 <span class="arrow" aria-hidden="true">→</span>
-<div class="v to"><span class="muted small">After the update</span><b>{{.Card.LatestVersion}}</b><span class="muted small">{{.Card.Persona}}{{if .Card.LatestImage}} · image {{.Card.LatestImage}}{{end}}</span></div>
+<div class="v to"><span class="muted small">After the update</span><span class="ver-row"><b>{{.Card.LatestVersion}}</b>{{template "versionTip"}}</span><span class="muted small">{{.Card.Persona}}{{if .Card.LatestImage}} · image {{.Card.LatestImage}}{{end}}</span></div>
 </div>
 </div>
 <h2 class="sub">What you get</h2>

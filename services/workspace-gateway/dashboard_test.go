@@ -274,7 +274,8 @@ func TestDashboard(t *testing.T) {
 
 	t.Run("update available", func(t *testing.T) {
 		b := settingsGet(g, dashboardPath, "jane@example.org", testUsers).Body.String()
-		for _, want := range []string{"Update available", `<span class="mono">v26 → v27</span>`, "2 releases of changes: Kiro everywhere, and more",
+		for _, want := range []string{"Update available", `<span class="mono">v26 → v27</span>`, `role="tooltip">This is the backend settings version.`,
+			"2 releases of changes: Kiro everywhere, and more",
 			`href="/quark8s/dashboard/update">Review update`, `<span class="pill update">New for you</span>`, "· image 0.3.10"} {
 			if !strings.Contains(b, want) {
 				t.Errorf("lacks %q: %s", want, b)
@@ -333,7 +334,8 @@ func TestUpdateFlow(t *testing.T) {
 	confirm := url.Values{"to": {"workspace-base-v27"}, "confirm": {"1"}}
 
 	b := settingsGet(g, updatePath, jane, testUsers).Body.String()
-	for _, want := range []string{"Update your main workspace", "<b>v26</b>", "<b>v27</b>", "base · image 0.3.10", "base · image 0.4.4",
+	for _, want := range []string{"Update your main workspace", "<b>v26</b>", "<b>v27</b>", `role="tooltip">This is the backend settings version.`,
+		"base · image 0.3.10", "base · image 0.4.4",
 		"Kiro everywhere", "Verified downloads", "<details class=\"drawer new\" open>", "<b>Kept:</b>",
 		`<input type="hidden" name="to" value="workspace-base-v27">`, `name="confirm" value="1" required`} {
 		if !strings.Contains(b, want) {
