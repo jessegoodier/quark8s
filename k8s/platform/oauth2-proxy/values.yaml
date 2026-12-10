@@ -15,6 +15,7 @@ config:
     # the others have no entry, so DEFAULT_PERSONA; docs/personas.md) and to admins
     # (ADMIN_GROUPS: quark8s_admins).
     email_domains = [ "example.com" ]
+    # Also OIDC_GROUPS_CLAIM in k8s/platform/workspace-gateway/deployment.yaml: the gateway checks forwarded groups against it.
     oidc_groups_claim = "group_claims"
     allowed_groups = [ "quark8s_admins", "quark8s_users", "quark8s_profile_bedrock_users", "quark8s_profile_engineering" ]
     # cookie_refresh: on the first request after a session is this old, oauth2-proxy redeems its refresh token with the

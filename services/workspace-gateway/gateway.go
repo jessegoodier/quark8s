@@ -154,7 +154,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if g.idToken != nil { // shadow mode (ID_TOKEN_ENFORCE=false) always allows
-		if ok, problem := g.idToken.allow(r, email); !ok {
+		if ok, problem := g.idToken.allow(r, email, r.Header.Values(g.groupsHeader)); !ok {
 			rejectIDToken(w, r, problem)
 			return
 		}

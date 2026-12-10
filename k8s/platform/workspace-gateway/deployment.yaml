@@ -52,6 +52,10 @@ spec:
               value: https://idp.example.com/oidc/endpoint/default
             - name: OIDC_CLIENT_ID # oauth2-proxy's client id (token audience); `just gateway-deploy` reads it from Secrets Manager
               value: GATEWAY_OIDC_CLIENT_ID
+            # = oidc_groups_claim in k8s/platform/oauth2-proxy/values.yaml. X-Forwarded-Groups (admin, personas) must be
+            # a subset of this claim in the ID token.
+            - name: OIDC_GROUPS_CLAIM
+              value: group_claims
             # Shadow mode until the checks in docs/id-token-enforcement.md pass on the live cluster (`just
             # gateway-id-token-report` after a day on oauth2-proxy's 30m cookie_refresh), then "true". Enforced, an
             # expired token on a page load goes through a fresh sign-in once (idtoken.go reauthOnFailure); anything
