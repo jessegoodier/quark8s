@@ -109,7 +109,11 @@ func (g *gateway) provisionExtra(owner, x *workspace) {
 		}
 	}
 	e.WorkerPod, e.Node = g.prov.Assignment(ctx, x.Ref)
-	if err := g.reg.SetExtraStatus(ctx, x.User, x.Name, e.Result, e.Detail); err != nil {
+	detail := "" // the record's detail is shown to the user: the error, not the request log's persona
+	if e.Result == statusFailed {
+		detail = e.Detail
+	}
+	if err := g.reg.SetExtraStatus(ctx, x.User, x.Name, e.Result, detail); err != nil {
 		slog.Error("set extra status", "user", x.User, "name", x.Name, "err", err)
 	}
 	g.log(e)
