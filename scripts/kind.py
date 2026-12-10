@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.14,<3.15"
 # dependencies = [
-#     "boto3[crt]>=1.44.19",  # crt: needed for `aws login` (login_session) profiles
+#     "boto3[crt]>=1.44.20",  # crt: needed for `aws login` (login_session) profiles
 #     "awscrt>=0.38.0",
 #     "pyyaml>=6.0.4",
 #     "rich>=15.0.0",

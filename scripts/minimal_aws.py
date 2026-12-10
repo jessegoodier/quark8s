@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.14,<3.15"
-# dependencies = ["boto3[crt]>=1.44.19", "awscrt>=0.38.0", "pyyaml>=6.0.4", "rich>=15.0.0"]
+# dependencies = ["boto3[crt]>=1.44.20", "awscrt>=0.38.0", "pyyaml>=6.0.4", "rich>=15.0.0"]
 # ///
 
 """Publish and deploy the disposable minimal AWS profile."""

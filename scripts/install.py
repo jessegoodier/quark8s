@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.14,<3.15"
 # dependencies = [
-#     "boto3[crt]>=1.44.19",  # for kind.py, which this imports
+#     "boto3[crt]>=1.44.20",  # for kind.py, which this imports
 #     "pyyaml>=6.0.4",
 #     "rich>=15.0.0",
 # ]
