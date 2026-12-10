@@ -1,7 +1,7 @@
 # Build and smoke-test workspace/base and workspace/agents for amd64 and arm64, each on a native runner (no QEMU), and
 # publish them to GHCR as ghcr.io/<owner>/<repo>/workspace-base and workspace-agents. Separate from ci.yml, which must stay under 5 minutes.
 #   pull_request: build and test amd64 only.
-#   push to main, or workflow_dispatch on any branch: also push <IMAGE_VERSION>-amd64 and <IMAGE_VERSION>-arm64, then
+#   push to main, workflow_dispatch, or workflow_call: also push <IMAGE_VERSION>-amd64 and <IMAGE_VERSION>-arm64, then
 #     join them as the multi-arch <IMAGE_VERSION>. A tag that already exists is never pushed again, so a published
 #     version never changes: a rebuilt image needs a new IMAGE_VERSION.
 
@@ -20,6 +20,13 @@ on:
       - scripts/image-build-test.py
       - .github/workflows/workspace-image-build.yml
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref or commit SHA to build (defaults to the triggering ref)
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -50,6 +57,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
       - name: Install uv for the image scripts
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -138,6 +146,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
       - name: Log in to GHCR
         env:
