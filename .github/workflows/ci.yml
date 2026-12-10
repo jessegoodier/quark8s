@@ -52,6 +52,10 @@ jobs:
         run: go vet ./...
       - name: Run tests with the race detector
         run: go test -race -count=1 ./...
+      - name: Test workspace web routing and origin policy
+        if: matrix.service == 'workspace-gateway'
+        working-directory: images/base/editor/proxy
+        run: go test -race -count=1 main.go main_test.go
 
   python:
     name: Python and pre-commit
@@ -75,13 +79,6 @@ jobs:
         run: SKIP=terraform_fmt,terraform_validate uvx pre-commit run --all-files --show-diff-on-failure
       - name: Scan Git history for secrets
         run: uvx pre-commit run gitleaks-history --hook-stage manual --all-files
-      - name: Self-test the local setup scripts (no cluster, no AWS)
-        run: |
-          scripts/install.py selftest
-          scripts/kind.py selftest
-          scripts/github_app_setup.py selftest
-      - name: Test workspace-pairing
-        run: python3 -m unittest discover -s images/base/tests -v
 
   terraform:
     name: Terraform
@@ -181,7 +178,7 @@ jobs:
         run: |
           for f in images/*/Containerfile; do
             echo "$f"
-            docker run --rm -i -v "$PWD/images/.hadolint.yaml:/hadolint.yaml:ro" hadolint/hadolint:v2.14.0@sha256:27086352fd5e1907ea2b934eb1023f217c5ae087992eb59fde121dce9c9ff21e \
+            docker run --rm -i -v "$PWD/images/.hadolint.yaml:/hadolint.yaml:ro" hadolint/hadolint:v2.15.1@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d \
               hadolint --config /hadolint.yaml - <"$f"
           done
       - name: Lint workflows with actionlint

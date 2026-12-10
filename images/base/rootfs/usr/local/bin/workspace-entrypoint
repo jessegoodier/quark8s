@@ -1,6 +1,6 @@
 #!/bin/bash
 # Workspace PID1 entrypoint: seed user-scope config (Claude MCP, Bob, Pi, Kiro) into the
-# (initially empty) durableDir, start the pairing endpoint and quarkd serve, then wait without exiting on SIGTERM (eviction,
+# (initially empty) durableDir, start pairing, Quark and the web editor, then wait without exiting on SIGTERM (eviction,
 # below). Seeding runs once (marker file),
 # so users can later remove or change the chrome-devtools MCP server. Claude Code and Pi are seeded only where they are
 # installed (Pi: the agents image), so moving a workspace to an image that has them later still seeds them.
@@ -99,13 +99,21 @@ if [ -x /usr/sbin/sshd ]; then
     -h "$ssh_dir/ssh_host_ed25519_key" \
     -h "$ssh_dir/ssh_host_rsa_key" &
 fi
-# Pairing endpoint for workspace-gateway on :8081.
+# VSCodium's workspace extension writes a timestamp here on edits. Keep it in
+# the actor's private tmpfs so a cold boot starts with no editor activity.
+WORKSPACE_EDITOR_ACTIVITY="$(mktemp -d /tmp/workspace-editor.XXXXXX)/activity"
+export WORKSPACE_EDITOR_ACTIVITY
+# Pairing endpoint for workspace-gateway on :8081, including the activity probe.
 /usr/local/bin/workspace-pairing &
-# Quark: API, workers and terminals on loopback :7380; the web app and browser API on :8080 for workspace-gateway, which
-# authenticates every request first (oauth2-proxy). Its state is ~/.quark, on the durable home. Setup's "Connect GitHub"
-# links to the gateway's GitHub step; the image has no web editor, so "Open in editor" is hidden (empty template).
-quarkd serve --hosted-listen 0.0.0.0:8080 --web-dir /opt/quark/web \
-  --github-connect-url '/quark8s/settings#github' --editor-url= "$@" &
+# Workspace gateway authenticates requests before forwarding to :8080.
+# VSCodium and Quark's hosted listener only accept connections on loopback.
+/opt/vscodium/bin/codium-server --host 127.0.0.1 --port 8787 --server-base-path /code \
+  --without-connection-token --telemetry-level off &
+/usr/local/bin/workspace-web &
+# Quark's worker API stays on loopback :7380. {path} is the project folder.
+quarkd serve --hosted-listen 127.0.0.1:8082 --web-dir /opt/quark/web \
+  --github-connect-url '/quark8s/settings#github' \
+  --editor-url '/code/?folder={path}' "$@" &
 quark=$!
 set +e
 while :; do

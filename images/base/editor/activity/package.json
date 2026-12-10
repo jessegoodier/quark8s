@@ -1,0 +1,11 @@
+{
+  "name": "editor-activity",
+  "displayName": "quark8s Editor Activity",
+  "publisher": "quark8s",
+  "version": "1.0.0",
+  "engines": { "vscode": "^1.105.0" },
+  "extensionKind": ["workspace"],
+  "capabilities": { "untrustedWorkspaces": { "supported": true } },
+  "activationEvents": ["*"],
+  "main": "./extension.js"
+}

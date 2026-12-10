@@ -12,7 +12,7 @@ containers:
 - name: workspace
   # Pinned by scripts/image-push.py; the trailing comment is the image tag.
   image: QUARK8S_ECR_REGISTRY/workspace/agents@sha256:6519fc9b706caae5f7714bb1a8af3505b64d0d8038055988213aa59d7882dabf  # workspace/agents:0.3.10
-  # Image ENTRYPOINT: workspace-entrypoint -> quarkd serve --hosted-listen 0.0.0.0:8080 --web-dir /opt/quark/web
+  # Image ENTRYPOINT: workspace-entrypoint -> workspace-web on :8080 (Quark and VSCodium)
   # Claude Code via bedrock-finops-proxy. The placeholder bearer makes Claude Code send
   # `Authorization: Bearer placeholder`; the egress `http` rule replaces it with an actor JWT
   # (egress-policy-bedrock-users.yaml).

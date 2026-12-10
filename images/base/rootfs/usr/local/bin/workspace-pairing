@@ -6,7 +6,7 @@ POST /host-label {"label": ..., "github": ...} -> PRETTY_HOSTNAME and QUARK8S_GI
 line) live and workspace-motd reports QUARK8S_GITHUB, and
 POST /authorized-keys {"keys": [...]} -> atomically validate and write ~/.ssh/authorized_keys.
 GET /activity -> {"busy", "waiting", "lastActivity", "nextScheduled"}, from quarkd's loopback idle probe
-(GET http://127.0.0.1:7380/v1/internal/activity), for the gateway's idle suspend (services/workspace-gateway/idle.go).
+(GET http://127.0.0.1:7380/v1/internal/activity) and the latest SSH input or editor edit, for idle suspend (idle.go).
 Any probe failure is a 5xx here, so the gateway never suspends on a bad probe.
 GET /eviction -> {"sigterm"}: when workspace-entrypoint (PID1) last got SIGTERM, unix seconds, 0: never. The gateway
 polls it and sync-suspends the actor before Substrate's 30-minute eviction window runs out (idle.go).
@@ -40,7 +40,7 @@ EMAIL = re.compile(r"[^\s<>@-][^\s<>@]{0,63}@[^\s<>@]{1,189}")
 LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}@[A-Za-z0-9][A-Za-z0-9.-]{0,62}")
 GITHUB = re.compile(r"[A-Za-z0-9-]{0,39}")  # GitHub login rules; "" = not connected
 MACHINE_INFO = os.path.expanduser("~/.local/state/workspace/machine-info")
-# quarkd's loopback API (its hosted listener on :8080 does not serve /v1/internal). It needs a loopback Host header and
+# quarkd's loopback API (the hosted UI does not serve /v1/internal). It needs a loopback Host header and
 # rejects requests with a disallowed Origin; http.client sends the first and no Origin.
 QUARKD_HOST = "127.0.0.1"
 QUARKD_PORT = 7380
@@ -345,15 +345,14 @@ def parse_rfc3339(value: object) -> int:
     return int(parsed.timestamp())
 
 
-def map_quarkd_activity(probe: object, bridge_input: int) -> dict:
+def map_quarkd_activity(probe: object, workspace_input: int) -> dict:
     """Pure mapping of quarkd's idle probe to what the gateway reads (idle.go quarkActivity). No I/O.
 
     quarkd sends {"version": 1, "busy": bool, "waiting": bool, "last_activity": RFC3339?, "next_due": RFC3339?}.
       - Anything that is not exactly that shape raises ValueError: a different version, a missing or non-boolean
         busy/waiting, or an unparsable timestamp. The caller turns that into a 5xx, which means "do not suspend".
       - busy and waiting pass through unchanged.
-      - lastActivity: quarkd's last_activity as unix seconds, but never older than the last SSH input (bridge_input,
-        unix seconds), because someone typing over SSH is using the workspace. 0 when neither is known.
+      - lastActivity: latest of quarkd's last_activity, SSH input and editor edits (unix seconds, 0 when unknown).
       - nextScheduled: quarkd's next_due as unix seconds, 0 when absent or null (nothing scheduled).
     """
     if not isinstance(probe, dict):
@@ -366,7 +365,7 @@ def map_quarkd_activity(probe: object, bridge_input: int) -> dict:
     return {
         "busy": busy,
         "waiting": waiting,
-        "lastActivity": max(parse_rfc3339(probe.get("last_activity")), bridge_input),
+        "lastActivity": max(parse_rfc3339(probe.get("last_activity")), workspace_input),
         "nextScheduled": parse_rfc3339(probe.get("next_due")),
     }
 
@@ -386,9 +385,14 @@ def fetch_quarkd_activity() -> object:
 
 
 def activity() -> dict:
-    """What quarkd says it is doing (see map_quarkd_activity), merged with SSH bridge input. Any failure raises, and the
-    handler answers 5xx, so the gateway never suspends on a bad probe."""
-    return map_quarkd_activity(fetch_quarkd_activity(), bridge_last_input)
+    """Merge Quark's idle probe with SSH input and VSCodium edits."""
+    editor_input = 0
+    if path := os.environ.get("WORKSPACE_EDITOR_ACTIVITY"):
+        try:
+            editor_input = int(os.stat(path).st_mtime)
+        except FileNotFoundError:
+            pass  # No edits yet.
+    return map_quarkd_activity(fetch_quarkd_activity(), max(bridge_last_input, editor_input))
 
 
 def eviction() -> dict:

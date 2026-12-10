@@ -1,0 +1,56 @@
+package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func TestEditorOriginPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		method  string
+		origins []string
+		upgrade string
+		allowed bool
+	}{
+		{name: "navigation", method: "GET", allowed: true},
+		{name: "same origin", method: "GET", origins: []string{"https://workspace.example:8443"}, allowed: true},
+		{name: "same origin websocket", method: "GET", origins: []string{"https://workspace.example:8443"}, upgrade: "websocket", allowed: true},
+		{name: "websocket without origin", method: "GET", upgrade: "websocket"},
+		{name: "post without origin", method: "POST"},
+		{name: "same origin post", method: "POST", origins: []string{"https://workspace.example:8443"}, allowed: true},
+		{name: "cross origin", method: "GET", origins: []string{"https://another.example:8443"}},
+		{name: "different port", method: "GET", origins: []string{"https://workspace.example:8080"}},
+		{name: "opaque origin", method: "GET", origins: []string{"null"}},
+		{name: "invalid origin URL", method: "GET", origins: []string{"https://workspace.example:8443/path"}},
+		{name: "multiple origins", method: "GET", origins: []string{"https://workspace.example:8443", "https://another.example"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(tc.method, "http://workspace.example:8443/code/", nil)
+			for _, origin := range tc.origins {
+				r.Header.Add("Origin", origin)
+			}
+			if tc.upgrade != "" {
+				r.Header.Set("Upgrade", tc.upgrade)
+			}
+			if got := allowsEditorOrigin(r); got != tc.allowed {
+				t.Fatalf("allowsEditorOrigin = %t, want %t", got, tc.allowed)
+			}
+		})
+	}
+}
+
+func TestWorkspaceRoutes(t *testing.T) {
+	quark := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	editor := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	for path, want := range map[string]int{
+		"/": 204, "/v1/health": 204, "/codebase": 204, "/code": 200, "/code/?folder=%2Fhome%2Fdev": 200,
+	} {
+		w := httptest.NewRecorder()
+		workspaceWeb(quark, editor).ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != want {
+			t.Errorf("%s returned %d, want %d", path, w.Code, want)
+		}
+	}
+}

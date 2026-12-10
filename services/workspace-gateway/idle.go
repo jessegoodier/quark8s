@@ -9,7 +9,7 @@ package main
 //   - no Bedrock request in flight (bedrock-finops-proxy's actor:activity key; an in_flight older than staleInFlight is
 //     a crashed proxy pod), and the last one ended at least the timeout ago;
 //   - no Quark run in progress, except one waiting on the user (approval or question: the snapshot keeps the prompt), and
-//     Quark's newest event is at least the timeout old (GET /activity on the workspace endpoint, workspace-pairing);
+//     the latest Quark event, SSH input or editor edit is at least the timeout old (GET /activity on workspace-pairing);
 //   - the actor has been running for at least the timeout since this controller first saw it RUNNING
 //     (idle_awake_since): Substrate has no resume time, and a resumed actor would otherwise look idle at once.
 //
@@ -133,7 +133,7 @@ func fmtIdle(d time.Duration) string {
 type quarkActivity struct {
 	Busy          bool  `json:"busy"`          // a run is in progress and not waiting on the user
 	Waiting       bool  `json:"waiting"`       // a run waits on the user (approval, question)
-	LastActivity  int64 `json:"lastActivity"`  // newest Quark event, unix seconds
+	LastActivity  int64 `json:"lastActivity"`  // newest Quark event, SSH input or editor edit, unix seconds
 	NextScheduled int64 `json:"nextScheduled"` // earliest enabled scheduled task, unix seconds; 0: none
 }
 
