@@ -102,6 +102,11 @@ ASSETS = (
         "https://static.rust-lang.org/rustup/archive/{v}/{gnu}-unknown-linux-gnu/rustup-init.sha256",
     ),
     Asset(
+        "VSCODIUM_VERSION",
+        GH + "/VSCodium/vscodium/releases/download/{v}/vscodium-reh-web-linux-{node}-{v}.tar.gz",
+        GH + "/VSCodium/vscodium/releases/download/{v}/vscodium-reh-web-linux-{node}-{v}.tar.gz.sha256",
+    ),
+    Asset(
         "CHROME_VERSION",
         "https://storage.googleapis.com/chrome-for-testing-public/{v}/{cft}/chrome-{cft}.zip",
         None,

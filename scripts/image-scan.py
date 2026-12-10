@@ -18,6 +18,9 @@ The scanner prints a table and also appends it to $GITHUB_STEP_SUMMARY in CI. Fi
 CI it also sets the step outputs `critical` (unique fixable CRITICAL CVEs) and `os-critical` (those in OS packages,
 which a rebuild fixes on its own: the Containerfile upgrades Ubuntu's packages).
 
+--critical-paths writes the image path of each fixable CRITICAL finding outside the OS packages, one per line, for
+scripts/image-bump-tools.py --urgent: only the pins that install those paths skip the release cooldown.
+
 Examples:
   ./scripts/image-scan.py
   ./scripts/image-scan.py alpine:3.10
@@ -165,6 +168,11 @@ def main() -> None:
         type=Path,
         help="write the fixable CRITICAL and HIGH findings to this markdown file",
     )
+    p.add_argument(
+        "--critical-paths",
+        type=Path,
+        help="write the paths of fixable CRITICAL findings outside OS packages to this file (one per line)",
+    )
     args = p.parse_args()
     images = args.images or default_images()
 
@@ -181,6 +189,7 @@ def main() -> None:
     ]
     report = []
     critical, os_critical, high = set(), set(), set()
+    critical_paths: set[str] = set()
     for image in images:
         console.print(f"scanning [bold]{image}[/] ...")
         scan = trivy_json(image, args.registry)
@@ -188,6 +197,8 @@ def main() -> None:
             critical.update(r["cves"])
             if r["class"] == "os-pkgs":
                 os_critical.update(r["cves"])
+            else:
+                critical_paths.add(r["target"])
         for r in fixable_findings(scan, "HIGH"):
             high.update(r["cves"])
         report += report_md(image, scan)
@@ -207,6 +218,8 @@ def main() -> None:
             text = text[:REPORT_LIMIT].rsplit("\n", 1)[0] + "\n\n_Truncated; the run's log has the rest._\n"
         args.report.write_text(text)
         console.print(f"wrote {args.report}")
+    if args.critical_paths:
+        args.critical_paths.write_text("".join(f"{p}\n" for p in sorted(critical_paths)))
     console.print(f"fixable CRITICAL CVEs: {len(critical)} ({len(os_critical)} in OS packages)")
     if output := os.environ.get("GITHUB_OUTPUT"):
         with open(output, "a") as f:
