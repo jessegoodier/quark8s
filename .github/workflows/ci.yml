@@ -3,7 +3,7 @@
 # - python: pre-commit (ruff check/format, yaml, whitespace, secret scanning) and the unit tests
 # - terraform: fmt and validate (no backend, so no state or credentials)
 # - kubernetes: every kustomization renders
-# - containers: every service Containerfile builds
+# - containers: each service Containerfile builds (skipped when nothing under services/<service> or this file changed)
 # - lint: Containerfiles (hadolint), workflows (actionlint), entrypoint shell syntax
 # Image builds and smoke tests stay in ci-workspace-image-build; deploys stay in the justfile.
 name: ci
@@ -172,7 +172,23 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+          fetch-depth: 0 # the diff below needs the base commit
+      # The build context is services/<service>, so only a change there (or to this workflow) can change the build.
+      # Anything we can't diff (workflow_call, workflow_dispatch, a new branch) builds.
+      - name: Decide whether this service's build inputs changed
+        id: changed
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'push' && github.event.before || '' }}
+          SERVICE: ${{ matrix.service }}
+        run: |
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "build=true" >> "$GITHUB_OUTPUT"; echo "No base commit to diff against; building."; exit 0
+          fi
+          changed=$(git diff --name-only "$BASE...HEAD" -- . ../../.github/workflows/ci.yml)
+          if [ -n "$changed" ]; then echo "build=true" >> "$GITHUB_OUTPUT"; printf 'Changed:\n%s\n' "$changed"
+          else echo "build=false" >> "$GITHUB_OUTPUT"; echo "::notice::services/$SERVICE unchanged; skipping its build"; fi
       - name: Build the Containerfile
+        if: steps.changed.outputs.build == 'true'
         run: docker build -f Containerfile -t "ci/${{ matrix.service }}" .
 
   lint:
