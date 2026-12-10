@@ -1,0 +1,58 @@
+# What's new in the workspace images, one entry per image version (IMAGE_VERSION in images/base/Containerfile),
+# newest first. The quark8s dashboard (/quark8s/dashboard) shows it as drawers and lists, on the update page, the
+# entries between the version a workspace runs and the one its persona pins (image-versions.yaml says which version
+# each template runs).
+#
+#   version   MAJOR.MINOR.PATCH, the image tag
+#   date      YYYY-MM-DD the version was cut
+#   title     one line: the headline for users
+#   changes   what a user notices, one line each, plain text
+#   personas  optional: only these personas get the entry (e.g. [engineering]); omit for every persona
+#
+# scripts/image-changelog.py drafts an entry (the tool and agent versions that moved) in each image bump; rewrite its
+# title and add anything a user would notice before merging. The gateway refuses to load a malformed file and shows
+# versions without notes instead.
+
+- version: 0.4.4
+  date: "2026-12-10"
+  title: Kiro CLI in every workspace, with your own API key
+  changes:
+    - Kiro CLI (kiro-cli) is now in every persona, not only engineering.
+    - Save a Kiro API key under Settings → Kiro and kiro-cli signs in with it; the key never enters your workspace.
+    - Claude Code 2.1.337 → 2.1.341.
+
+- version: 0.4.3
+  date: "2026-12-10"
+  title: Tool updates and verified downloads
+  changes:
+    - Every tool the image downloads is checked against a pinned checksum at build time.
+    - Chrome DevTools MCP 1.15.0 → 1.16.0.
+    - mise 2026.12.5 → 2026.12.6.
+
+- version: 0.4.2
+  date: "2026-12-10"
+  title: Newer Node.js, Rust and Python tooling
+  changes:
+    - Node.js 24.22.3 → 24.24.0.
+    - Rust 1.99.1 → 1.100.1.
+    - uv 0.13.9 → 0.13.13 and ruff 0.17.5 → 0.17.6.
+    - GitHub CLI (gh) 2.104.0 → 2.106.1.
+    - mise 2026.11.9 → 2026.12.5 and Chrome DevTools MCP 1.13.0 → 1.15.0.
+
+- version: 0.4.1
+  date: "2026-12-09"
+  title: VSCodium in the browser, and agent updates
+  changes:
+    - VSCodium Web, a full code editor, runs next to Quark in your workspace.
+    - Codex 0.174.0 → 0.175.0.
+    - Kiro CLI 3.8.2 → 3.10.1.
+    - Pi 1.8.0 → 1.9.0 (personas with Pi).
+    - The images are scanned for vulnerabilities daily, and tool updates wait two days before they ship.
+
+- version: 0.4.0
+  date: "2026-12-09"
+  title: Claude Code, Codex, Kiro and Bob refresh
+  changes:
+    - Claude Code 2.1.337, Codex 0.174.0, Kiro CLI 3.8.2, Bob 2.1.0 and Pi 1.8.0.
+    - Node.js 24.22.3, Rust 1.99.1, Python tooling uv 0.13.9 and ruff 0.17.5.
+    - Chrome for Testing 157 with Chrome DevTools MCP 1.13.0.

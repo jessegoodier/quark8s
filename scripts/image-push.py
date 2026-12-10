@@ -13,7 +13,9 @@ template-engineering.yaml (TEMPLATES). The tag is IMAGE_VERSION from images/base
 build and test both first (scripts/image-build-test.py). ECR repos are immutable, so an existing tag is not pushed again; its digest is
 pinned, with a warning: a rebuild under an unchanged IMAGE_VERSION is NOT deployed (run scripts/image-bump-versions.py
 for a new tag). When a digest changes, that template's metadata.name is bumped (templates are immutable), which
-`just ws-up`, `scripts/workspace.py migrate` and workspace-gateway pick up. Deploying is `just ws-deploy`.
+`just ws-up`, `scripts/workspace.py migrate` and workspace-gateway pick up. Each newly pinned template is recorded
+with its image version in k8s/workspaces/image-versions.yaml, for the dashboard's changelog (changelog.yaml).
+Deploying is `just ws-deploy` (and `just gateway-deploy`, which ships both files to the gateway).
 
 Examples:
   ./scripts/image-push.py
@@ -126,6 +128,15 @@ def pin(text: str, repo: str, ref: str, tag: str) -> str:
     )
 
 
+def record_template_image(name: str, tag: str) -> None:
+    """Add `name: tag` to image-versions.yaml, once (a re-pin of the same template keeps its line)."""
+    f = WS / "image-versions.yaml"
+    text = f.read_text()
+    if re.search(rf"^{re.escape(name)}:", text, re.MULTILINE):
+        return
+    f.write_text(text.rstrip("\n") + f"\n{name}: {tag}\n")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument(
@@ -169,6 +180,7 @@ def main() -> None:
                 continue
             f.write_text(new)
             name = re.search(r"^  name: (\S+)$", new, re.MULTILINE)[1]
+            record_template_image(name, tag)
             console.print(f"[green]pinned[/] {repo}:{tag} {digest[:19]}… in {t} as template [bold]{name}[/]")
     console.print("next: just ws-deploy, then scripts/workspace.py migrate")
 

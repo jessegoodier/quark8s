@@ -90,6 +90,30 @@ func (a adminGroups) member(groupHeaders []string) bool {
 	return false
 }
 
+// defaultMultiWorkspaceGroups is MULTI_WORKSPACE_GROUPS when it is unset. It is a placeholder: nobody is in it yet.
+// It marks where non-admins get more than one workspace once that is decided (AGENTS.md).
+const defaultMultiWorkspaceGroups = "quark8s_multi_workspaces"
+
+// extraWorkspaceAccess is who may list, open, update and delete their extra workspaces (extra.go), by SSO group.
+// Creating one is not covered: that form is on the advanced settings page, which stays admins only (AGENTS.md).
+type extraWorkspaceAccess struct {
+	admins adminGroups // ADMIN_GROUPS
+	multi  adminGroups // MULTI_WORKSPACE_GROUPS
+}
+
+// allows is the policy, failing closed (no groups header: no extra workspaces). Losing the group closes the extra
+// workspaces a user already has; their records stay and come back with the group.
+func (a extraWorkspaceAccess) allows(groupHeaders []string) bool {
+	switch {
+	case a.admins.member(groupHeaders): // extra workspaces began as admins' way to test each persona
+		return true
+	case a.multi.member(groupHeaders): // the multi-workspace group (placeholder, see defaultMultiWorkspaceGroups)
+		return true
+	default:
+		return false
+	}
+}
+
 // teams maps SSO groups to personas, from PERSONA_GROUPS "group=persona,group=persona": the first pair whose group
 // the user is in wins. Groups come from oauth2-proxy's X-Forwarded-Groups, which, like the email
 // header, only oauth2-proxy can set (NetworkPolicy; oauth2-proxy strips client copies).

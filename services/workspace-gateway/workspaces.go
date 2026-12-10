@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -37,7 +38,8 @@ type workspaceRow struct {
 	Ref                     string // atespace/actor
 	Persona, Status, Detail string
 	Version                 string // the running template's version, e.g. v25; "" when unknown
-	Update                  bool   // the persona pins another template now (scripts/workspace.py migrate)
+	Update                  bool   // the persona pins another template now: the user can update (dashboard.go)
+	Template, Latest        string // the running template and the one its persona pins now; "" when unknown
 	Current                 bool   // this browser shows it
 	Open                    string // where Open ↗ goes
 }
@@ -48,6 +50,14 @@ func (r workspaceRow) Label() string {
 		return "Main"
 	}
 	return r.Name
+}
+
+// UpdateLink is the row's review-and-confirm update page (dashboard.go).
+func (r workspaceRow) UpdateLink() string {
+	if r.Name == "" {
+		return updatePath
+	}
+	return updatePath + "?name=" + url.QueryEscape(r.Name)
 }
 
 // StatusLabel is Status for a pill: "ready" -> "Ready".
@@ -78,6 +88,21 @@ func templateVersion(name string) string {
 		return m[1]
 	}
 	return ""
+}
+
+// newerTemplate reports whether pinned is a later template than live: by version number for two of the same
+// persona (workspace-<persona>-v<n>), else whenever they differ. "" pinned: nothing to update to.
+func newerTemplate(pinned, live string) bool {
+	if pinned == "" || pinned == live {
+		return false
+	}
+	p, l := personaOf.FindStringSubmatch(pinned), personaOf.FindStringSubmatch(live)
+	if p == nil || l == nil || p[1] != l[1] {
+		return true
+	}
+	pn, _ := strconv.Atoi(strings.TrimPrefix(templateVersion(pinned), "v"))
+	ln, _ := strconv.Atoi(strings.TrimPrefix(templateVersion(live), "v"))
+	return pn > ln
 }
 
 // pinnedTemplate is the template name template-<persona>.yaml pins now; "" when it can't be read.
@@ -123,13 +148,19 @@ func (g *gateway) workspaceRows(owner *workspace, extras []*workspace, current s
 		if live[i] == "" {
 			continue
 		}
-		rows[i].Version = templateVersion(live[i])
+		rows[i].Version, rows[i].Template = templateVersion(live[i]), live[i]
+		// The running template's persona, not the record's: `scripts/workspace.py migrate --assign` moves an actor to
+		// another persona without touching the record (as EgressPolicy, provision.go).
+		if m := personaOf.FindStringSubmatch(live[i]); m != nil {
+			rows[i].Persona = m[1]
+		}
 		p, seen := pinned[rows[i].Persona]
 		if !seen {
 			p = g.pinnedTemplate(rows[i].Persona)
 			pinned[rows[i].Persona] = p
 		}
-		rows[i].Update = p != "" && p != live[i]
+		rows[i].Latest = p
+		rows[i].Update = newerTemplate(p, live[i])
 	}
 	return rows
 }
@@ -165,10 +196,10 @@ func (g *gateway) switchWorkspace(w http.ResponseWriter, r *http.Request, email 
 	name := r.URL.Query().Get("name")
 	ref := owner.Ref
 	v := switchView{Label: "Main", Persona: owner.Persona, Action: "/quark8s/pair",
-		Switches: g.isAdmin(r) && len(owner.Extras) > 0}
+		Switches: g.mayUseExtraWorkspaces(r) && len(owner.Extras) > 0}
 	if name != "" {
-		// An extra workspace opens only for its owner (the lookup is under their id) while they are an admin
-		// (readyExtra): the same rule the proxy applies, so the page never offers what the switch would refuse.
+		// An extra workspace opens only for its owner (the lookup is under their id) while they may use extra
+		// workspaces (readyExtra): the same rule the proxy applies, so the page never offers what the switch would refuse.
 		x, err := g.extraToOpen(ctx, owner, name, r)
 		if err != nil || x == nil {
 			g.render(w, email, owner, lookupMsg(err, "That workspace is not ready."))
@@ -177,7 +208,7 @@ func (g *gateway) switchWorkspace(w http.ResponseWriter, r *http.Request, email 
 		ref, v = x.Ref, switchView{Name: x.Name, Label: x.Name, Persona: x.Persona, Action: "/quark8s/workspaces/open", Switches: true}
 	}
 	current := ""
-	if g.isAdmin(r) { // as onboard: the cookie only counts for admins
+	if g.mayUseExtraWorkspaces(r) { // as onboard: the cookie only counts for those who may use extra workspaces
 		current = currentExtra(r)
 	}
 	if name == current { // already there: nothing to switch
@@ -195,10 +226,11 @@ func (g *gateway) switchWorkspace(w http.ResponseWriter, r *http.Request, email 
 	}
 }
 
-// extraToOpen is owner's ready extra workspace name, or nil when the request may not open it: not an admin, a name
+// extraToOpen is owner's ready extra workspace name, or nil when the request may not open it: no extra workspaces
+// for this user (mayUseExtraWorkspaces), a name
 // that can't be a workspace, or one that isn't theirs or isn't ready.
 func (g *gateway) extraToOpen(ctx context.Context, owner *workspace, name string, r *http.Request) (*workspace, error) {
-	if !g.isAdmin(r) || !validWorkspaceName(name) {
+	if !g.mayUseExtraWorkspaces(r) || !validWorkspaceName(name) {
 		return nil, nil
 	}
 	x, err := g.reg.Extra(ctx, owner, name)

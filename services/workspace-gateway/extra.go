@@ -228,9 +228,9 @@ func clearExtraCookie(w http.ResponseWriter) {
 }
 
 // readyExtra is owner's extra workspace name once it is ready (cached like the main one) or updating; nil when it isn't,
-// or when the request isn't from an admin (extra workspaces are an admin feature: losing the group closes them too).
+// or when the request may not use extra workspaces (mayUseExtraWorkspaces: losing the group closes them too).
 func (g *gateway) readyExtra(ctx context.Context, owner *workspace, name string, r *http.Request) (*workspace, error) {
-	if !g.isAdmin(r) {
+	if !g.mayUseExtraWorkspaces(r) {
 		return nil, nil
 	}
 	return g.cachedReady(extraKey(owner.User, name), func() (*workspace, error) { return g.reg.Extra(ctx, owner, name) })

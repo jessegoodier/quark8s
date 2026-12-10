@@ -45,5 +45,5 @@ func (g *gateway) ackNotice(w http.ResponseWriter, r *http.Request, email string
 	g.log(e)
 	http.SetCookie(w, &http.Cookie{Name: noticeCookie, Value: noticeVersion, Path: "/", MaxAge: 365 * 24 * 60 * 60,
 		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
-	http.Redirect(w, r, settingsPath, http.StatusSeeOther)
+	http.Redirect(w, r, dashboardPath, http.StatusSeeOther)
 }

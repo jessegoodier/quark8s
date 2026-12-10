@@ -44,6 +44,7 @@ type gateway struct {
 	teams        teams         // SSO group -> persona for new workspaces (persona.go); none: personas.def
 	groupsHeader string        // set by oauth2-proxy, like emailHeader
 	admins       adminGroups   // SSO groups of the admins (persona.go)
+	multi        adminGroups   // MULTI_WORKSPACE_GROUPS: may have extra workspaces without being an admin (persona.go)
 	idle         *idleConfig   // nil: idle suspend off (IDLE_TIMEOUT=0), no settings section
 	waker        actorWaker    // nil: proxy without checking the actor's state first (waking.go)
 	idToken      *idTokenCheck // nil: don't verify oauth2-proxy's ID token (idtoken.go)
@@ -51,6 +52,9 @@ type gateway struct {
 	// template-<persona>.yaml files that say what each persona pins now. nil, "": no versions.
 	liveTemplate func(context.Context, actorRef) (string, error)
 	templateDir  string
+	changes      *changelog        // what's new per image version (changelog.go); nil: none
+	upgrader     workspaceUpgrader // a user's own update from the dashboard (dashboard.go); nil: admins migrate
+	updateDrain  time.Duration     // defaultUpdateDrain (dashboard.go); tests shorten it
 
 	mu    sync.Mutex
 	ready map[string]cachedWorkspace // email (or "USER#<id>") -> ready workspace, so proxied requests skip DynamoDB
@@ -79,6 +83,8 @@ func newGateway(emailHeader string, reg registry, prov provisioner, actorPort in
 		running:      map[actorRef]time.Time{},
 		wakes:        map[actorRef]wake{},
 		admins:       parseAdminGroups(defaultAdminGroups),
+		multi:        parseAdminGroups(defaultMultiWorkspaceGroups),
+		updateDrain:  defaultUpdateDrain,
 		personas:     &personaSet{names: []string{defaultPersona}, def: defaultPersona}}
 	g.proxy = &httputil.ReverseProxy{
 		// The URL host is only the pool key DialContext decodes; the client's Host header goes through unchanged.
@@ -228,7 +234,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Quark has no login of its own here (SSO at the edge is the only authentication), so the only gate before Quark
 	// is the first-visit notice (notice.go): a browser that has not acknowledged it is shown it first.
 	if r.Method == http.MethodGet && r.URL.Path == "/" && !noticeAcked(r) {
-		http.Redirect(w, r, settingsPath, http.StatusSeeOther)
+		http.Redirect(w, r, dashboardPath, http.StatusSeeOther)
 		return
 	}
 	if ok, wk := g.awake(r.Context(), ws.Ref); !ok {
@@ -243,7 +249,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func legacyRedirect(requestPath string) string {
 	switch {
 	case requestPath == platformPath || requestPath == platformPath+"/":
-		return settingsPath
+		return dashboardPath
 	case strings.HasPrefix(requestPath, "/_gateway/"):
 		return settingsPath
 	case requestPath == "/admin" || requestPath == "/admin/":
@@ -318,6 +324,12 @@ func (g *gateway) noteSSOSeen(ws *workspace) {
 // isAdmin reports whether the request's SSO groups include an admin group (adminGroups, persona.go).
 func (g *gateway) isAdmin(r *http.Request) bool {
 	return g.admins.member(r.Header.Values(g.groupsHeader))
+}
+
+// mayUseExtraWorkspaces reports whether the request may list, open, update and delete extra workspaces
+// (extraWorkspaceAccess, persona.go).
+func (g *gateway) mayUseExtraWorkspaces(r *http.Request) bool {
+	return extraWorkspaceAccess{admins: g.admins, multi: g.multi}.allows(r.Header.Values(g.groupsHeader))
 }
 
 // noteGroups saves the request's SSO groups on ws's user when they differ from the stored ones. No header (GROUPS_HEADER

@@ -28,7 +28,8 @@ const (
 	statusCreating = "creating"
 	statusReady    = "ready"
 	statusFailed   = "failed"
-	// statusUpdating is set by scripts/workspace.py while it suspends and repoints the actor (ws_detail: the step);
+	// statusUpdating is set by scripts/workspace.py, or by the gateway for a user's own update (dashboard.go), while it
+	// suspends and repoints the actor (ws_detail: the step);
 	// the gateway shows a status page instead of proxying, so a reconnect can't resume the actor mid-update.
 	statusUpdating = "updating"
 	statusDeleted  = "deleted" // an extra workspace that was deleted; its record stays (no DeleteItem in IAM)
@@ -88,6 +89,9 @@ type registry interface {
 	// Retry moves a failed (or stale creating) workspace back to creating; false if someone else already did.
 	Retry(ctx context.Context, user string, staleBefore time.Time) (bool, error)
 	SetStatus(ctx context.Context, user, status, detail string) error
+	// BeginUpdate marks the user's workspace name ("" the main one) updating with detail, only while it is ready (or
+	// updating since before staleBefore: an update whose replica died). False: it isn't, e.g. a second click got there first.
+	BeginUpdate(ctx context.Context, user, name, detail string, staleBefore time.Time) (bool, error)
 	SetGitIdentity(ctx context.Context, user, name, email string) error
 	// SetGroups records the user's SSO groups (a groupList) for the admin page.
 	SetGroups(ctx context.Context, user, groups string) error
@@ -284,6 +288,23 @@ func (d *ddbRegistry) SetStatus(ctx context.Context, user, status, detail string
 		ConditionExpression:       aws.String("attribute_exists(email)"),
 		ExpressionAttributeValues: map[string]types.AttributeValue{":st": s(status), ":now": n(d.now().Unix()), ":d": s(detail)}})
 	return err
+}
+
+func (d *ddbRegistry) BeginUpdate(ctx context.Context, user, name, detail string, staleBefore time.Time) (bool, error) {
+	k := "USER#" + user
+	if name != "" {
+		k = extraKey(user, name)
+	}
+	_, err := d.ddb.UpdateItem(ctx, &dynamodb.UpdateItemInput{TableName: &d.users, Key: key(k),
+		UpdateExpression:    aws.String("SET ws_status = :updating, ws_updated = :now, ws_detail = :d"),
+		ConditionExpression: aws.String("attribute_exists(email) AND (ws_status = :ready OR (ws_status = :updating AND ws_updated < :stale))"),
+		ExpressionAttributeValues: map[string]types.AttributeValue{":updating": s(statusUpdating), ":ready": s(statusReady),
+			":now": n(d.now().Unix()), ":d": s(detail), ":stale": n(staleBefore.Unix())}})
+	var cf *types.ConditionalCheckFailedException
+	if errors.As(err, &cf) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func (d *ddbRegistry) SetGitIdentity(ctx context.Context, user, name, email string) error {
