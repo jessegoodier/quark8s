@@ -85,10 +85,28 @@ func readYAML(path string, v any) error {
 
 // imageOf is the image version template runs; "" when unknown.
 func (c *changelog) imageOf(template string) string {
-	if c == nil {
+	if c != nil && c.images[template] != "" {
+		return c.images[template]
+	}
+	return kindImageVersion(template)
+}
+
+// kindTemplateNumber is scripts/kind.py's template number (kind_template): the image version as
+// MAJOR*10000+MINOR*100+PATCH, then a 5-digit checksum of the template. EKS templates count up from v1 instead, and
+// stay far below 6 digits.
+var kindTemplateNumber = regexp.MustCompile(`^workspace-[a-z0-9-]+-v(\d{6,})$`)
+
+// kindImageVersion is the image version a kind template's name carries, e.g. workspace-base-v40445740 -> 0.4.4.
+func kindImageVersion(template string) string {
+	m := kindTemplateNumber.FindStringSubmatch(template)
+	if m == nil {
 		return ""
 	}
-	return c.images[template]
+	n, err := strconv.Atoi(m[1][:len(m[1])-5])
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%d.%d.%d", n/10000, n/100%100, n%100)
 }
 
 // between is persona's entries after version from and up to version to, newest first: what an update from one to the

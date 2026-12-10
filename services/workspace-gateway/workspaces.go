@@ -19,7 +19,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -90,21 +89,6 @@ func templateVersion(name string) string {
 	return ""
 }
 
-// newerTemplate reports whether pinned is a later template than live: by version number for two of the same
-// persona (workspace-<persona>-v<n>), else whenever they differ. "" pinned: nothing to update to.
-func newerTemplate(pinned, live string) bool {
-	if pinned == "" || pinned == live {
-		return false
-	}
-	p, l := personaOf.FindStringSubmatch(pinned), personaOf.FindStringSubmatch(live)
-	if p == nil || l == nil || p[1] != l[1] {
-		return true
-	}
-	pn, _ := strconv.Atoi(strings.TrimPrefix(templateVersion(pinned), "v"))
-	ln, _ := strconv.Atoi(strings.TrimPrefix(templateVersion(live), "v"))
-	return pn > ln
-}
-
 // pinnedTemplate is the template name template-<persona>.yaml pins now; "" when it can't be read.
 func (g *gateway) pinnedTemplate(persona string) string {
 	if g.templateDir == "" || !personaName.MatchString(persona) { // persona becomes a file name
@@ -160,7 +144,9 @@ func (g *gateway) workspaceRows(owner *workspace, extras []*workspace, current s
 			pinned[rows[i].Persona] = p
 		}
 		rows[i].Latest = p
-		rows[i].Update = newerTemplate(p, live[i])
+		// Any difference, as `scripts/workspace.py migrate`: template numbers are not always ordered (kind's carry a
+		// checksum, changelog.go), and the files are what the workspace should run.
+		rows[i].Update = p != "" && p != live[i]
 	}
 	return rows
 }

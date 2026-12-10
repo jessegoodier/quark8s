@@ -147,7 +147,7 @@ func TestChangelog(t *testing.T) {
 	if got := versions(c.recent("base", 2)); !slices.Equal(got, []string{"0.4.1", "0.3.10"}) {
 		t.Errorf("recent: %v", got)
 	}
-	if c.imageOf("workspace-base-v2") != "0.4.1" || c.imageOf("workspace-base-v9") != "" || (*changelog)(nil).imageOf("x") != "" {
+	if c.imageOf("workspace-base-v2") != "0.4.1" || c.imageOf("workspace-base-v9") != "" || (*changelog)(nil).imageOf("workspace-base-v9") != "" {
 		t.Error("imageOf")
 	}
 
@@ -171,22 +171,22 @@ func TestChangelog(t *testing.T) {
 	}
 }
 
-func TestNewerTemplate(t *testing.T) {
-	for _, c := range []struct {
-		pinned, live string
-		want         bool
-	}{
-		{"workspace-base-v27", "workspace-base-v26", true},
-		{"workspace-base-v10", "workspace-base-v9", true}, // numbers, not strings
-		{"workspace-base-v26", "workspace-base-v26", false},
-		{"workspace-base-v25", "workspace-base-v26", false}, // the actor is ahead of the files: nothing to do
-		{"", "workspace-base-v26", false},
-		{"workspace-engineering-v3", "workspace-base-v26", true}, // another persona: differs
-		{"custom", "workspace-base-v26", true},
+func TestKindImageVersion(t *testing.T) {
+	for name, want := range map[string]string{
+		"workspace-base-v40445740":          "0.4.4",
+		"workspace-bedrock-users-v31012345": "0.3.10",
+		"workspace-base-v1000000001":        "1.0.0",
+		"workspace-base-v26":                "", // an EKS template
+		"workspace-base-v12345":             "",
+		"other-v40445740":                   "",
 	} {
-		if got := newerTemplate(c.pinned, c.live); got != c.want {
-			t.Errorf("newerTemplate(%q, %q) = %v, want %v", c.pinned, c.live, got, c.want)
+		if got := kindImageVersion(name); got != want {
+			t.Errorf("%s: %q, want %q", name, got, want)
 		}
+	}
+	c := &changelog{images: map[string]string{"workspace-base-v40445740": "9.9.9"}}
+	if c.imageOf("workspace-base-v40445740") != "9.9.9" || (*changelog)(nil).imageOf("workspace-base-v40445740") != "0.4.4" {
+		t.Error("the file wins, kind names are the fallback")
 	}
 }
 
