@@ -19,6 +19,12 @@ kind_size := (if kind_cpu != "" { "--cpu " + kind_cpu } else { "" }) + (if kind_
 kind-up email="" groups="":
     scripts/kind.py {{kind_size}} up {{ if email != "" { "--email " + quote(email) } else { "" } }} {{ if groups != "" { "--groups " + quote(groups) } else { "" } }}
     echo "kind may be slow to start and load items, please be patient"
+
+# kind-up plus the optional add-ons: Prometheus for /quark8s/admin/resources (kind-monitoring, needs helm). GitHub turns
+# on by itself in kind-up once `just kind-github-app` has run. Safe to re-run. Example: just kind-up-all jane@example.com
+[doc("kind-up plus every optional add-on (Prometheus for the admin Resources page).")]
+kind-up-all email="" groups="": (kind-up email groups) kind-monitoring
+
 # Substrate only (no quark8s, no AWS).
 kind-up-substrate:
     scripts/kind.py {{kind_size}} up --substrate-only
