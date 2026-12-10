@@ -194,7 +194,14 @@ jobs:
             docker run --rm -i -v "$PWD/images/.hadolint.yaml:/hadolint.yaml:ro" hadolint/hadolint:v2.15.1@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d \
               hadolint --config /hadolint.yaml - <"$f"
           done
+      # The release tarball, checked against its committed sha256 (images/base/scripts/sha256sums.txt), not a
+      # download script piped into bash.
       - name: Lint workflows with actionlint
+        env:
+          ACTIONLINT_VERSION: "1.7.12"
         run: |
-          bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12
-          ./actionlint -color
+          v=$ACTIONLINT_VERSION
+          images/base/scripts/fetch-verified.sh \
+            "https://github.com/rhysd/actionlint/releases/download/v$v/actionlint_${v}_linux_amd64.tar.gz" "$RUNNER_TEMP/actionlint.tgz"
+          tar -xzf "$RUNNER_TEMP/actionlint.tgz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color

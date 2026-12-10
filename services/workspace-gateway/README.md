@@ -21,10 +21,13 @@ browser ─▶ Envoy Gateway `edge` ─▶ oauth2-proxy (SSO) ─▶ workspace-g
     `id token ok` (INFO) logs the token's `lifetime` (`exp - iat`), `age` and `remaining` validity so you can measure
     your provider's real token lifetime. `ID_TOKEN_ENFORCE=true` answers 401 instead, and 401s too while the JWKS can't be fetched
     (fail closed).
-  * **Expiry.** oauth2-proxy forwards the token it stored at login and re-checks or refreshes it only on the first
-    request after `cookie_refresh` (12h), so mid-session the token can be past its `exp`. `ID_TOKEN_EXPIRY_GRACE`
-    (default 0, strict) is how far past `exp` still passes; set it from the shadow logs (up to `cookie_expire`, 13h) before
-    enforcing.
+  * **Expiry.** oauth2-proxy refreshes the session, and with it the ID token, on the first request after
+    `cookie_refresh` (30m), before proxying it, so a forwarded token is at most 30 minutes old and `exp` is checked
+    strictly (`ID_TOKEN_EXPIRY_GRACE`, default 0). In enforce mode an expired token on a page load is sent through a
+    fresh sign-in once (`reauthOnFailure`: GET/HEAD with `Sec-Fetch-Mode: navigate`, at most every 5 minutes per
+    browser via the `t4_reauth` cookie, which is never forwarded); other failures get a 401 page with a sign-in link.
+    Turning enforcement on: [docs/id-token-enforcement.md](../../docs/id-token-enforcement.md) and
+    `just gateway-id-token-report`.
 * **Registry** (`registry.go`, users table). `EMAIL#<email>` → `{user}`, and `USER#<id>` holds `email`,
   `ws_atespace` (`u-<id>`), `ws_actor`, `ws_status` (`creating` / `ready` / `failed` / `updating`) next to the GitHub attributes.
   `<id>` is the email's local part as a DNS label (`jane.doe` → `jane-doe`, then `-2` … `-9` on a clash).
@@ -109,8 +112,8 @@ browser ─▶ Envoy Gateway `edge` ─▶ oauth2-proxy (SSO) ─▶ workspace-g
   (`--parked-request-budget`). The gateway retries 503/504 responses for up to `RESUME_WAIT` (90s).
 * **Forwarded to the actor.** The client's `Host` header and Quark's own cookies, so Quark pairing still applies.
   **Stripped** (`stripForwarded`): `Authorization` (oauth2-proxy puts the OIDC ID token
-  there), `X-Auth-Request-*`, `_oauth2_proxy*` cookies, `X-Forwarded-Access-Token`, `X-Forwarded-Id-Token` and any
-  client-sent `ate-target-actor`.
+  there), `X-Auth-Request-*`, `_oauth2_proxy*` cookies, `X-Forwarded-Access-Token`, `X-Forwarded-Id-Token`, the gateway's own
+  `t4_notice`, `t4_ws` and `t4_reauth` cookies, and any client-sent `ate-target-actor`.
 * **Updating.** While `scripts/workspace.py` (`just ws-up`, `ws-deploy`, `ws-migrate`) moves a workspace to a new
   template it sets `ws_status=updating` (`ws_detail`: the current step) and waits 15 s for the cache, so no replica
   proxies to it. Every request for that workspace, desktop hosts included, then gets a 503 status page with

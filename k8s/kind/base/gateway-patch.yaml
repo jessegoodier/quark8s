@@ -20,9 +20,12 @@ spec:
               value: kind
             - name: AWS_SECRET_ACCESS_KEY
               value: kind
-            # Any non-empty value: dev-sso sends no ID token, and ID_TOKEN_ENFORCE stays false (shadow mode).
+            # Any non-empty value: dev-sso sends no ID token, so kind always runs the check in shadow mode, whatever the
+            # managed deployment sets.
             - name: OIDC_CLIENT_ID
               value: kind-no-sso
+            - name: ID_TOKEN_ENFORCE
+              value: "false"
             - name: PUBLIC_URL # the port-forward (scripts/kind.py open); kind.py replaces it with the GitHub App's addresses
               value: http://localhost:8080
             - name: GITHUB_APP_SECRET_ID

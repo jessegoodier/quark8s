@@ -54,7 +54,30 @@ gateway-deploy: gateway-test gateway-push _aws-login
         | kubectl --context {{cluster}} apply -f -
     kubectl --context {{cluster}} -n agent-system rollout status deployment/workspace-gateway --timeout 5m
 
-gateway_ate := `ls ~/.cache/quark8s/kubectl-ate-* 2>/dev/null | head -1` # built by scripts/workspace.py
+# Shadow-mode evidence for turning on ID_TOKEN_ENFORCE (docs/id-token-enforcement.md), from the last <since> of logs:
+# what enforce mode would have refused, how old forwarded tokens got, and how oauth2-proxy's session refreshes went.
+gateway-id-token-report since="24h":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    gw=$(kubectl --context {{cluster}} -n agent-system logs -l app=workspace-gateway --since={{since}} --tail=-1 --max-log-requests=10)
+    op=$(kubectl --context {{cluster}} -n oauth2-proxy logs -l app.kubernetes.io/name=oauth2-proxy --since={{since}} --tail=-1 --max-log-requests=10)
+    # Go durations (1h2m3.5s, -4m0s) in seconds.
+    secs='def secs: (if startswith("-") then -1 else 1 end) as $sign | ltrimstr("-")
+      | capture("^((?<h>[0-9]+)h)?((?<m>[0-9]+)m)?((?<s>[0-9.]+)s)?$") | $sign * ((.h // "0" | tonumber) * 3600 + (.m // "0" | tonumber) * 60 + (.s // "0" | tonumber));'
+    echo "== Requests enforce mode would have refused (logged once a minute per user and reason). Want: none."
+    jq -Rr 'fromjson? | select(.msg == "id token check failed") | .reason' <<<"$gw" | sort | uniq -c | sort -rn
+    echo "== ID token lifetimes the issuer sets (want all over 1h, twice oauth2-proxy's 30m cookie_refresh):"
+    jq -Rr 'fromjson? | select(.msg == "id token ok") | .lifetime' <<<"$gw" | sort | uniq -c
+    echo "== Least remaining validity seen when a token was forwarded (want well above 0):"
+    jq -Rsr "$secs"' [split("\n")[] | fromjson? | select(.msg == "id token ok")] | sort_by(.remaining | secs) | .[:5][]
+      | "\(.remaining) remaining, \(.age) old: \(.email)"' <<<"$gw"
+    echo "== oauth2-proxy session refreshes (want refreshes, and no 'not refreshed' or fatal errors):"
+    for pattern in "Refreshing session" "Session not refreshed" "Unable to refresh session" "Fatal refresh error"; do
+        printf '%6s  %s\n' "$(grep -c "$pattern" <<<"$op" || true)" "$pattern"
+    done
+
+# The pinned release's kubectl-ate (k8s/substrate/release.json), built by scripts/workspace.py; never an older cached build.
+gateway_ate := env_var("HOME") + "/.cache/quark8s/kubectl-ate-" + `jq -r '.commit[:7]' k8s/substrate/release.json`
 
 # Make workspace-gateway a Substrate global owner (k8s/platform/workspace-gateway/ate-access-policy.yaml).
 gateway-ate-owner:

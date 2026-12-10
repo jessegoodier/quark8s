@@ -14,6 +14,9 @@ needs mise on PATH (GITHUB_TOKEN raises its GitHub API rate limit). The age gate
 that gets pulled or turns out to be compromised in its first days never lands. --min-age 0d skips it, which
 update-workspace-images does when the published image has a fixable CRITICAL vulnerability.
 
+Each moved Containerfile pin gets its sha256 recorded in images/base/scripts/sha256sums.txt (scripts/image-checksums.py,
+run at the end), which the image build checks every download against.
+
 Tools are bumped to the newest release overall, except those in HOLD, which stay on their current major or minor.
 Pins that are not plain versions (java = "temurin-21") are left alone, and a pin is never moved backwards.
 
@@ -158,6 +161,9 @@ def main() -> None:
     MISE_TOML.write_text(mise_text)
     CONTAINERFILE.write_text(cf_text)
     console.print(f"updated {len(changes)} pin(s)" if changes else "nothing to update")
+    # A moved Containerfile pin needs its committed sha256 before the build can download it (fetch-verified.sh).
+    # image-checksums.py downloads each new asset, checks it against upstream's checksum file and records the sum.
+    subprocess.run([str(ROOT / "scripts/image-checksums.py")], check=True)
 
 
 if __name__ == "__main__":

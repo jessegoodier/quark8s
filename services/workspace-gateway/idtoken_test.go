@@ -106,7 +106,7 @@ func TestIDTokenProblem(t *testing.T) {
 			if tc.header != "" {
 				r.Header.Set("Authorization", tc.header)
 			}
-			got := c.allow(r, tc.email)
+			got, _ := c.allow(r, tc.email)
 			if want := tc.want == ""; got != want {
 				t.Fatalf("allow = %v, want %v", got, want)
 			}
@@ -135,11 +135,11 @@ func TestIDTokenShadowAndEnforce(t *testing.T) {
 	now := time.Now()
 	s := newTestSigner(t)
 	bad := httptest.NewRequest(http.MethodGet, "/", nil) // no Authorization
-	if !s.check(false, 0, now).allow(bad, "jane@example.org") {
-		t.Error("shadow mode must let a failing request through")
+	if ok, problem := s.check(false, 0, now).allow(bad, "jane@example.org"); !ok || problem == "" {
+		t.Errorf("shadow mode must let a failing request through and still name the problem: %v %q", ok, problem)
 	}
-	if s.check(true, 0, now).allow(bad, "jane@example.org") {
-		t.Error("enforce mode must block it")
+	if ok, problem := s.check(true, 0, now).allow(bad, "jane@example.org"); ok || problem != "no Authorization header" {
+		t.Errorf("enforce mode must block it: %v %q", ok, problem)
 	}
 }
 
@@ -153,7 +153,7 @@ func TestIDTokenFailsClosedWithoutJWKS(t *testing.T) {
 	r.Header.Set("Authorization", "Bearer abc.def.ghi")
 	for _, enforce := range []bool{true, false} {
 		c := &idTokenCheck{verify: dv.verify, enforce: enforce, now: func() time.Time { return now }, logged: map[string]time.Time{}}
-		if got := c.allow(r, "jane@example.org"); got == enforce {
+		if got, _ := c.allow(r, "jane@example.org"); got == enforce {
 			t.Errorf("enforce=%v allow=%v", enforce, got)
 		}
 	}
@@ -282,5 +282,87 @@ func TestGatewayServeHTTPIDToken(t *testing.T) {
 		if w.Code != tc.want {
 			t.Errorf("enforce=%v auth=%v path=%s: %d, want %d", tc.enforce, tc.auth != "", tc.path, w.Code, tc.want)
 		}
+	}
+}
+
+// Every allow/deny boundary of the re-sign-in policy: only an expired token on a top-level GET/HEAD navigation, and
+// only once per reauthWindow.
+func TestReauthOnFailure(t *testing.T) {
+	for _, tc := range []struct {
+		problem, method, mode string
+		recent                bool
+		want                  bool
+	}{
+		{problemExpired, http.MethodGet, "navigate", false, true},
+		{problemExpired, http.MethodHead, "navigate", false, true},
+		{problemExpired, http.MethodGet, "navigate", true, false},   // loop guard
+		{problemExpired, http.MethodPost, "navigate", false, false}, // a form post would lose its body
+		{problemExpired, http.MethodGet, "cors", false, false},      // fetch/XHR can't follow the IdP redirect
+		{problemExpired, http.MethodGet, "websocket", false, false},
+		{problemExpired, http.MethodGet, "", false, false}, // no Sec-Fetch-Mode: not known to be a page load
+		{"no Authorization header", http.MethodGet, "navigate", false, false},
+		{"token email does not match the forwarded email", http.MethodGet, "navigate", false, false},
+		{"token not verified: oidc discovery unavailable, retrying shortly", http.MethodGet, "navigate", false, false},
+		{"", http.MethodGet, "navigate", false, false},
+	} {
+		if got := reauthOnFailure(tc.problem, tc.method, tc.mode, tc.recent); got != tc.want {
+			t.Errorf("reauthOnFailure(%q, %s, %q, recent=%v) = %v, want %v", tc.problem, tc.method, tc.mode, tc.recent, got, tc.want)
+		}
+	}
+}
+
+func TestSignInURLStaysLocal(t *testing.T) {
+	for target, want := range map[string]string{
+		"/quark8s/settings?tab=ssh": "/oauth2/start?rd=%2Fquark8s%2Fsettings%3Ftab%3Dssh",
+		"/":                         "/oauth2/start?rd=%2F",
+		"//evil.example/x":          "/oauth2/start?rd=%2F",
+	} {
+		r := httptest.NewRequest(http.MethodGet, "http://gw"+target, nil)
+		if target == "//evil.example/x" {
+			r.URL.Path, r.URL.Host = "//evil.example/x", ""
+		}
+		if got := signInURL(r); got != want {
+			t.Errorf("signInURL(%q) = %q, want %q", target, got, want)
+		}
+	}
+}
+
+// Enforce mode end to end: an expired token on a page load goes to sign in once (cookie set, then the 401 page);
+// an expired token on fetch gets 401; the reauth cookie never reaches the workspace.
+func TestGatewayReauthOnExpiredToken(t *testing.T) {
+	now := time.Now()
+	s := newTestSigner(t)
+	expired := "Bearer " + s.sign(t, claims(now.Add(-2*time.Hour), nil))
+	serve := func(mode string, cookie bool) *httptest.ResponseRecorder {
+		g := newGateway("X-Forwarded-Email", newMemRegistry(map[string]string{"jane@example.org": "jane"}), &fakeProv{}, 8080, nil)
+		g.idToken = s.check(true, 0, now)
+		r := httptest.NewRequest(http.MethodGet, "/quark8s/settings", nil)
+		r.Header.Set("X-Forwarded-Email", "jane@example.org")
+		r.Header.Set("Authorization", expired)
+		r.Header.Set("Sec-Fetch-Mode", mode)
+		if cookie {
+			r.AddCookie(&http.Cookie{Name: reauthCookie, Value: "1"})
+		}
+		w := httptest.NewRecorder()
+		g.ServeHTTP(w, r)
+		return w
+	}
+	w := serve("navigate", false)
+	if w.Code != http.StatusFound || w.Header().Get("Location") != "/oauth2/start?rd=%2Fquark8s%2Fsettings" {
+		t.Fatalf("navigate: %d %q, want 302 to sign in", w.Code, w.Header().Get("Location"))
+	}
+	if c := w.Result().Cookies(); len(c) != 1 || c[0].Name != reauthCookie || !c[0].HttpOnly || !c[0].Secure {
+		t.Errorf("navigate: want the HttpOnly, Secure reauth cookie, got %v", c)
+	}
+	if w := serve("navigate", true); w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "/oauth2/start") {
+		t.Errorf("navigate after a recent sign-in: %d, want the 401 page with a sign-in link", w.Code)
+	}
+	if w := serve("cors", false); w.Code != http.StatusUnauthorized {
+		t.Errorf("fetch: %d, want 401", w.Code)
+	}
+	h := http.Header{"Cookie": {reauthCookie + "=1; quark=keep"}}
+	stripForwarded(h)
+	if got := h.Get("Cookie"); got != "quark=keep" {
+		t.Errorf("stripForwarded left %q, want only Quark's cookie", got)
 	}
 }

@@ -34,18 +34,17 @@ ARG QUARK_REF
 # Same Node line as base. Rust: the toolchain is the stable one rustup picks, Quark's rust-version is the floor.
 ARG NODE_VERSION=24.24.0
 ARG RUST_VERSION=1.100.1
+ARG RUSTUP_VERSION=1.29.3
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl git xz-utils build-essential pkg-config \
  && rm -rf /var/lib/apt/lists/*
+# Downloads are checked against scripts/sha256sums.txt (committed; scripts/image-checksums.py maintains it).
 RUN --mount=type=bind,source=scripts,target=/scripts \
     d=$(mktemp -d) && node=$(/scripts/arch.sh node) && gnu=$(/scripts/arch.sh gnu) \
- && /scripts/fetch-verified.sh "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${node}.tar.xz" \
-      "https://nodejs.org/dist/v${NODE_VERSION}/SHASUMS256.txt" "$d/node.tar.xz" \
+ && /scripts/fetch-verified.sh "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${node}.tar.xz" "$d/node.tar.xz" \
  && tar -xJf "$d/node.tar.xz" -C /usr/local --strip-components=1 --exclude='*.md' --exclude=LICENSE \
- && curl -fsSL --retry 3 -o "$d/rustup-init" "https://static.rust-lang.org/rustup/dist/${gnu}-unknown-linux-gnu/rustup-init" \
- && curl -fsSL --retry 3 "https://static.rust-lang.org/rustup/dist/${gnu}-unknown-linux-gnu/rustup-init.sha256" \
-      | awk -v f="$d/rustup-init" '{print $1"  "f}' | sha256sum -c - \
+ && /scripts/fetch-verified.sh "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/${gnu}-unknown-linux-gnu/rustup-init" "$d/rustup-init" \
  && chmod +x "$d/rustup-init" \
  && RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo "$d/rustup-init" -y --no-modify-path --profile minimal \
       --default-toolchain "${RUST_VERSION}" \
@@ -78,6 +77,8 @@ ARG GH_VERSION=2.106.1
 ARG MISE_VERSION=2026.12.5
 # Rust toolchain (rustup). The other toolchains (Go, kubectl, helm, terraform, ...) are pinned in mise.toml.
 ARG RUST_VERSION=1.100.1
+# rustup-init, from its versioned archive URL so the committed sha256 names one build (the dist/ URL moves).
+ARG RUSTUP_VERSION=1.29.3
 # Chrome for Testing (full Chrome, new headless). Linux x64 and arm64.
 ARG CHROME_VERSION=157.0.8103.78
 ARG CHROME_DEVTOOLS_MCP_VERSION=1.15.0
@@ -115,36 +116,31 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 # ---- Verified downloads: Node, uv, ruff, just, yq, gh, mise ----------------
+# Each sha256 is committed in scripts/sha256sums.txt (scripts/image-checksums.py records it at bump time, cross-checked
+# against the upstream checksum file), not fetched from the same server as the file at build time.
 RUN --mount=type=bind,source=scripts,target=/scripts \
     set -eu; f=/scripts/fetch-verified.sh; d=$(mktemp -d); cd "$d"; \
     gnu=$(/scripts/arch.sh gnu); node=$(/scripts/arch.sh node); go=$(/scripts/arch.sh go); \
     # Node.js -> /usr/local (npm, corepack included)
-    $f "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${node}.tar.xz" \
-       "https://nodejs.org/dist/v${NODE_VERSION}/SHASUMS256.txt" node.tar.xz; \
+    $f "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${node}.tar.xz" node.tar.xz; \
     tar -xJf node.tar.xz -C /usr/local --strip-components=1 --exclude='*.md' --exclude=LICENSE; \
     # uv / uvx
-    $f "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${gnu}-unknown-linux-gnu.tar.gz" \
-       "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${gnu}-unknown-linux-gnu.tar.gz.sha256" uv.tgz; \
+    $f "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${gnu}-unknown-linux-gnu.tar.gz" uv.tgz; \
     tar -xzf uv.tgz -C /usr/local/bin --strip-components=1; \
     # ruff
-    $f "https://github.com/astral-sh/ruff/releases/download/${RUFF_VERSION}/ruff-${gnu}-unknown-linux-gnu.tar.gz" \
-       "https://github.com/astral-sh/ruff/releases/download/${RUFF_VERSION}/ruff-${gnu}-unknown-linux-gnu.tar.gz.sha256" ruff.tgz; \
+    $f "https://github.com/astral-sh/ruff/releases/download/${RUFF_VERSION}/ruff-${gnu}-unknown-linux-gnu.tar.gz" ruff.tgz; \
     tar -xzf ruff.tgz -C /usr/local/bin --strip-components=1; \
     # just
-    $f "https://github.com/casey/just/releases/download/${JUST_VERSION}/just-${JUST_VERSION}-${gnu}-unknown-linux-musl.tar.gz" \
-       "https://github.com/casey/just/releases/download/${JUST_VERSION}/SHA256SUMS" just.tgz; \
+    $f "https://github.com/casey/just/releases/download/${JUST_VERSION}/just-${JUST_VERSION}-${gnu}-unknown-linux-musl.tar.gz" just.tgz; \
     tar -xzf just.tgz -C /usr/local/bin just; \
     # yq (mikefarah)
-    $f "https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_${go}.tar.gz" \
-       "https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/checksums-bsd" yq.tgz; \
+    $f "https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_${go}.tar.gz" yq.tgz; \
     tar -xzf yq.tgz "./yq_linux_${go}" && install -m 0755 "yq_linux_${go}" /usr/local/bin/yq; \
     # GitHub CLI
-    $f "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${go}.tar.gz" \
-       "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_checksums.txt" gh.tgz; \
+    $f "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${go}.tar.gz" gh.tgz; \
     tar -xzf gh.tgz -C /usr/local --strip-components=1 "gh_${GH_VERSION}_linux_${go}/bin/gh"; \
     # mise
-    $f "https://github.com/jdx/mise/releases/download/v${MISE_VERSION}/mise-v${MISE_VERSION}-linux-${node}.tar.gz" \
-       "https://github.com/jdx/mise/releases/download/v${MISE_VERSION}/SHASUMS256.txt" mise.tgz; \
+    $f "https://github.com/jdx/mise/releases/download/v${MISE_VERSION}/mise-v${MISE_VERSION}-linux-${node}.tar.gz" mise.tgz; \
     tar -xzf mise.tgz -C /usr/local --strip-components=1 mise/bin/mise; \
     cd /; rm -rf "$d"
 
@@ -154,13 +150,14 @@ RUN UV_TOOL_DIR=/opt/uv-tools UV_TOOL_BIN_DIR=/usr/local/bin UV_CACHE_DIR=/tmp/u
  && rm -rf /tmp/uv-cache
 
 # ---- Chrome for Testing + chrome-devtools-mcp ------------------------------
-# Google publishes no checksums for Chrome for Testing downloads; integrity
-# rests on HTTPS + the pinned version. The arm64 zip unpacks to chrome-linux-arm64/; it is renamed so both architectures
-# keep the one path (/opt/chrome/chrome-linux64) that CHROME_PATH, workspace-versions and the claude MCP seed use.
+# Google publishes no checksums for Chrome for Testing downloads, so scripts/image-checksums.py hashes each zip when
+# CHROME_VERSION changes and commits the sum (trust on first use, then pinned). The arm64 zip unpacks to
+# chrome-linux-arm64/; it is renamed so both architectures keep the one path (/opt/chrome/chrome-linux64) that
+# CHROME_PATH, workspace-versions and the claude MCP seed use.
 RUN --mount=type=bind,source=scripts,target=/scripts \
     cft=$(/scripts/arch.sh cft) && d=$(mktemp -d) \
- && curl -fsSL --retry 3 -o "$d/chrome.zip" \
-      "https://storage.googleapis.com/chrome-for-testing-public/${CHROME_VERSION}/${cft}/chrome-${cft}.zip" \
+ && /scripts/fetch-verified.sh \
+      "https://storage.googleapis.com/chrome-for-testing-public/${CHROME_VERSION}/${cft}/chrome-${cft}.zip" "$d/chrome.zip" \
  && mkdir -p /opt/chrome && unzip -q "$d/chrome.zip" -d /opt/chrome \
  && if [ "$cft" != linux64 ]; then mv "/opt/chrome/chrome-${cft}" /opt/chrome/chrome-linux64; fi \
  && ln -s /opt/chrome/chrome-linux64/chrome /usr/local/bin/chrome \
@@ -275,8 +272,8 @@ RUN --mount=type=secret,id=github_token,required=false \
 # in the durable home so registries, `cargo install` binaries and caches persist.
 RUN --mount=type=bind,source=scripts,target=/scripts \
     gnu=$(/scripts/arch.sh gnu) && d=$(mktemp -d) \
- && without-trust-env curl -fsSL --retry 3 -o "$d/rustup-init" "https://static.rust-lang.org/rustup/dist/${gnu}-unknown-linux-gnu/rustup-init" \
- && without-trust-env curl -fsSL --retry 3 "https://static.rust-lang.org/rustup/dist/${gnu}-unknown-linux-gnu/rustup-init.sha256" | awk -v f="$d/rustup-init" '{print $1"  "f}' | sha256sum -c - \
+ && without-trust-env /scripts/fetch-verified.sh \
+      "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/${gnu}-unknown-linux-gnu/rustup-init" "$d/rustup-init" \
  && chmod +x "$d/rustup-init" \
  && RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo without-trust-env "$d/rustup-init" -y --no-modify-path --profile minimal \
       --default-toolchain "${RUST_VERSION}" -c clippy -c rustfmt \

@@ -1,0 +1,106 @@
+# Weekly (and on demand): open a PR that pins the newest stable Agent Substrate release at least 7 days old
+# (scripts/substrate-bump.py: tag -> commit, image index digests, gVisor sha256s, vendored-file check, AWS patch check).
+# Unlike update-workspace-images this never merges by itself: a Substrate bump is a platform rollout
+# (`just substrate-mirror`, `terraform apply`, `just substrate`, `just ws-deploy`), which needs AWS and a person.
+# Needs the repo setting "Allow GitHub Actions to create and approve pull requests" (Settings > Actions > General). No AWS access.
+name: update-substrate
+
+on:
+  schedule:
+    - cron: "0 15 * * 1" # Mondays
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: update-substrate
+  cancel-in-progress: false
+
+env:
+  BRANCH: substrate/auto-bump
+
+jobs:
+  bump:
+    name: Pin the newest Substrate release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # push the bump branch
+      pull-requests: write
+    outputs:
+      pr: ${{ steps.pr.outputs.url }}
+      sha: ${{ steps.pr.outputs.sha }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install uv for the bump script
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Check for a newer stable release
+        id: check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          # --check exits 0 when up to date and 1 when a newer release is pinnable; anything else stops the run.
+          rc=0; scripts/substrate-bump.py --check || rc=$?
+          [ "$rc" -le 1 ] || exit "$rc"
+          echo "update=$([ "$rc" -eq 1 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      - name: Skip if an earlier bump PR is still open
+        id: pending
+        if: steps.check.outputs.update == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pr=$(gh pr list --head "$BRANCH" --state open --json url -q '.[0].url')
+          if [ -n "$pr" ]; then echo "::notice::bump PR still open, skipping: $pr"; echo "open=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Pin the release
+        id: bump
+        if: steps.check.outputs.update == 'true' && steps.pending.outputs.open != 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          scripts/substrate-bump.py
+          echo "version=$(jq -r .version k8s/substrate/release.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Open the bump pull request
+        id: pr
+        if: steps.bump.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.bump.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898729+github-actions[bot]@users.noreply.github.com"
+          git switch -C "$BRANCH"
+          git add -A k8s infra
+          git commit -m "substrate: pin $VERSION"
+          sha=$(git rev-parse HEAD)
+          git push -f origin "$BRANCH"
+          body=$(cat <<EOF
+          Automated by the \`update-substrate\` workflow ([run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})).
+          Pins Agent Substrate [$VERSION](https://github.com/agent-substrate/substrate/releases/tag/$VERSION) in
+          \`k8s/substrate/release.json\`: commit, image index digests, gVisor sha256s. The vendored files are unchanged
+          and \`k8s/substrate/patches/ate-setup-aws.patch\` applies (the script checked both).
+
+          Read the release notes, then after merge roll it out:
+          1. \`just substrate-mirror\` (ECR images and S3 gVisor tarballs, pinned digests only)
+          2. \`terraform apply\` in \`infra/terraform/envs/eks-quark8s-1\` (\`substrate_image_tag\`)
+          3. \`just substrate\` (fails if a running image is not a pinned digest)
+          4. \`just ws-deploy\` then \`just ws-migrate\` (worker image), \`just netpol\` and \`scripts/netpol-probe.py\`
+          kind: \`just kind-up\`.
+          EOF
+          )
+          url=$(gh pr create --base "${{ github.ref_name }}" --head "$BRANCH" --title "substrate: pin $VERSION" --body "$body")
+          printf 'url=%s\nsha=%s\n' "$url" "$sha" >> "$GITHUB_OUTPUT"
+
+  ci:
+    name: Run CI on bump PR
+    needs: bump
+    if: needs.bump.outputs.pr != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.bump.outputs.sha }}

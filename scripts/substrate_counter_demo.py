@@ -28,13 +28,14 @@ import time
 from pathlib import Path
 
 import boto3
+import substrate_release
 from rich.console import Console
 
 console = Console()
 ROOT = Path(__file__).resolve().parent.parent
 DEMO = ROOT / "k8s/substrate/demo/counter"
 TF_DIR = ROOT / "infra/terraform/envs/eks-quark8s-1"
-COMMIT = "b34fbee742906494b5eb4f1f36987176bf8770a4"
+COMMIT = substrate_release.load().commit  # k8s/substrate/release.json
 ATESPACE = "ate-demo-counter"
 ACTOR = "demo-actor"
 PORT = 8000
@@ -84,6 +85,7 @@ def main() -> int:
             ]
         )
         sh(["git", "checkout", "-q", COMMIT], cwd=d / "src")
+        substrate_release.check_checkout(d / "src", substrate_release.load())
         ate = str(d / "kubectl-ate")
         console.print("building kubectl-ate")
         sh(["go", "build", "-o", ate, "./cmd/kubectl-ate"], cwd=d / "src")

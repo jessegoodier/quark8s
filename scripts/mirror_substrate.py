@@ -8,7 +8,7 @@
 # ]
 # ///
 
-"""Mirror Agent Substrate v1.0.0 release assets into the managed AWS account.
+"""Mirror the pinned Agent Substrate release (k8s/substrate/release.json) into the managed AWS account.
 
 images  ghcr.io/agent-substrate/substrate/<image>:<tag>  ->  <acct>.dkr.ecr.<region>.amazonaws.com/<prefix>/<image>:<tag>
 gvisor  storage.googleapis.com gVisor release tarballs   ->  s3://<assets-bucket>/gvisor/release/<ver>/<arch>/gvisor.tar.zstd
@@ -17,8 +17,9 @@ Default is a dry run: it reads ghcr / GCS / ECR / S3 metadata and reports what i
 would do, and writes nothing. Pass --apply to copy. The ECR repositories and the
 S3 assets bucket are created by Terraform, not by this script.
 
-Pins for gVisor are copied from manifests/ate-install/sandboxconfig-gvisor.yaml at
-commit b34fbee742906494b5eb4f1f36987176bf8770a4 (the v1.0.0 tag).
+Everything is copied only if it matches release.json (scripts/substrate-bump.py writes it): an image only when ghcr
+serves the pinned index digest for the release tag, a gVisor tarball only when its sha256 is the pinned one (the
+SandboxConfig's, at the pinned commit).
 """
 
 import argparse
@@ -35,6 +36,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import boto3
+import substrate_release
 from botocore.exceptions import ClientError
 from rich.console import Console
 from rich.table import Table
@@ -42,50 +44,14 @@ from rich.table import Table
 console = Console()
 err = Console(stderr=True)
 
-SOURCE_REPO = "ghcr.io/agent-substrate/substrate"
+RELEASE = substrate_release.load()
+SOURCE_REPO = substrate_release.SOURCE_REPO
 REQUIRED_PLATFORMS = ("linux/amd64", "linux/arm64")
-IMAGES = (
-    "ate-idp-server",
-    "ateapi",
-    "atecontroller",
-    "atelet",
-    "atenet",
-    "ateworker-gvisor",
-    "ateworker-microvm",
-    "kubernetes-secrets",
-    "objectstore-plugin",
-    "podcertcontroller",
-    "envoy-dataplane",
-)
+IMAGES = substrate_release.IMAGES
 
-# storage.googleapis.com path, S3 arch dir, pinned sha256 (from sandboxconfig-gvisor.yaml).
-# Both versions stay: an actor restores memory only on the version it was snapshotted with.
-GVISOR_PINS = (
-    (
-        "v6",
-        "20261026.0",
-        "x86_64",
-        "708afc62f2ee82d19930c703e85f9dab4f27a78c0aec40c0f55eb1040107f1a7",
-    ),
-    (
-        "v6",
-        "20261026.0",
-        "aarch64",
-        "6257e49955f13e6caceb2c4181c5dc5406c460e805940c944e67ad65553f5b02",
-    ),
-    (
-        "v7",
-        "20261102.0",
-        "x86_64",
-        "a1439ffbba7d212e0fde32ea79fa9bb51cbc4c5f6c16af1f047260290b861d42",
-    ),
-    (
-        "v7",
-        "20261102.0",
-        "aarch64",
-        "f702ae92ad7a0c4134be34ca23f52966dbb696db0c0f5b8ec439210ab2cd7c6a",
-    ),
-)
+# Every gVisor version the pinned SandboxConfig lists, not only its default: an actor restores memory only on the
+# version it was snapshotted with.
+GVISOR_PINS = tuple((g.name, g.release, g.arch, g.sha256) for g in RELEASE.gvisor)
 GVISOR_HTTPS = "https://storage.googleapis.com/gvisor/releases/release/{release}/{arch}/gvisor.tar.zstd"
 GVISOR_KEY = "gvisor/release/{release}/{arch}/gvisor.tar.zstd"
 
@@ -166,8 +132,8 @@ def cmd_images(args: argparse.Namespace) -> int:
     results: list[Result] = []
     for image in IMAGES:
         repo = f"{args.ecr_prefix}/{image}"
-        src = f"{SOURCE_REPO}/{image}:{args.tag}"
-        dst = f"{registry}/{repo}:{args.tag}"
+        src = f"{SOURCE_REPO}/{image}:{RELEASE.version}"
+        dst = f"{registry}/{repo}:{RELEASE.version}"
         res = Result(name=image)
 
         src_digest = crane_digest(src)
@@ -176,6 +142,10 @@ def cmd_images(args: argparse.Namespace) -> int:
             results.append(res)
             continue
         res.src_digest = src_digest
+        if src_digest != RELEASE.images[image]:
+            res.status, res.ok = f"SOURCE DIGEST NOT PINNED (release.json: {RELEASE.images[image]})", False
+            results.append(res)
+            continue
 
         try:
             platforms = source_platforms(src)
@@ -213,7 +183,7 @@ def cmd_images(args: argparse.Namespace) -> int:
                 res.status, res.ok = "DIGEST MISMATCH AFTER COPY", False
         results.append(res)
 
-    table = Table(title=f"Substrate {args.tag} -> {registry}/{args.ecr_prefix}/*")
+    table = Table(title=f"Substrate {RELEASE.version} -> {registry}/{args.ecr_prefix}/*")
     table.add_column("image")
     table.add_column("source digest", overflow="fold")
     table.add_column("dest digest", overflow="fold")
@@ -305,11 +275,6 @@ def cmd_gvisor(args: argparse.Namespace) -> int:
 def add_common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--profile", default="default", help="AWS profile (default: %(default)s)")
     p.add_argument("--region", default="us-east-1", help="AWS region (default: %(default)s)")
-    p.add_argument(
-        "--tag",
-        default="v1.0.0",
-        help="Substrate release tag for images (default: %(default)s)",
-    )
     p.add_argument(
         "--ecr-prefix",
         default="substrate",
