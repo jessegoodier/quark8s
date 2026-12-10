@@ -15,13 +15,15 @@ import (
 
 // quark8s's own pages. Everything else on the host is the user's Quark, which owns /settings/* and friends.
 const (
-	platformPath = "/quark8s"
-	settingsPath = platformPath + "/settings" // the signed-in user's workspace page
-	advancedPath = settingsPath + "/advanced" // Quark app pairing, extra workspaces; quark8s_admins only (onboard.go)
-	adminPath    = platformPath + "/admin"    // admin.go
-	groupsPath   = adminPath + "/groups"      // groups.go (resourcesPath: resources.go)
-	githubPath   = platformPath + "/github/connect"
-	healthPath   = platformPath + "/healthz"
+	platformPath  = "/quark8s"
+	dashboardPath = platformPath + "/dashboard" // the signed-in user's home: their workspaces and updates (dashboard.go)
+	updatePath    = dashboardPath + "/update"   // review and confirm a workspace update (dashboard.go)
+	settingsPath  = platformPath + "/settings"  // the signed-in user's workspace setup
+	advancedPath  = settingsPath + "/advanced"  // Quark app pairing, extra workspaces; quark8s_admins only (onboard.go)
+	adminPath     = platformPath + "/admin"     // admin.go
+	groupsPath    = adminPath + "/groups"       // groups.go (resourcesPath: resources.go)
+	githubPath    = platformPath + "/github/connect"
+	healthPath    = platformPath + "/healthz"
 )
 
 const logoSVG = `<svg viewBox="0 0 32 32" width="32" height="32" fill="none" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#79c0ff"/><stop offset="1" stop-color="#d2a8ff"/></linearGradient></defs><rect width="32" height="32" rx="7" fill="#161b22"/><g transform="translate(16 16)" stroke="url(#lg)" stroke-linecap="round"><circle r="9.75" stroke-width="2"/><circle r="2.75" stroke-width="1.75"/><path stroke-width="1.75" d="M0-2.75V-14M0 2.75V14M-2.75 0H-14M2.75 0H14M-1.95-1.95-9.9-9.9M1.95 1.95 9.9 9.9M1.95-1.95 9.9-9.9M-1.95 1.95-9.9 9.9"/></g></svg>`
@@ -97,13 +99,14 @@ const pageHead = `<!doctype html>
 <meta name="color-scheme" content="dark">` + pageCSS
 
 const pageBar = `</head><body>
-<header class="top"><a class="brand" href="` + settingsPath + `">` + logoSVG + `quark8s</a></header>
+<header class="top"><a class="brand" href="` + dashboardPath + `">` + logoSVG + `quark8s</a>
+<nav class="topnav" aria-label="quark8s"><a href="` + dashboardPath + `">Dashboard</a><a href="` + settingsPath + `">Settings</a></nav></header>
 <main class="wrap">`
 
 // adminBar is pageBar for admin pages: the admin nav and a wider column. Mark the current link with aria-current.
 func adminBar(current string) string {
 	nav := ""
-	for _, l := range [][2]string{{settingsPath, "Settings"}, {adminPath, "Workspaces"}, {resourcesPath, "Resources"}, {groupsPath, "Groups"}} {
+	for _, l := range [][2]string{{dashboardPath, "Dashboard"}, {settingsPath, "Settings"}, {adminPath, "Workspaces"}, {resourcesPath, "Resources"}, {groupsPath, "Groups"}} {
 		cur := ""
 		if l[0] == current {
 			cur = ` aria-current="page"`
@@ -111,12 +114,12 @@ func adminBar(current string) string {
 		nav += `<a href="` + l[0] + `"` + cur + `>` + l[1] + `</a>`
 	}
 	return `</head><body>
-<header class="top"><a class="brand" href="` + settingsPath + `">` + logoSVG + `quark8s</a>
+<header class="top"><a class="brand" href="` + dashboardPath + `">` + logoSVG + `quark8s</a>
 <nav class="topnav" aria-label="Admin">` + nav + `</nav></header>
 <main class="wrap wide">`
 }
 
-const pageEnd = `</main><footer><a href="/quark8s/settings">quark8s</a></footer></body></html>
+const pageEnd = `</main><footer><a href="/quark8s/dashboard">quark8s</a></footer></body></html>
 `
 
 // shell writes a small standalone page (errors, GitHub connect results); bodyHTML must already be escaped.

@@ -35,7 +35,7 @@ func TestFirstVisitNotice(t *testing.T) {
 	}
 	// A browser that never acknowledged is sent to the notice instead of Quark; a stale version counts as none.
 	for _, c := range []string{"", "t4_notice=0"} {
-		if w := req(http.MethodGet, "/", c, ""); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/quark8s/settings" {
+		if w := req(http.MethodGet, "/", c, ""); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/quark8s/dashboard" {
 			t.Fatalf("%q: %d %s", c, w.Code, w.Header().Get("Location"))
 		}
 	}

@@ -66,7 +66,7 @@ func TestWorkspacesTable(t *testing.T) {
 
 	t.Run("one workspace", func(t *testing.T) {
 		b := settingsGet(g, settingsPath, "joe@example.org", testUsers).Body.String()
-		for _, want := range []string{"Your workspace<", "<b class=\"nw\">Main</b>", "u-joe/workspace", `<span class="mono">v25</span><br><span class="muted small"`,
+		for _, want := range []string{"Your workspace<", "<b class=\"nw\">Main</b>", "u-joe/workspace", `<span class="mono">v25</span><br><a class="small" href="/quark8s/dashboard/update">update available</a>`,
 			`href="/" target="_blank" rel="noopener"`} {
 			if !strings.Contains(b, want) {
 				t.Errorf("lacks %q: %s", want, b)

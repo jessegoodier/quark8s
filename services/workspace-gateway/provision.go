@@ -306,6 +306,93 @@ func (p *ateProvisioner) Provision(ctx context.Context, ref actorRef, persona st
 	}
 }
 
+// workspaceUpgrader moves a workspace to its persona's current template: a user's own update from the dashboard
+// (dashboard.go). nil on the gateway: no self-service updates.
+type workspaceUpgrader interface {
+	// Upgrade repoints the actor at template-<persona>.yaml's template. step reports progress for the updating page.
+	Upgrade(ctx context.Context, ref actorRef, persona string, opts egressOptions, step func(string)) error
+}
+
+// Upgrade does for one actor what `scripts/workspace.py migrate` does for all of them: the egress policy (it may
+// differ between template versions; running actors use it from their next connection), a synchronous suspend of a
+// running actor (its snapshot is in S3 when it returns) or a revert of a crashed one, the template in the actor's
+// atespace, then the repoint, which Substrate allows only while the actor is SUSPENDED. The actor stays suspended and
+// cold-boots on next use; /home/dev (a durableDir) is kept. An actor already on the template is left alone.
+func (p *ateProvisioner) Upgrade(ctx context.Context, ref actorRef, persona string, opts egressOptions, step func(string)) error {
+	pol, err := p.egressPolicy(ref, persona, opts)
+	if err != nil {
+		return err
+	}
+	tmpl, err := loadProto[ateapi.ActorTemplate](templatePath(p.templateDir, persona))
+	if err != nil {
+		return err
+	}
+	tmpl.Metadata.Atespace = ref.atespace
+	if p.image != "" && persona == defaultPersona { // as Provision
+		tmpl.Containers[0].Image = p.image
+	}
+	target := tmpl.GetMetadata().GetName()
+	c, done, err := p.client()
+	if err != nil {
+		return err
+	}
+	defer done()
+	obj := &ateapi.ObjectRef{Atespace: ref.atespace, Name: ref.name}
+	a, err := c.GetActor(ctx, &ateapi.GetActorRequest{Actor: obj})
+	if err != nil {
+		return fmt.Errorf("get actor: %w", err)
+	}
+	if a.GetActorTemplate().GetName() == target {
+		return nil
+	}
+	if err := putEgressPolicy(ctx, c, obj, pol); err != nil {
+		return fmt.Errorf("egress policy: %w", err)
+	}
+	switch st := a.GetStatus().GetState(); st {
+	case ateapi.ActorState_ACTOR_STATE_RUNNING:
+		step("Saving a snapshot of your workspace")
+		if _, err := c.SuspendActor(ctx, &ateapi.SuspendActorRequest{Actor: obj,
+			Options: &ateapi.SuspendOptions{Mode: ateapi.DurabilityMode_DURABILITY_MODE_SYNCHRONOUS}}); err != nil {
+			return fmt.Errorf("suspend actor: %w", err)
+		}
+	case ateapi.ActorState_ACTOR_STATE_CRASHED: // back to SUSPENDED at its last durable snapshot
+		if _, err := c.RevertActor(ctx, &ateapi.RevertActorRequest{Actor: obj}); err != nil {
+			return fmt.Errorf("revert crashed actor: %w", err)
+		}
+	case ateapi.ActorState_ACTOR_STATE_SUSPENDED, ateapi.ActorState_ACTOR_STATE_SUSPENDING:
+	default: // resuming, deleting, ...: not something to repoint now
+		return fmt.Errorf("actor is %s; try again in a minute", st)
+	}
+	step("Switching to the new image")
+	if _, err := c.CreateActorTemplate(ctx, &ateapi.CreateActorTemplateRequest{ActorTemplate: tmpl}); ignoreExists(err) != nil {
+		return fmt.Errorf("create actor template: %w", err)
+	}
+	for { // a synchronous suspend has returned, but the state may still read SUSPENDING for a moment
+		if a, err = c.GetActor(ctx, &ateapi.GetActorRequest{Actor: obj}); err != nil {
+			return fmt.Errorf("get actor: %w", err)
+		}
+		st := a.GetStatus().GetState()
+		if st == ateapi.ActorState_ACTOR_STATE_SUSPENDED {
+			break
+		}
+		if st != ateapi.ActorState_ACTOR_STATE_SUSPENDING { // something resumed it meanwhile
+			return fmt.Errorf("actor is %s, not suspended; try again", st)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("waiting for the suspend: %w", ctx.Err())
+		case <-time.After(p.pollEvery):
+		}
+	}
+	next := proto.Clone(a).(*ateapi.Actor) // metadata uid and version are the update's preconditions
+	next.Status = nil
+	next.ActorTemplate = &ateapi.ObjectRef{Atespace: ref.atespace, Name: target}
+	if _, err := c.UpdateActor(ctx, &ateapi.UpdateActorRequest{Actor: next}); err != nil {
+		return fmt.Errorf("repoint actor: %w", err)
+	}
+	return nil
+}
+
 func (p *ateProvisioner) Delete(ctx context.Context, ref actorRef) error {
 	c, done, err := p.client()
 	if err != nil {

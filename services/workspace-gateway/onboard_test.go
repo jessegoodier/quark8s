@@ -185,6 +185,26 @@ func (m *memRegistry) SetStatus(_ context.Context, user, st, detail string) erro
 	return nil
 }
 
+func (m *memRegistry) BeginUpdate(_ context.Context, user, name, detail string, staleBefore time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var ws *workspace
+	if name != "" {
+		ws = m.extras[user+"#"+name]
+	} else {
+		for _, w := range m.ws {
+			if w.User == user {
+				ws = w
+			}
+		}
+	}
+	if ws == nil || !(ws.Status == statusReady || (ws.Status == statusUpdating && ws.Updated.Before(staleBefore))) {
+		return false, nil
+	}
+	ws.Status, ws.Detail, ws.Updated = statusUpdating, detail, time.Now()
+	return true, nil
+}
+
 func (m *memRegistry) SetGitIdentity(_ context.Context, user, name, email string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -410,8 +430,8 @@ func TestOnboardCreateAndPair(t *testing.T) {
 	if b := w.Body.String(); !strings.Contains(b, "not available with Quark yet") || strings.Contains(b, "token") || strings.Contains(b, `aria-label="Pairing QR code"`) {
 		t.Fatalf("pair-desktop: %d %s", w.Code, b)
 	}
-	for _, old := range []string{"/_gateway/", "/_gateway/create", "/quark8s"} { // pre-rename links
-		if w := onboardReq(g, http.MethodGet, old, email, ""); w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != settingsPath {
+	for old, to := range map[string]string{"/_gateway/": settingsPath, "/_gateway/create": settingsPath, "/quark8s": dashboardPath} { // pre-rename links
+		if w := onboardReq(g, http.MethodGet, old, email, ""); w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != to {
 			t.Fatalf("%s: %d %s", old, w.Code, w.Header().Get("Location"))
 		}
 	}

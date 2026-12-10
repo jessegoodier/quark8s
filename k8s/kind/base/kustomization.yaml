@@ -21,3 +21,5 @@ configMapGenerator:
     behavior: replace
     files:
       - egress-policy.yaml=egress-policy-passthrough.yaml
+      - ../../workspaces/changelog.yaml # the dashboard's "what's new" (changelog.go)
+      - ../../workspaces/image-versions.yaml

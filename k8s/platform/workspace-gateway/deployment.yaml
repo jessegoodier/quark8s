@@ -108,6 +108,10 @@ spec:
             # Unset: quark8s_admins (persona.go). Members of no listed group are not admins.
             - name: ADMIN_GROUPS
               value: quark8s_admins
+            # SSO groups whose members may use the extra workspaces they have without being admins: list, open, update
+            # and delete them (persona.go). Creating one stays admins only. A placeholder: nobody is in it yet.
+            - name: MULTI_WORKSPACE_GROUPS
+              value: quark8s_multi_workspaces
             # /quark8s/admin/resources (resources.go): kube-prometheus-stack (`just monitoring`). Unset to turn it off.
             - name: PROMETHEUS_URL
               value: http://kube-prometheus-stack-prometheus.monitoring.svc:9090

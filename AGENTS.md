@@ -33,9 +33,16 @@ Every page quark8s serves itself (settings, admin, notices, errors, anything new
 - **Admin pages** check `isAdmin` in the gateway: membership in an `ADMIN_GROUPS` SSO group (`quark8s_admins`;
   oauth2-proxy's `allowed_groups` also let `quark8s_users` and the team groups in, so being signed in is not enough).
   They get a link in the Admin section of the settings nav and in `adminBar`.
-- **Advanced settings** (`/quark8s/settings/advanced`: Quark app pairing, extra workspaces, SSH keys) are admins only, the
-  same `isAdmin` check (`adminGroups`, services/workspace-gateway/persona.go). Whether to open app pairing to all users
-  (`quark8s_users`) is TBD; don't widen or drop that gate until it is decided.
+- **Advanced settings** (`/quark8s/settings/advanced`: Quark app pairing, creating extra workspaces, SSH keys) are admins
+  only, the same `isAdmin` check (`adminGroups`, services/workspace-gateway/persona.go). Whether to open app pairing to all
+  users (`quark8s_users`) is TBD; don't widen or drop that gate until it is decided.
+- **Extra workspaces** that already exist (listing, opening, updating, deleting) follow `mayUseExtraWorkspaces`
+  (`extraWorkspaceAccess`, persona.go): admins, plus `MULTI_WORKSPACE_GROUPS` (`quark8s_multi_workspaces`, a placeholder
+  nobody is in yet). Code that lists or acts on a user's workspaces must handle more than one for any user, not only admins.
+- **Dashboard** (`/quark8s/dashboard`, where `/quark8s` lands): each workspace's persona and version, and a self-service
+  update to the version its persona pins (services/workspace-gateway/dashboard.go). Its notes come from
+  `k8s/workspaces/changelog.yaml` (drafted by `scripts/image-changelog.py` in each image bump; edit it for users) and
+  `k8s/workspaces/image-versions.yaml` (written by `scripts/image-push.py`).
 - **SSH gateway access** also requires admin membership. Group and user settings can further restrict access.
   `SSH_ACCESS` selects the transport (`disabled` by default).
 

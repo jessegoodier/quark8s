@@ -154,6 +154,7 @@ jobs:
         run: |
           scripts/image-bump-tools.py --min-age "$MIN_AGE"
           scripts/image-bump-versions.py
+          scripts/image-changelog.py # drafts the dashboard's changelog entry; edit it in the PR
           echo "tag=$(sed -n 's/^ARG IMAGE_VERSION=//p' images/base/Containerfile)" >> "$GITHUB_OUTPUT"
 
       # ci-workspace-image-build never pushes a tag twice, so a tag left by a closed PR would ship that PR's stale image.

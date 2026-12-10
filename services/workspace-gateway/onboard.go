@@ -31,6 +31,8 @@ const settingsSide = `
 <aside class="side">
 <div class="user"><div class="avatar" aria-hidden="true">{{.Initial}}</div><div><b>{{.Email}}</b><span>Your personal settings</span></div></div>
 <nav aria-label="Settings">
+<a href="/quark8s/dashboard">Dashboard</a>
+<h3>Setup</h3>
 <a href="/quark8s/settings#workspace"><span class="step">1</span>Workspace{{if .Multiple}}s{{end}}{{if eq .Status "ready"}}<span class="done" role="img" aria-label="done">✓</span>{{end}}</a>
 <a href="/quark8s/settings#github"><span class="step">2</span>GitHub{{if .GitHubLogin}}<span class="done" role="img" aria-label="done">✓</span>{{end}}</a>
 <a href="/quark8s/settings#git"><span class="step">3</span>Git identity{{if .GitSaved}}<span class="done" role="img" aria-label="done">✓</span>{{end}}</a>
@@ -92,7 +94,7 @@ var onboardPage = template.Must(template.New("p").Parse(pageHead + `<title>Setti
 {{range .Workspaces}}<tr>
 <td><b class="nw">{{.Label}}</b>{{if .Current}}<span class="tag nw">this browser</span>{{end}}<br><span class="mono muted">{{.Ref}}</span></td>
 <td class="nw">{{.Persona}}</td>
-<td class="nw"><span class="mono">{{or .Version "-"}}</span>{{if .Update}}<br><span class="muted small" title="Its persona pins a newer template; an admin migrates it">update available</span>{{end}}</td>
+<td class="nw"><span class="mono">{{or .Version "-"}}</span>{{if .Update}}<br><a class="small" href="{{.UpdateLink}}">update available</a>{{end}}</td>
 <td class="nw"><span class="pill {{.Status}}">{{.StatusLabel}}</span>{{if .Detail}}<br><span class="muted small">{{.Detail}}</span>{{end}}</td>
 <td class="act nw">{{if eq .Status "ready"}}<a class="btn primary" href="{{.Open}}" target="_blank" rel="noopener" aria-label="Open {{.Label}} (opens in a new tab)">Open <span aria-hidden="true">↗</span></a>{{end}}
 {{if .Name}}<form class="inline" method="post" action="/quark8s/workspaces/delete#workspace"><input type="hidden" name="name" value="{{.Name}}">
@@ -390,46 +392,50 @@ func gitIdentity(ws *workspace, email string) (name, mail string, saved bool) {
 // advancedRoutes are the advanced settings page and its forms. Only admins (isAdmin) reach them, and their
 // handlers re-render the advanced page instead of /quark8s/settings.
 var advancedRoutes = map[string]bool{
-	advancedPath:                 true,
-	"/quark8s/pair-desktop":      true, // Quark app pairing link and QR
-	"/quark8s/ssh-keys":          true,
-	"/quark8s/ssh-keys/sync":     true,
-	"/quark8s/workspaces":        true, // create an extra workspace (extra.go)
-	"/quark8s/workspaces/delete": true,
-	"/quark8s/workspaces/open":   true, // switch this browser to an extra workspace, or back
+	advancedPath:             true,
+	"/quark8s/pair-desktop":  true, // Quark app pairing link and QR
+	"/quark8s/ssh-keys":      true,
+	"/quark8s/ssh-keys/sync": true,
+	"/quark8s/workspaces":    true, // create an extra workspace (extra.go)
 }
 
-// onSettingsPage are the advanced routes whose forms are on /quark8s/settings (the workspaces table and the switch
-// page), so their results re-render that page instead.
-var onSettingsPage = map[string]bool{
+// extraWorkspaceRoutes act on an existing extra workspace. Those who may use extra workspaces (mayUseExtraWorkspaces:
+// admins and MULTI_WORKSPACE_GROUPS) reach them; their forms are on /quark8s/settings and the switch page.
+var extraWorkspaceRoutes = map[string]bool{
 	"/quark8s/workspaces/delete": true,
-	"/quark8s/workspaces/open":   true,
+	"/quark8s/workspaces/open":   true, // switch this browser to an extra workspace, or back
 }
 
 // settingsResponse carries what renderView needs from the request, so the handlers' many render calls don't pass it.
 type settingsResponse struct {
 	http.ResponseWriter
 	admin        bool   // the user is an admin (isAdmin): advanced and admin links, persona select
+	extras       bool   // the user may use extra workspaces (mayUseExtraWorkspaces)
 	advancedPage bool   // render the advanced page, not /quark8s/settings
 	currentExtra string // the extra workspace this browser is switched to, "" = main
 	groups       string // the request's recorded SSO groups (storedGroups), for the SSH switches
 }
 
 func (g *gateway) onboard(w http.ResponseWriter, r *http.Request, email string) {
-	admin := g.isAdmin(r)
+	admin, extras := g.isAdmin(r), g.mayUseExtraWorkspaces(r)
 	if advancedRoutes[r.URL.Path] && !admin {
 		slog.Warn("advanced settings refused", "email", email, "path", r.URL.Path)
 		page(w, http.StatusForbidden, "Advanced settings are for admins only.")
 		return
 	}
+	if extraWorkspaceRoutes[r.URL.Path] && !extras {
+		slog.Warn("extra workspaces refused", "email", email, "path", r.URL.Path)
+		page(w, http.StatusForbidden, "Extra workspaces are not available to you.")
+		return
+	}
 	current := ""
-	if admin { // readyExtra ignores the cookie for anyone else
+	if extras { // readyExtra ignores the cookie for anyone else
 		current = currentExtra(r)
 	}
-	w = settingsResponse{w, admin, advancedRoutes[r.URL.Path] && !onSettingsPage[r.URL.Path], current,
+	w = settingsResponse{w, admin, extras, advancedRoutes[r.URL.Path], current,
 		storedGroups(groupList(r.Header.Values(g.groupsHeader)), g.admins)}
 	switch {
-	case r.URL.Path == settingsPath && r.Method == http.MethodGet && !noticeAcked(r):
+	case (r.URL.Path == settingsPath || r.URL.Path == dashboardPath) && r.Method == http.MethodGet && !noticeAcked(r):
 		showFirstVisitNotice(w)
 	case r.URL.Path == "/quark8s/notice" && r.Method == http.MethodPost && sameOrigin(r):
 		g.ackNotice(w, r, email)
@@ -443,6 +449,12 @@ func (g *gateway) onboard(w http.ResponseWriter, r *http.Request, email string) 
 		g.render(w, email, ws, errText(err, "Looking up your workspace failed. Reload to try again."))
 	case r.URL.Path == switchPath && r.Method == http.MethodGet:
 		g.switchWorkspace(w, r, email)
+	case r.URL.Path == dashboardPath && r.Method == http.MethodGet:
+		g.dashboard(w, r, email)
+	case r.URL.Path == updatePath && r.Method == http.MethodGet:
+		g.updateConfirm(w, r, email)
+	case r.URL.Path == updatePath && r.Method == http.MethodPost && sameOrigin(r):
+		g.startUpdate(w, r, email)
 	case r.URL.Path == "/quark8s/create" && r.Method == http.MethodPost && sameOrigin(r):
 		g.create(w, r, email)
 	case r.URL.Path == "/quark8s/pair" && r.Method == http.MethodPost && sameOrigin(r):
@@ -532,7 +544,7 @@ func (g *gateway) renderView(w http.ResponseWriter, email string, ws *workspace,
 			}
 			cancel()
 		}
-		v.Multiple = sr.admin && len(ws.Extras) > 0 // extra workspaces are an admin feature (readyExtra)
+		v.Multiple = sr.extras && len(ws.Extras) > 0 // mayUseExtraWorkspaces, as readyExtra
 		v.Refresh = ws.Status == statusCreating || ws.Status == statusUpdating
 		if sr.advancedPage {
 			v.AllPersonas = g.personas.names

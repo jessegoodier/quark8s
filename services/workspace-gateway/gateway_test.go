@@ -169,8 +169,8 @@ func TestUpdatingWorkspace(t *testing.T) {
 func TestLegacyRedirects(t *testing.T) {
 	g := newGateway("X-Forwarded-Email", newMemRegistry(nil), &fakeProv{}, 8080, nil)
 	for from, to := range map[string]string{
-		"/quark8s":          settingsPath,
-		"/quark8s/":         settingsPath,
+		"/quark8s":          dashboardPath,
+		"/quark8s/":         dashboardPath,
 		"/_gateway/x":       settingsPath,
 		"/admin":            adminPath,
 		"/admin/stats.json": adminPath + "/stats.json",
@@ -186,7 +186,7 @@ func TestLegacyRedirects(t *testing.T) {
 		}
 	}
 	w := onboardReq(g, http.MethodPost, "/quark8s", "a@example.org", "https://t4.example")
-	if w.Code != http.StatusPermanentRedirect || w.Header().Get("Location") != settingsPath {
+	if w.Code != http.StatusPermanentRedirect || w.Header().Get("Location") != dashboardPath {
 		t.Errorf("legacy form POST: %d -> %q, want 308", w.Code, w.Header().Get("Location"))
 	}
 }
@@ -213,7 +213,7 @@ func TestRootProxiedAfterNotice(t *testing.T) {
 		resp.Body.Close()
 		return resp
 	}
-	if resp := req(""); resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != settingsPath || seenPath != "" {
+	if resp := req(""); resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != dashboardPath || seenPath != "" {
 		t.Fatalf("without the notice: %d %s, workspace saw %q", resp.StatusCode, resp.Header.Get("Location"), seenPath)
 	}
 	if resp := req(noticeCookie + "=" + noticeVersion); resp.StatusCode != http.StatusOK || seenPath != "/" {

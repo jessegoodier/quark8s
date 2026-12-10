@@ -168,6 +168,10 @@ func main() {
 		a, err := prov.Actor(ctx, ref)
 		return a.GetActorTemplate().GetName(), err
 	}
+	g.upgrader = prov
+	if g.changes, err = loadChangelog(prov.templateDir); err != nil { // dashboard.go: versions without notes
+		slog.Error("changelog", "err", err)
+	}
 	if g.personas, err = loadPersonas(prov.templateDir, envDefaultPersona()); err != nil {
 		slog.Error("personas", "err", err)
 		os.Exit(2)
@@ -182,6 +186,7 @@ func main() {
 		os.Exit(2)
 	}
 	g.admins = parseAdminGroups(env("ADMIN_GROUPS", defaultAdminGroups))
+	g.multi = parseAdminGroups(env("MULTI_WORKSPACE_GROUPS", defaultMultiWorkspaceGroups))
 	if v := os.Getenv("PROMETHEUS_URL"); v != "" {
 		prom, err := newPromClient(v)
 		if err != nil {
