@@ -360,9 +360,12 @@ def selftest() -> int:
     """Pure checks (CI runs them)."""
     template = read_env(TEMPLATE.read_text())
     assert set(template) == {s.key for s in SETTINGS}, set(template) ^ {s.key for s in SETTINGS}
-    assert not any(template.values()), "the template holds placeholders only"
-
     by_key = {s.key: s for s in SETTINGS}
+    for key, value in template.items():
+        if value:
+            issue = problem(by_key[key], value)
+            assert issue is None, f"Invalid .env-template value for {key}: {issue}"
+
     good = {
         "QUARK8S_EMAIL": ["a@b.co", "1+me@users.noreply.github.com"],
         "QUARK8S_GROUPS": ["quark8s_users", "a,b"],
