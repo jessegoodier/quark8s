@@ -54,6 +54,7 @@ ATESPACE = "u-jesse"  # must match metadata.atespace in the template-<persona>.y
 PERSONA = "bedrock-users"  # u-jesse's persona (up/down)
 ACTOR = "workspace"
 PERSONA_OF = re.compile(r"^workspace-([a-z0-9-]+)-v\d+$")  # template metadata.name
+KIRO_CRED_URI = "ate-secret://github.quark8s.internal/kiro/api-key"
 
 
 def template_text(persona: str) -> str:
@@ -65,13 +66,26 @@ def template_name(text: str) -> str:
     return re.search(r"^  name: (\S+)$", text, re.MULTILINE)[1]
 
 
-def egress_manifest(persona: str) -> str:
-    """egress-policy.yaml plus the rules of egress-policy-<persona>.yaml, if any (as workspace-gateway does)."""
-    base = (WS / "egress-policy.yaml").read_text()
+def egress_manifest(persona: str, *, kiro_api_key: bool = False) -> str:
+    """egress-policy.yaml plus the rules of egress-policy-<persona>.yaml, if any (as workspace-gateway does).
+    egress-rules-kiro-api-key.yaml is appended only when kiro_api_key is true (preserved from an existing policy)."""
+    manifest = (WS / "egress-policy.yaml").read_text()
     extra = WS / f"egress-policy-{persona}.yaml"
-    if not extra.exists():
-        return base
-    return base.rstrip("\n") + "\n" + extra.read_text().split("\nrules:\n", 1)[1]
+    if extra.exists():
+        manifest = manifest.rstrip("\n") + "\n" + extra.read_text().split("\nrules:\n", 1)[1]
+    if kiro_api_key:
+        kiro = WS / "egress-rules-kiro-api-key.yaml"
+        manifest = manifest.rstrip("\n") + "\n" + kiro.read_text().split("\nrules:\n", 1)[1]
+    return manifest
+
+
+def has_kiro_api_key_rule(policy: dict) -> bool:
+    """Whether an existing EgressPolicy (from `kubectl ate get egress-policy -o json`) carries the Kiro key rule."""
+    return any(
+        h.get("credentialUri") == KIRO_CRED_URI
+        for r in policy.get("rules", [])
+        for h in r.get("https", {}).get("effects", {}).get("replaceHeaders", [])
+    )
 
 
 TEMPLATE = template_name(template_text(PERSONA))
@@ -159,11 +173,10 @@ def with_metadata(manifest: str, meta: dict) -> str:
 
 def apply_egress_policy(kate: list[str], persona: str, ns: str = ATESPACE, actor: str = ACTOR) -> None:
     """Create the policy, or replace an existing one (applies live to new connections)."""
-    manifest = egress_manifest(persona)
     args = ["egress-policy", actor, "-a", ns, "-f", "-"]
     r = subprocess.run(
         [*kate, "create", *args],
-        input=manifest,
+        input=egress_manifest(persona),
         capture_output=True,
         text=True,
         check=False,
@@ -174,8 +187,9 @@ def apply_egress_policy(kate: list[str], persona: str, ns: str = ATESPACE, actor
         return
     if "already exists" not in out.lower():
         raise SystemExit(f"creating egress policy failed: {out}")
-    meta = get_json(kate, "egress-policy", actor, ns=ns)["metadata"]
-    sh([*kate, "update", *args], stdin=with_metadata(manifest, meta))
+    existing = get_json(kate, "egress-policy", actor, ns=ns)
+    manifest = egress_manifest(persona, kiro_api_key=has_kiro_api_key_rule(existing))
+    sh([*kate, "update", *args], stdin=with_metadata(manifest, existing["metadata"]))
     console.print(f"updated {persona} egress policy for {ns}/{actor}")
 
 
@@ -537,6 +551,12 @@ def main() -> int:
     )
     assert "bedrock-proxy" in egress_manifest("bedrock-users")
     assert "bedrock-proxy" not in egress_manifest("base").split("\nrules:\n", 1)[1]
+    assert KIRO_CRED_URI not in egress_manifest("base")
+    assert KIRO_CRED_URI in egress_manifest("base", kiro_api_key=True)
+    assert has_kiro_api_key_rule(
+        {"rules": [{"https": {"effects": {"replaceHeaders": [{"credentialUri": KIRO_CRED_URI}]}}}]}
+    )
+    assert not has_kiro_api_key_rule({"rules": []})
     assert PERSONA_OF.match("workspace-bedrock-users-v3")[1] == "bedrock-users"
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument(

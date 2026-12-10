@@ -26,7 +26,16 @@ const (
 	// The user's Bob API key (workspace-gateway bob.go), api.us-east.bob.ibm.com, policy prefix "apikey ".
 	// Served here, not by a provider of its own, so atenet-egress keeps a single --credential-provider.
 	uriBob = "ate-secret://" + providerName + "/bob/api-key"
+	// The user's Kiro API key (workspace-gateway kiro.go), Kiro's hosts in k8s/workspaces/egress-rules-kiro-api-key.yaml,
+	// policy prefix "Bearer ". Only users who saved one have that rule.
+	uriKiro = "ate-secret://" + providerName + "/kiro/api-key"
 )
+
+// apiKeyURIs are the per-user API keys served, by URI: returned as saved, the policy adds the prefix.
+var apiKeyURIs = map[string]apiKeyKind{
+	uriBob:  bobAPIKey,
+	uriKiro: kiroAPIKey,
+}
 
 // actorTrustDomain is Substrate's resources.ActorSPIFFETrustDomain: spiffe://substrate-actor.local/actor/<atespace>/<name>.
 const actorTrustDomain = "substrate-actor.local"
@@ -34,11 +43,11 @@ const actorTrustDomain = "substrate-actor.local"
 type server struct {
 	credprovider.UnimplementedCredentialProviderServer
 	tokens accessTokens
-	bob    bobKeys
+	keys   apiKeys
 }
 
-type bobKeys interface {
-	BobKey(ctx context.Context, user string) (string, error) // errNoBobKey: none saved
+type apiKeys interface {
+	APIKey(ctx context.Context, user string, kind apiKeyKind) (string, error) // errNoAPIKey: none saved
 }
 
 type accessTokens interface {
@@ -69,18 +78,17 @@ func (s *server) FetchSecret(ctx context.Context, req *credprovider.FetchSecretR
 		return nil, status.Error(codes.PermissionDenied, err.Error())
 	}
 	uri := req.GetUri()
-	if uri != uriGitBasic && uri != uriAPI && uri != uriBob {
+	var tok string
+	if kind, ok := apiKeyURIs[uri]; ok {
+		tok, err = s.keys.APIKey(ctx, user, kind)
+	} else if uri == uriGitBasic || uri == uriAPI {
+		tok, err = s.tokens.Access(ctx, user)
+	} else {
 		slog.Warn("fetch denied: unknown uri", "user", user, "uri", uri)
 		return nil, status.Error(codes.NotFound, "unknown credential URI")
 	}
-	var tok string
-	if uri == uriBob {
-		tok, err = s.bob.BobKey(ctx, user)
-	} else {
-		tok, err = s.tokens.Access(ctx, user)
-	}
 	switch {
-	case errors.Is(err, errNotConnected), errors.Is(err, errReauth), errors.Is(err, errNoBobKey):
+	case errors.Is(err, errNotConnected), errors.Is(err, errReauth), errors.Is(err, errNoAPIKey):
 		slog.Info("fetch denied", "user", user, "uri", uri, "reason", err.Error())
 		return nil, status.Error(codes.NotFound, err.Error()) // egress answers 403
 	case err != nil:

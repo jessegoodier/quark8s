@@ -56,21 +56,23 @@ func TestFirstVisitNotice(t *testing.T) {
 	}
 }
 
-// memBobKeys stands in for bob_ct on USER#.
-type memBobKeys struct {
+// memAPIKeys stands in for <attr>_ct on USER# (apikeys.go).
+type memAPIKeys struct {
 	keys map[string]string
 	err  error
 }
 
-func (m *memBobKeys) SaveBobKey(_ context.Context, user, key string) error {
+func (m *memAPIKeys) SaveKey(_ context.Context, user, key string) error {
 	if m.err == nil {
 		m.keys[user] = key
 	}
 	return m.err
 }
 
-func (m *memBobKeys) DeleteBobKey(_ context.Context, user string) error {
-	delete(m.keys, user)
+func (m *memAPIKeys) DeleteKey(_ context.Context, user string) error {
+	if m.err == nil {
+		delete(m.keys, user)
+	}
 	return m.err
 }
 
@@ -97,7 +99,7 @@ func TestBobKeyForm(t *testing.T) {
 	if w := bobForm(g, email, origin, url.Values{"key": {key}}); w.Code != http.StatusForbidden {
 		t.Fatalf("endpoint without a key store: %d", w.Code)
 	}
-	st := &memBobKeys{keys: map[string]string{}}
+	st := &memAPIKeys{keys: map[string]string{}}
 	g.bob = st
 	if w := onboardReq(g, http.MethodGet, "/quark8s/settings", email, ""); !strings.Contains(w.Body.String(), "Bob API key") {
 		t.Fatalf("no form: %s", w.Body)
@@ -151,17 +153,29 @@ func (d *recDDB) UpdateItem(_ context.Context, in *dynamodb.UpdateItemInput, _ .
 	return &dynamodb.UpdateItemOutput{}, nil
 }
 
-func TestAWSBobKeysSeal(t *testing.T) {
-	k, d := &recKMS{}, &recDDB{}
-	st := &awsBobKeys{ddb: d, kms: k, table: "users", keyID: "alias/k"}
-	if err := st.SaveBobKey(context.Background(), "jane-doe", "secret-key-123456"); err != nil {
-		t.Fatal(err)
-	}
-	if c := k.in.EncryptionContext; c["purpose"] != bobKeyPurpose || c["user"] != "jane-doe" || string(k.in.Plaintext) != "secret-key-123456" {
-		t.Fatalf("encrypt %+v", k.in)
-	}
-	ct, _ := d.in.ExpressionAttributeValues[":ct"].(*types.AttributeValueMemberB)
-	if ct == nil || string(ct.Value) != "ct" || *d.in.ConditionExpression != "attribute_exists(email)" {
-		t.Fatalf("update %+v", d.in)
+// Each kind of key is sealed with its own purpose and lands in its own attributes.
+func TestAWSAPIKeysSeal(t *testing.T) {
+	for _, tc := range []struct {
+		kind                  apiKeyKind
+		purpose, set, removed string
+	}{
+		{bobAPIKey, "bob-api-key", "SET bob_ct = :ct, bob_updated = :now", "SET bob_updated = :now REMOVE bob_ct"},
+		{kiroAPIKey, "kiro-api-key", "SET kiro_ct = :ct, kiro_updated = :now", "SET kiro_updated = :now REMOVE kiro_ct"},
+	} {
+		k, d := &recKMS{}, &recDDB{}
+		st := &awsAPIKeys{kind: tc.kind, ddb: d, kms: k, table: "users", keyID: "alias/k"}
+		if err := st.SaveKey(context.Background(), "jane-doe", "secret-key-123456"); err != nil {
+			t.Fatal(err)
+		}
+		if c := k.in.EncryptionContext; c["purpose"] != tc.purpose || c["user"] != "jane-doe" || string(k.in.Plaintext) != "secret-key-123456" {
+			t.Fatalf("encrypt %+v", k.in)
+		}
+		ct, _ := d.in.ExpressionAttributeValues[":ct"].(*types.AttributeValueMemberB)
+		if ct == nil || string(ct.Value) != "ct" || *d.in.ConditionExpression != "attribute_exists(email)" || *d.in.UpdateExpression != tc.set {
+			t.Fatalf("update %+v", d.in)
+		}
+		if err := st.DeleteKey(context.Background(), "jane-doe"); err != nil || *d.in.UpdateExpression != tc.removed {
+			t.Fatalf("delete %v %q", err, *d.in.UpdateExpression)
+		}
 	}
 }

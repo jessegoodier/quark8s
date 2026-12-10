@@ -35,6 +35,7 @@ const settingsSide = `
 <a href="/quark8s/settings#github"><span class="step">2</span>GitHub{{if .GitHubLogin}}<span class="done" role="img" aria-label="done">✓</span>{{end}}</a>
 <a href="/quark8s/settings#git"><span class="step">3</span>Git identity{{if .GitSaved}}<span class="done" role="img" aria-label="done">✓</span>{{end}}</a>
 {{if .Bob}}<a href="/quark8s/settings#bob"><span class="step">4</span>Bob{{if not .BobKeySaved.IsZero}}<span class="done" role="img" aria-label="done">✓</span>{{end}}</a>{{end}}
+{{if .Kiro}}<a href="/quark8s/settings#kiro"><span class="step">5</span>Kiro{{if not .KiroKeySaved.IsZero}}<span class="done" role="img" aria-label="done">✓</span>{{end}}</a>{{end}}
 {{if and .Idle (eq .Status "ready")}}<a href="/quark8s/settings#idle">Idle pause</a>{{end}}
 {{if .Advanced}}<h3>Advanced settings</h3>
 {{if .SSHNav}}<a href="/quark8s/settings/advanced#ssh">SSH</a>{{end}}
@@ -150,6 +151,30 @@ It is not shown again.</p>
 </section>
 {{end}}
 
+{{if .Kiro}}
+<section id="kiro">
+<h2><span class="step">5</span>Kiro API key{{if not .KiroKeySaved.IsZero}}<span class="done" role="img" aria-label="done">✓</span>{{end}}<span class="tag">Optional</span></h2>
+<p class="desc">If your workspace includes Kiro, save an API key and <code>kiro-cli</code> (and Kiro in Quark) signs in with it,
+no <code>kiro-cli login</code> needed. Create a key in the Kiro web portal
+(<a href="https://app.kiro.dev" target="_blank" rel="noopener noreferrer" aria-label="app.kiro.dev (opens in a new tab)">app.kiro.dev&nbsp;↗</a>, API Keys).
+Keys need Kiro Pro or higher; on a subscription your company manages, its Kiro admin turns them on. Use is billed to
+your Kiro subscription. The key is stored encrypted and never enters your workspace: egress adds it to Kiro's requests.
+It is not shown again. If you already signed in with <code>kiro-cli login</code>, that sign-in wins; run
+<code>kiro-cli logout</code> to use the key.</p>
+{{if eq .Status "ready"}}
+<div class="box">
+{{if not .KiroKeySaved.IsZero}}<p class="row"><span class="pill ready">Saved</span> <span class="muted">{{.KiroKeySaved.UTC.Format "2006-01-02 15:04 UTC"}}</span></p>{{end}}
+<form method="post" action="/quark8s/kiro#kiro">
+<div class="field"><label for="kirokey">API key</label><input id="kirokey" name="key" type="password" required maxlength="512" autocomplete="off" placeholder="ksk_…"></div>
+<button class="btn primary">{{if .KiroKeySaved.IsZero}}Save{{else}}Replace{{end}}</button></form>
+</div>
+{{if not .KiroKeySaved.IsZero}}<div class="box danger-zone row"><span><b>Remove key</b><br><span class="muted small">kiro-cli goes back to asking you to sign in with kiro-cli login.</span></span>
+<form method="post" action="/quark8s/kiro#kiro" style="margin-left:auto"><input type="hidden" name="remove" value="1">
+<button class="btn danger">Remove key</button></form></div>{{end}}
+{{else}}<div class="box muted">Available once your workspace is ready.</div>{{end}}
+</section>
+{{end}}
+
 {{if and .Idle (eq .Status "ready")}}
 <section id="idle">
 <h2>Idle pause</h2>
@@ -240,7 +265,7 @@ Automatically pull public SSH keys from my connected GitHub account{{if .GitHubL
 <section id="new-workspace">
 <h2>New workspace</h2>
 <p class="desc">Extra workspaces beside your main one, e.g. one per persona to test its environment. Each shares your
-Bedrock quota, GitHub connection, Bob key, SSH keys, git identity and idle pause; its files are its own. Names are
+Bedrock quota, GitHub connection, Bob and Kiro keys, SSH keys, git identity and idle pause; its files are its own. Names are
 unique across everyone, as they become hostnames.</p>
 {{if .Status}}<div class="box">
 <form method="post" action="/quark8s/workspaces#new-workspace">
@@ -292,6 +317,8 @@ type onboardView struct {
 	GitSaved                          bool
 	Bob                               bool           // per-user Bob API keys are on (bob.go)
 	BobKeySaved                       time.Time      // zero: no key saved
+	Kiro                              bool           // per-user Kiro API keys are on (kiro.go)
+	KiroKeySaved                      time.Time      // zero: no key saved
 	Personas                          []string       // what this user may pick (admins, when there is more than one); else none
 	DesktopLink                       string         // one-time pairing link for the Quark apps
 	DesktopQR                         template.HTML  // DesktopLink as a QR code, for the phone app
@@ -426,6 +453,8 @@ func (g *gateway) onboard(w http.ResponseWriter, r *http.Request, email string) 
 		g.saveGitIdentity(w, r, email)
 	case r.URL.Path == "/quark8s/bob" && r.Method == http.MethodPost && sameOrigin(r) && g.bob != nil:
 		g.saveBobKey(w, r, email)
+	case r.URL.Path == "/quark8s/kiro" && r.Method == http.MethodPost && sameOrigin(r) && g.kiro != nil:
+		g.saveKiroKey(w, r, email)
 	case r.URL.Path == "/quark8s/idle" && r.Method == http.MethodPost && sameOrigin(r) && g.idle != nil:
 		g.saveIdleTimeout(w, r, email)
 	case r.URL.Path == "/quark8s/ssh-keys" && r.Method == http.MethodPost && sameOrigin(r) && g.sshOn():
@@ -493,7 +522,7 @@ func (g *gateway) renderView(w http.ResponseWriter, email string, ws *workspace,
 	if ws != nil {
 		v.Status, v.Ref, v.Detail = ws.Status, ws.Ref.atespace+"/"+ws.Ref.name, ws.Detail
 		v.GitName, v.GitEmail, v.GitSaved = gitIdentity(ws, email)
-		v.BobKeySaved, v.GitHubLogin = ws.BobKeySaved, githubLogin(ws)
+		v.BobKeySaved, v.KiroKeySaved, v.GitHubLogin = ws.BobKeySaved, ws.KiroKeySaved, githubLogin(ws)
 		v.SSHGitHubPull, v.SSHKeysCount, v.SSHKeysSyncAt, v.SSHKeysPending = ws.SSHGitHubPull, ws.SSHKeysCount, ws.SSHKeysSyncAt, ws.SSHKeysPending
 		v.SSHManualFPs, v.SSHGitHubFPs = strings.Join(ws.SSHManualFPs, ", "), strings.Join(ws.SSHGitHubFPs, ", ")
 		if v.SSHShown && ws.Status == statusReady {
@@ -535,7 +564,7 @@ func (g *gateway) renderView(w http.ResponseWriter, email string, ws *workspace,
 	if sr.advancedPage {
 		v.PersonaRules, v.DefaultPersona = g.teams.rules(), g.personas.def
 	}
-	v.Bob = g.bob != nil
+	v.Bob, v.Kiro = g.bob != nil, g.kiro != nil
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	t := onboardPage
@@ -596,7 +625,7 @@ func (g *gateway) provision(email string, ws *workspace) {
 	ctx, cancel := context.WithTimeout(context.Background(), provisionTimeout)
 	defer cancel()
 	e := requestLog{User: ws.User, Email: email, Action: "create", Result: statusReady, Ref: ws.Ref}
-	err := g.prov.Provision(ctx, ws.Ref, ws.Persona)
+	err := g.prov.Provision(ctx, ws.Ref, ws.Persona, ownerEgress(ws))
 	if err != nil {
 		slog.Error("provision", "user", ws.User, "err", err)
 		e.Result, e.Detail = statusFailed, err.Error()

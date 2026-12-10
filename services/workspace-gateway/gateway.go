@@ -30,7 +30,8 @@ type gateway struct {
 	github       *githubConnect  // nil: GitHub onboarding is disabled
 	admin        *adminSource    // nil: no /quark8s/admin
 	resources    *resourceSource // nil: no Prometheus, /quark8s/admin/resources says so
-	bob          bobKeyStore     // nil: no Bob API key form (bob.go)
+	bob          apiKeyStore     // nil: no Bob API key form (bob.go)
+	kiro         apiKeyStore     // nil: no Kiro API key form (kiro.go)
 	sshMode      sshMode         // SSH_ACCESS (ssh_policy.go); "" is disabled
 	sshHost      string          // what SSH clients connect to, for the settings page
 	sshPort      string

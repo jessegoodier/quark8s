@@ -1,0 +1,65 @@
+#!/bin/bash
+# kiro-cli wrapper (agents image): signs kiro-cli in with the user's saved Kiro API key, which never enters the workspace.
+# The real binary is /usr/local/libexec/kiro-cli/kiro-cli (Containerfile).
+#
+# A user saves the key on /quark8s/settings. The gateway then adds egress rules for their workspaces
+# (k8s/workspaces/egress-rules-kiro-api-key.yaml) that replace `Authorization: Bearer <anything>` on Kiro's hosts with
+# the real key. kiro-cli sends that header when KIRO_API_KEY is set, so this wrapper sets KIRO_API_KEY=ksk_placeholder,
+# but only when egress puts a working key in. Without the rules the placeholder would reach Kiro, which answers
+# "Invalid token", and `kiro-cli login` refuses to run while KIRO_API_KEY is set. Quark runs kiro-cli from PATH, so
+# it gets the same treatment.
+#
+# Whether a working key is put in is one request: Kiro's GetProfile with the placeholder answers 200 only then (400
+# "Invalid token" without the rules, 403 from egress if the key was just removed). us-east-1 first, then eu-central-1,
+# where a profile may live too. The answer is cached for a minute in ~/.cache/quark8s/kiro-api-key; network trouble
+# counts as no key.
+#
+# Left alone (no KIRO_API_KEY from here): a KIRO_API_KEY you set yourself (even empty), and commands that need no
+# sign-in or must run without it (login, logout, settings, help, ...). A `kiro-cli login` sign-in still wins over the
+# key, as in kiro-cli itself: run `kiro-cli logout` to use the key.
+set -uo pipefail
+
+real=${KIRO_WRAPPER_REAL:-/usr/local/libexec/kiro-cli/kiro-cli}
+placeholder=ksk_placeholder
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/quark8s/kiro-api-key
+ttl=60
+
+# needs_sign_in: whether the command may use the key. Anything not listed here may (chat, acp, whoami, agent, mcp, ...).
+needs_sign_in() {
+  case "${1-}" in
+    login | logout | settings | help | update | issue | diagnostic | integrations | -h | --help | -V | --version) return 1 ;;
+  esac
+  return 0
+}
+
+probe() { # $1: region; prints the HTTP status, 000 on network trouble
+  curl -sS -o /dev/null -w '%{http_code}' --max-time 5 -X POST "https://management.$1.kiro.dev/" \
+    -H 'content-type: application/x-amz-json-1.0' -H 'x-amz-target: AmazonCodeWhispererService.GetProfile' \
+    -H 'tokentype: API_KEY' -H "authorization: Bearer $placeholder" --data '{}' 2>/dev/null || true
+}
+
+key_injected() {
+  local now at answer region dir tmp
+  now=$(date +%s)
+  if read -r at answer 2>/dev/null <"$cache" && [[ $at =~ ^[0-9]+$ ]] && ((now - at >= 0 && now - at < ttl)); then
+    [ "$answer" = yes ]
+    return
+  fi
+  answer=no
+  for region in us-east-1 eu-central-1; do
+    if [ "$(probe "$region")" = 200 ]; then
+      answer=yes
+      break
+    fi
+  done
+  dir=$(dirname "$cache")
+  if mkdir -p "$dir" 2>/dev/null && tmp=$(mktemp "$dir/.kiro-api-key.XXXXXX" 2>/dev/null); then
+    printf '%s %s\n' "$now" "$answer" >"$tmp" 2>/dev/null && mv -f "$tmp" "$cache" 2>/dev/null || rm -f "$tmp"
+  fi
+  [ "$answer" = yes ]
+}
+
+if [ -z "${KIRO_API_KEY+set}" ] && needs_sign_in "$@" && key_injected; then
+  export KIRO_API_KEY=$placeholder
+fi
+exec "$real" "$@"

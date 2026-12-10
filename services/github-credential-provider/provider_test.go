@@ -61,17 +61,18 @@ func (f fakeTokens) Access(_ context.Context, user string) (string, error) {
 	return "", errNotConnected
 }
 
-type fakeBob map[string]string
+// fakeKeys holds API keys by "<attr>#<user>".
+type fakeKeys map[string]string
 
-func (f fakeBob) BobKey(_ context.Context, user string) (string, error) {
-	if k, ok := f[user]; ok {
+func (f fakeKeys) APIKey(_ context.Context, user string, kind apiKeyKind) (string, error) {
+	if k, ok := f[kind.attr+"#"+user]; ok {
 		return k, nil
 	}
-	return "", errNoBobKey
+	return "", errNoAPIKey
 }
 
 func TestFetchSecret(t *testing.T) {
-	s := &server{tokens: fakeTokens{"jesse": "ghu_jesse", "other": "ghu_other"}, bob: fakeBob{"jesse": "bob_jesse"}}
+	s := &server{tokens: fakeTokens{"jesse": "ghu_jesse", "other": "ghu_other"}, keys: fakeKeys{"bob#jesse": "bob_jesse", "kiro#jesse": "ksk_jesse", "kiro#other": "ksk_other"}}
 	fetch := func(actor, uri string) (string, codes.Code) {
 		r, err := s.FetchSecret(context.Background(), &credprovider.FetchSecretRequest{Uri: uri, ActorSpiffeId: actor})
 		return string(r.GetOpaqueBytes()), status.Code(err)
@@ -88,12 +89,18 @@ func TestFetchSecret(t *testing.T) {
 	if got, c := fetch(jesse, uriBob); c != codes.OK || got != "bob_jesse" {
 		t.Errorf("bob: %q %v", got, c)
 	}
+	if got, c := fetch(jesse, uriKiro); c != codes.OK || got != "ksk_jesse" {
+		t.Errorf("kiro: %q %v", got, c)
+	}
 	cases := []struct {
 		actor, uri string
 		want       codes.Code
 	}{
 		{"spiffe://substrate-actor.local/actor/u-other/workspace", uriBob, codes.NotFound},
 		{"spiffe://substrate-actor.local/actor/team-x/workspace", uriBob, codes.PermissionDenied},
+		{"spiffe://substrate-actor.local/actor/u-nobody/workspace", uriKiro, codes.NotFound},
+		{"spiffe://substrate-actor.local/actor/team-x/workspace", uriKiro, codes.PermissionDenied},
+		{jesse, "ate-secret://" + providerName + "/kiro/other", codes.NotFound},
 		{"spiffe://cluster.local/ns/agent-system/sa/workspace-gateway", uriAPI, codes.PermissionDenied},
 		{"spiffe://substrate-actor.local/actor/team-x/workspace", uriAPI, codes.PermissionDenied},
 		{"spiffe://substrate-actor.local/actor/u-nobody/workspace", uriAPI, codes.NotFound},
@@ -327,31 +334,46 @@ func TestReconnectWinsOverRefresh(t *testing.T) {
 	}
 }
 
-func TestBobKeyStore(t *testing.T) {
+func TestAPIKeyStore(t *testing.T) {
 	k := newFakeKMS()
 	ctx := context.Background()
-	enc := func(purpose, user string) []byte {
-		out, _ := k.Encrypt(ctx, &kms.EncryptInput{Plaintext: []byte("bob_secret"),
+	enc := func(purpose, user, plain string) []byte {
+		out, _ := k.Encrypt(ctx, &kms.EncryptInput{Plaintext: []byte(plain),
 			EncryptionContext: map[string]string{"purpose": purpose, "user": user}})
 		return out.CiphertextBlob
 	}
+	b := func(v []byte) types.AttributeValue { return &types.AttributeValueMemberB{Value: v} }
 	ddb := &itemDDB{items: map[string]map[string]types.AttributeValue{
-		"USER#jesse":   {"bob_ct": &types.AttributeValueMemberB{Value: enc(bobKeyPurpose, "jesse")}},
-		"USER#mallory": {"bob_ct": &types.AttributeValueMemberB{Value: enc(bobKeyPurpose, "jesse")}}, // copied blob
-		"USER#gh":      {"bob_ct": &types.AttributeValueMemberB{Value: enc(tokenPurpose, "gh")}},     // wrong purpose
-		"USER#none":    {},
+		"USER#jesse": {"bob_ct": b(enc("bob-api-key", "jesse", "bob_secret")), "kiro_ct": b(enc("kiro-api-key", "jesse", "ksk_secret"))},
+		"USER#mallory": {"bob_ct": b(enc("bob-api-key", "jesse", "bob_secret")), // copied blob
+			"kiro_ct": b(enc("kiro-api-key", "jesse", "ksk_secret"))},
+		"USER#gh":    {"bob_ct": b(enc(tokenPurpose, "gh", "x")), "kiro_ct": b(enc(tokenPurpose, "gh", "x"))}, // wrong purpose
+		"USER#swap":  {"kiro_ct": b(enc("bob-api-key", "swap", "bob_secret"))},                                // Bob key as Kiro's
+		"USER#onlyb": {"bob_ct": b(enc("bob-api-key", "onlyb", "bob_secret"))},
+		"USER#none":  {},
 	}}
-	st := &awsStore{ddb: ddb, table: "users", seal: &sealer{kms: k, keyID: "k"}, plain: map[string]cachedPair{}, bob: map[string]cachedPair{}}
-	if got, err := st.BobKey(ctx, "jesse"); err != nil || got != "bob_secret" {
-		t.Fatalf("jesse: %q %v", got, err)
-	}
-	if _, err := st.BobKey(ctx, "none"); !errors.Is(err, errNoBobKey) {
-		t.Fatalf("none: %v", err)
-	}
-	for _, u := range []string{"mallory", "gh"} {
-		if got, err := st.BobKey(ctx, u); err == nil {
-			t.Errorf("%s: decrypted %q", u, got)
+	st := &awsStore{ddb: ddb, table: "users", seal: &sealer{kms: k, keyID: "k"}, plain: map[string]cachedPair{}, keys: map[string]cachedPair{}}
+	for _, kind := range []apiKeyKind{bobAPIKey, kiroAPIKey} {
+		want := map[apiKeyKind]string{bobAPIKey: "bob_secret", kiroAPIKey: "ksk_secret"}[kind]
+		for range 2 { // the second read comes from the cache
+			if got, err := st.APIKey(ctx, "jesse", kind); err != nil || got != want {
+				t.Fatalf("jesse %s: %q %v", kind.attr, got, err)
+			}
 		}
+		if _, err := st.APIKey(ctx, "none", kind); !errors.Is(err, errNoAPIKey) {
+			t.Fatalf("none %s: %v", kind.attr, err)
+		}
+		for _, u := range []string{"mallory", "gh"} {
+			if got, err := st.APIKey(ctx, u, kind); err == nil {
+				t.Errorf("%s %s: decrypted %q", u, kind.attr, got)
+			}
+		}
+	}
+	if got, err := st.APIKey(ctx, "swap", kiroAPIKey); err == nil {
+		t.Errorf("Bob key served as Kiro's: %q", got)
+	}
+	if _, err := st.APIKey(ctx, "onlyb", kiroAPIKey); !errors.Is(err, errNoAPIKey) {
+		t.Errorf("Bob key only: %v", err)
 	}
 }
 

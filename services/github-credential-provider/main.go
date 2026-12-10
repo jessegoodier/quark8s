@@ -153,14 +153,14 @@ func main() {
 	}
 	owner := make([]byte, 8)
 	_, _ = rand.Read(owner)
-	st := &awsStore{ddb: dynamodb.NewFromConfig(cfg), table: mustEnv("USERS_TABLE"), plain: map[string]cachedPair{}, bob: map[string]cachedPair{},
+	st := &awsStore{ddb: dynamodb.NewFromConfig(cfg), table: mustEnv("USERS_TABLE"), plain: map[string]cachedPair{}, keys: map[string]cachedPair{},
 		seal: &sealer{kms: kms.NewFromConfig(cfg), keyID: mustEnv("KMS_KEY_ID")}}
 	gh := &githubOAuth{tokenURL: env("GITHUB_TOKEN_URL", "https://github.com/login/oauth/access_token"),
 		clientID: app.ClientID, clientSecret: app.ClientSecret, client: &http.Client{Timeout: 20 * time.Second}}
 
 	tok := newTokens(st, gh, hex.EncodeToString(owner))
 	srv := grpc.NewServer(grpc.Creds(credentials.NewTLS(tlsCfg)))
-	credprovider.RegisterCredentialProviderServer(srv, &server{tokens: tok, bob: st})
+	credprovider.RegisterCredentialProviderServer(srv, &server{tokens: tok, keys: st})
 	lis, err := net.Listen("tcp", env("LISTEN_ADDR", ":50051"))
 	if err != nil {
 		slog.Error("listen", "err", err)

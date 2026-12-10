@@ -131,7 +131,7 @@ sequenceDiagram
 Every model goes through a tagged application inference profile; see [AGENTS.md](../AGENTS.md) for adding one.
 Prompt logs go to S3. The gateway's idle controller reads the realtime table to tell whether agents are busy.
 
-## GitHub and Bob credentials
+## GitHub, Bob and Kiro credentials
 
 git, `gh` and Bob send placeholder credentials. The egress gateway MITMs `github.com`, `api.github.com` and
 `api.us-east.bob.ibm.com` (`k8s/workspaces/egress-policy.yaml`) and asks the credential provider for the real header.
@@ -153,7 +153,16 @@ sequenceDiagram
 ```
 
 Users connect GitHub at `/quark8s/github/connect` (callback `/github/callback`, the URL registered on the GitHub
-App) and save a Bob key on `/quark8s/settings`. All other egress is TLS passthrough by SNI, with private, link-local
+App) and save a Bob key on `/quark8s/settings`.
+
+Kiro API keys, saved on the same page, work the same way with one difference: the egress gateway replaces a header
+whatever it holds, and many users sign in with `kiro-cli login` instead. So the Kiro rule
+(`k8s/workspaces/egress-rules-kiro-api-key.yaml`) is only in the egress policy of a user who saved a key. The gateway
+adds it to each of their workspaces when the key is saved or a workspace is created, and takes it out when the key is
+removed. In the workspace, the `kiro-cli` wrapper sends `KIRO_API_KEY=ksk_placeholder` only when a probe shows the key
+is put in, so kiro-cli's own sign-in is untouched otherwise.
+
+All other egress is TLS passthrough by SNI, with private, link-local
 and cluster ranges blocked by the atenet-egress NetworkPolicy (`k8s/platform/egress`).
 
 ## Native apps

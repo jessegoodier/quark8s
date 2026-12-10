@@ -17,6 +17,7 @@ actor: git (extraHeader Authorization: Basic placeholder) / gh (GH_TOKEN=placeho
 | `user-token/git-basic` (github.com) | `Basic ` | `base64("x-access-token:" + ghu_…)` |
 | `user-token/api` (api.github.com) | `token ` | `ghu_…` |
 | `bob/api-key` (api.us-east.bob.ibm.com) | `apikey ` | the user's Bob API key (`bob_ct`, saved by workspace-gateway's `/quark8s/bob`; same KMS key, context `purpose: bob-api-key`; decrypt only) |
+| `kiro/api-key` (Kiro's hosts, `k8s/workspaces/egress-rules-kiro-api-key.yaml`) | `Bearer ` | the user's Kiro API key (`kiro_ct`, saved by workspace-gateway's `/quark8s/kiro`; context `purpose: kiro-api-key`; decrypt only). Only users who saved one have the rule. |
 
 * **Caller.** TLS 1.3, servicedns serving cert (SAN `github-credential-provider.agent-system.svc`, which
   atenet-egress checks against the address in `--credential-provider`), client cert required, chained to the
@@ -24,7 +25,7 @@ actor: git (extraHeader Authorization: Basic placeholder) / gh (GH_TOKEN=placeho
   admits only atenet-egress pods.
 * **User.** Only from the actor SPIFFE ID the gateway verified: `spiffe://substrate-actor.local/actor/u-<id>/<name>`
   → `<id>` (same rule as bedrock-finops-proxy). URIs never name a user. Other atespaces → `PermissionDenied`;
-  unknown URI, user not connected, or reauthorization needed → `NotFound`. atenet-egress answers 403 for both.
+  unknown URI, user not connected, reauthorization needed, or no saved API key → `NotFound`. atenet-egress answers 403 for both.
   Store/KMS/GitHub trouble → `Unavailable` (503, retryable).
 * **Storage.** Users table item `USER#<id>`, written first by workspace-gateway's `/github/callback`; attributes
   in `store.go`. `github_ct` is KMS `Encrypt` of `{"access_token","refresh_token"}` with the dedicated key

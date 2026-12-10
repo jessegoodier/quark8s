@@ -11,6 +11,7 @@ A persona is a kind of workspace: which image it runs, so which tools it has, an
 
 Sign in from the workspace with `claude auth login` and `codex login --device-auth`. Extended workspaces also support
 `kiro-cli login` and `/login` inside `pi`. Run `bob` to review its terms, and save its API key on the settings page.
+Instead of `kiro-cli login`, users with Kiro Pro or higher can save a Kiro API key on the settings page.
 Claude Code uses the platform's Bedrock credentials for `bedrock-users`.
 
 ## How someone gets a persona

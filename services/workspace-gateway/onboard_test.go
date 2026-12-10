@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -24,6 +25,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 // memRegistry is the in-memory registry for handler tests.
@@ -250,6 +252,9 @@ type fakeProv struct {
 	provDone  chan struct{}
 	provision []actorRef
 	personas  []string
+	provOpts  []egressOptions // Provision's, in order
+	egress    []string        // EgressPolicy calls: "atespace/name persona kiro=<bool>"
+	egressErr error
 	gitErr    error
 	git       []string // "atespace name <email>"
 	labels    []string // "atespace label github"
@@ -266,10 +271,18 @@ func (f *fakeProv) Delete(_ context.Context, ref actorRef) error {
 	return f.deleteErr
 }
 
-func (f *fakeProv) Provision(_ context.Context, ref actorRef, persona string) error {
+func (f *fakeProv) EgressPolicy(_ context.Context, ref actorRef, persona string, opts egressOptions) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.egress = append(f.egress, fmt.Sprintf("%s/%s %s kiro=%v", ref.atespace, ref.name, persona, opts.KiroAPIKey))
+	return f.egressErr
+}
+
+func (f *fakeProv) Provision(_ context.Context, ref actorRef, persona string, opts egressOptions) error {
 	f.mu.Lock()
 	f.provision = append(f.provision, ref)
 	f.personas = append(f.personas, persona)
+	f.provOpts = append(f.provOpts, opts)
 	f.mu.Unlock()
 	if f.provDone != nil {
 		defer func() { f.provDone <- struct{}{} }()
@@ -565,6 +578,9 @@ type fakeControl struct {
 	pol                  *ateapi.EgressPolicy
 	state                ateapi.ActorState
 	gets                 int
+	noActor              bool   // GetActor answers NotFound
+	actorTemplate        string // GetActor's ActorTemplate.Name, when set
+	conflicts            int    // UpdateActorEgressPolicy answers Aborted this many times first
 }
 
 func (f *fakeControl) rec(c string) {
@@ -591,8 +607,31 @@ func (f *fakeControl) CreateActorEgressPolicy(_ context.Context, in *ateapi.Crea
 	if m := in.GetEgressPolicy().GetMetadata(); len(in.GetEgressPolicy().GetRules()) == 0 || m.GetAtespace() != in.GetActor().GetAtespace() || m.GetName() != "default" {
 		return nil, status.Error(codes.InvalidArgument, "no rules")
 	}
-	f.pol = in.GetEgressPolicy()
+	f.pol = proto.Clone(in.GetEgressPolicy()).(*ateapi.EgressPolicy)
+	f.pol.Metadata.Uid, f.pol.Metadata.Version = "uid-1", 1
 	return in.GetEgressPolicy(), nil
+}
+func (f *fakeControl) GetActorEgressPolicy(_ context.Context, in *ateapi.GetActorEgressPolicyRequest, _ ...grpc.CallOption) (*ateapi.EgressPolicy, error) {
+	f.rec("get-egress")
+	if f.pol == nil {
+		return nil, status.Error(codes.NotFound, "no policy")
+	}
+	return proto.Clone(f.pol).(*ateapi.EgressPolicy), nil
+}
+func (f *fakeControl) UpdateActorEgressPolicy(_ context.Context, in *ateapi.UpdateActorEgressPolicyRequest, _ ...grpc.CallOption) (*ateapi.EgressPolicy, error) {
+	f.rec("update-egress:" + in.GetActor().GetAtespace() + "/" + in.GetActor().GetName())
+	if f.conflicts > 0 {
+		f.conflicts--
+		f.pol.Metadata.Version++ // someone else wrote it
+		return nil, status.Error(codes.Aborted, "version changed")
+	}
+	m := in.GetEgressPolicy().GetMetadata()
+	if m.GetUid() != f.pol.GetMetadata().GetUid() || m.GetVersion() != f.pol.GetMetadata().GetVersion() || m.GetName() != "default" || len(in.GetEgressPolicy().GetRules()) == 0 {
+		return nil, status.Error(codes.FailedPrecondition, "stale or bad metadata")
+	}
+	f.pol = proto.Clone(in.GetEgressPolicy()).(*ateapi.EgressPolicy)
+	f.pol.Metadata.Version++
+	return f.pol, nil
 }
 func (f *fakeControl) DeleteActorEgressPolicy(_ context.Context, in *ateapi.DeleteActorEgressPolicyRequest, _ ...grpc.CallOption) (*ateapi.EgressPolicy, error) {
 	f.rec("delete-egress:" + in.GetActor().GetAtespace() + "/" + in.GetActor().GetName() + "/" + in.GetName())
@@ -608,11 +647,18 @@ func (f *fakeControl) DeleteActor(_ context.Context, in *ateapi.DeleteActorReque
 func (f *fakeControl) GetActor(context.Context, *ateapi.GetActorRequest, ...grpc.CallOption) (*ateapi.Actor, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.noActor {
+		return nil, status.Error(codes.NotFound, "no actor")
+	}
 	f.gets++
 	if f.gets == 3 { // running a couple of polls after the resume
 		f.state = ateapi.ActorState_ACTOR_STATE_RUNNING
 	}
-	return &ateapi.Actor{Status: &ateapi.ActorStatus{State: f.state}}, nil
+	a := &ateapi.Actor{Status: &ateapi.ActorStatus{State: f.state}}
+	if f.actorTemplate != "" {
+		a.ActorTemplate = &ateapi.ObjectRef{Name: f.actorTemplate}
+	}
+	return a, nil
 }
 func (f *fakeControl) ResumeActor(context.Context, *ateapi.ResumeActorRequest, ...grpc.CallOption) (*ateapi.ResumeActorResponse, error) {
 	f.rec("resume")
@@ -647,7 +693,7 @@ func TestProvisionRevertsCrashed(t *testing.T) {
 	fc := &fakeControl{state: ateapi.ActorState_ACTOR_STATE_CRASHED}
 	p := &ateProvisioner{templateDir: "../../k8s/workspaces", egressFile: "../../k8s/workspaces/egress-policy.yaml",
 		pollEvery: time.Millisecond, control: func() (ateapi.ControlClient, func(), error) { return fc, func() {}, nil }}
-	if err := p.Provision(context.Background(), actorRef{"u-jane", "workspace"}, "base"); err != nil {
+	if err := p.Provision(context.Background(), actorRef{"u-jane", "workspace"}, "base", egressOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Join(fc.calls[len(fc.calls)-2:], " "); got != "revert resume" {
@@ -661,10 +707,10 @@ func TestProvisionFromManifests(t *testing.T) {
 	p := &ateProvisioner{templateDir: "../../k8s/workspaces", egressFile: "../../k8s/workspaces/egress-policy.yaml",
 		image: "registry.example/workspace/base@sha256:abc", pollEvery: time.Millisecond,
 		control: func() (ateapi.ControlClient, func(), error) { return fc, func() {}, nil }}
-	if err := p.Provision(context.Background(), actorRef{"u-jane", "workspace"}, "base"); err != nil {
+	if err := p.Provision(context.Background(), actorRef{"u-jane", "workspace"}, "base", egressOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	want := "atespace template actor:u-jane/" + fc.tmpl.GetMetadata().GetName() + " egress:u-jane/workspace resume"
+	want := "atespace template actor:u-jane/" + fc.tmpl.GetMetadata().GetName() + " get-egress egress:u-jane/workspace resume"
 	if got := strings.Join(fc.calls, " "); got != want {
 		t.Fatalf("calls %q, want %q", got, want)
 	}
@@ -688,7 +734,7 @@ func TestProvisionPersona(t *testing.T) {
 	fc := &fakeControl{state: ateapi.ActorState_ACTOR_STATE_SUSPENDED}
 	p := &ateProvisioner{templateDir: dir, egressFile: "../../k8s/workspaces/egress-policy.yaml", image: "registry.example/base@sha256:abc",
 		pollEvery: time.Millisecond, control: func() (ateapi.ControlClient, func(), error) { return fc, func() {}, nil }}
-	if err := p.Provision(context.Background(), actorRef{"u-jane", "workspace"}, "frontend-dev"); err != nil {
+	if err := p.Provision(context.Background(), actorRef{"u-jane", "workspace"}, "frontend-dev", egressOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	// The base image override belongs to base only.
@@ -696,7 +742,7 @@ func TestProvisionPersona(t *testing.T) {
 		t.Fatalf("template %v image %q", fc.tmpl.GetMetadata(), fc.tmpl.GetContainers()[0].GetImage())
 	}
 	for _, bad := range []string{"../base", "a/b", "Base", "-x", "nope"} {
-		if err := p.Provision(context.Background(), actorRef{"u-jane", "workspace"}, bad); err == nil {
+		if err := p.Provision(context.Background(), actorRef{"u-jane", "workspace"}, bad, egressOptions{}); err == nil {
 			t.Errorf("persona %q provisioned", bad)
 		}
 	}
@@ -719,7 +765,7 @@ func TestProvisionBedrockByPersona(t *testing.T) {
 		fc := &fakeControl{state: ateapi.ActorState_ACTOR_STATE_SUSPENDED}
 		p := &ateProvisioner{templateDir: "../../k8s/workspaces", egressFile: "../../k8s/workspaces/egress-policy.yaml",
 			pollEvery: time.Millisecond, control: func() (ateapi.ControlClient, func(), error) { return fc, func() {}, nil }}
-		if err := p.Provision(context.Background(), actorRef{"u-jane", "workspace"}, persona); err != nil {
+		if err := p.Provision(context.Background(), actorRef{"u-jane", "workspace"}, persona, egressOptions{}); err != nil {
 			t.Fatalf("%s: %v", persona, err)
 		}
 		bedrock := false
@@ -1080,7 +1126,7 @@ func TestSettingsSteps(t *testing.T) {
 	reg := newMemRegistry(map[string]string{email: "jane-doe"})
 	g := newGateway("X-Forwarded-Email", reg, &fakeProv{}, 8080, &routerDialer{})
 	g.github = newGitHubConnect("cid", "secret", "my-app", []string{"https://t4.example"}, nil)
-	g.bob = &memBobKeys{keys: map[string]string{}}
+	g.bob = &memAPIKeys{keys: map[string]string{}}
 	done := `aria-label="done"`
 	if b := onboardReq(g, http.MethodGet, settingsPath, "new@example.org", "").Body.String(); strings.Contains(b, installLink) || strings.Contains(b, "Install GitHub App") {
 		t.Error("settings page for a user without a workspace shows the Repository access box")

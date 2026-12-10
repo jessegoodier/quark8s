@@ -198,12 +198,15 @@ func main() {
 		}
 		g.github = gh
 	}
-	// Bob API keys and SSH authorized_keys share the GitHub token KMS key with distinct encryption-context purposes
-	// (bob-api-key: Encrypt only; ssh-authorized-keys: Encrypt+Decrypt; IAM in github.tf).
+	// Bob and Kiro API keys and SSH authorized_keys share the GitHub token KMS key with distinct encryption-context
+	// purposes (bob-api-key, kiro-api-key: Encrypt only; ssh-authorized-keys: Encrypt+Decrypt; IAM in github.tf).
 	if k := os.Getenv("GITHUB_TOKEN_KMS_KEY"); k != "" {
 		ddbClient := dynamodb.NewFromConfig(cfg)
 		kmsClient := kms.NewFromConfig(cfg)
-		g.bob = &awsBobKeys{ddb: ddbClient, kms: kmsClient, table: users, keyID: k}
+		g.bob = &awsAPIKeys{kind: bobAPIKey, ddb: ddbClient, kms: kmsClient, table: users, keyID: k}
+		if prov.hasKiroRules() { // absent on clusters without github-credential-provider
+			g.kiro = &awsAPIKeys{kind: kiroAPIKey, ddb: ddbClient, kms: kmsClient, table: users, keyID: k}
+		}
 		g.sshKeys = &awsSSHKeyStore{ddb: ddbClient, kms: kmsClient, table: users, keyID: k, now: time.Now}
 		g.fetchGHKeys = newGitHubKeyFetcher("https://api.github.com", nil)
 		g.actorRunning = func(ctx context.Context, ref actorRef) (bool, error) {
@@ -289,7 +292,7 @@ func main() {
 		_ = srv.Shutdown(ctx)
 	}()
 	slog.Info("listening", "addr", srv.Addr, "router", d.addr, "workspace_cap", limit, "email_header", g.emailHeader,
-		"github", g.github != nil, "bob_keys", g.bob != nil, "app_host", g.appHost, "ssh_access", g.sshMode,
+		"github", g.github != nil, "bob_keys", g.bob != nil, "kiro_keys", g.kiro != nil, "app_host", g.appHost, "ssh_access", g.sshMode,
 		"id_token_enforce", g.idToken.enforce, "idle_timeout", idle.def, "idle_timeout_max", idle.max, "sso_stale_after", idle.ssoStaleAfter)
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		slog.Error("serve", "err", err)
