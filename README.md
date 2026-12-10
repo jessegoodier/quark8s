@@ -14,6 +14,7 @@ Your current Docker and kubectl contexts are restored afterwards. Use `kubectl -
 ```sh
 just install                    # asks for your settings, saves them in .env, and offers to run kind-up
 just kind-up                    # creates the cluster and builds workspace images from this checkout
+just kind-up-all                # kind-up plus every optional add-on (today: kind-monitoring; needs helm)
 just kind-open                  # http://localhost:8080/quark8s/settings (Chrome or Firefox), until Ctrl-C
 just kind-as jane@example.com quark8s_users   # until the next kind-up, sign every browser in as someone else (here: not an admin)
 just kind-ssh                   # optional: SSH to workspaces, once QUARK8S_SSH is set (`just install`) and kind-up has run
