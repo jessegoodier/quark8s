@@ -50,10 +50,10 @@ repos:
       # pools, the Terraform tag and the vendored files, and images/base/scripts/sha256sums.txt with every pinned download.
       - id: pinned-artifacts
         name: Substrate release and download checksums agree with their pins
-        entry: bash -ec 'scripts/substrate-bump.py selftest && scripts/image-checksums.py selftest'
+        entry: bash -ec 'scripts/substrate-bump.py selftest && scripts/image-checksums.py selftest && scripts/image-bump-tools.py selftest'
         language: system
         pass_filenames: false
-        files: ^(scripts/(substrate|image-checksums|image-bump)|k8s/substrate/|k8s/(workspaces|kind/base)/workerpool\.yaml$|infra/terraform/envs/[^/]+/variables\.tf$|images/base/(Containerfile|scripts/)|services/github-credential-provider/credprovider/|\.github/workflows/ci\.yml$|\.pre-commit-config\.yaml$)
+        files: ^(scripts/(substrate|image-checksums|image-bump)|k8s/substrate/|k8s/(workspaces|kind/base)/workerpool\.yaml$|infra/terraform/envs/[^/]+/variables\.tf$|images/[^/]+/mise\.toml$|images/base/(Containerfile|scripts/)|services/github-credential-provider/credprovider/|\.github/workflows/ci\.yml$|\.pre-commit-config\.yaml$)
       - id: python-workspace-tests
         name: Python workspace tests
         entry: python3 -m unittest discover -s images/base/tests -v

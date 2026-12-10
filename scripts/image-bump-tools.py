@@ -8,11 +8,15 @@
 
 """Bump the tool pins of the workspace images to upstream releases that are at least --min-age old (default 2d).
 
-Covers images/base/mise.toml and the tool ARGs in images/base/Containerfile (TOOL_ARGS). Agents and IMAGE_VERSION are
-scripts/image-bump-versions.py's job; run it after this one for a new image tag. Versions come from `mise latest`, which
-needs mise on PATH (GITHUB_TOKEN raises its GitHub API rate limit). The age gate is a supply-chain cooldown: a release
-that gets pulled or turns out to be compromised in its first days never lands. --min-age 0d skips it, which
-update-workspace-images does when the published image has a fixable CRITICAL vulnerability.
+Covers every images/*/mise.toml (base and the personas) and the tool ARGs in images/base/Containerfile (TOOL_ARGS).
+Agents and IMAGE_VERSION are scripts/image-bump-versions.py's job; run it after this one for a new image tag. Versions
+come from `mise latest`, which needs mise on PATH (GITHUB_TOKEN raises its GitHub API rate limit). The age gate is a
+supply-chain cooldown: a release that gets pulled or turns out to be compromised in its first days never lands.
+
+--urgent names a file of paths with a fixable CRITICAL vulnerability (scripts/image-scan.py --critical-paths). Only
+the pins that own one of those paths (see owns()) skip the cooldown; every other pin keeps it. A CRITICAL in a
+component no pin controls (an upstream binary's vendored dependency, say) never lifts the cooldown for anything.
+--min-age 0d skips the cooldown for every pin.
 
 Each moved Containerfile pin gets its sha256 recorded in images/base/scripts/sha256sums.txt (scripts/image-checksums.py,
 run at the end), which the image build checks every download against.
@@ -22,8 +26,10 @@ Pins that are not plain versions (java = "temurin-21") are left alone, and a pin
 
 Examples:
   ./scripts/image-bump-tools.py --check          # exit 1 if a bump is available, change nothing
-  ./scripts/image-bump-tools.py                  # update mise.toml and the Containerfile
+  ./scripts/image-bump-tools.py                  # update the mise.toml files and the Containerfile
+  ./scripts/image-bump-tools.py --urgent critical-paths.txt
   ./scripts/image-bump-tools.py --min-age 0d     # no cooldown
+  ./scripts/image-bump-tools.py selftest
 """
 
 import argparse
@@ -32,14 +38,16 @@ import re
 import subprocess
 import sys
 import tomllib
+from dataclasses import dataclass
 from pathlib import Path
 
 from rich.console import Console
 from rich.table import Table
 
 ROOT = Path(__file__).resolve().parent.parent
-MISE_TOML = ROOT / "images/base/mise.toml"
+MISE_TOMLS = sorted((ROOT / "images").glob("*/mise.toml"))  # base and each persona
 CONTAINERFILE = ROOT / "images/base/Containerfile"
+NO_COOLDOWN = "0d"
 
 # Containerfile ARG -> mise tool name to look its version up under. An ARG may appear in several stages; all move.
 TOOL_ARGS = {
@@ -53,14 +61,79 @@ TOOL_ARGS = {
     "MISE_VERSION": "github:jdx/mise",
     "RUST_VERSION": "rust",
     "CHROME_DEVTOOLS_MCP_VERSION": "npm:chrome-devtools-mcp",
+    "VSCODIUM_VERSION": "github:VSCodium/vscodium",
+}
+
+# Containerfile ARG -> where it installs in the image (paths as trivy reports them: no leading slash). A fixable
+# CRITICAL under one of these lifts the cooldown for that ARG only. An ARG not listed here never skips the cooldown.
+ARG_INSTALL_PATHS = {
+    # Node's tarball unpacks into /usr/local, bundling npm (and npm's own vendored dependencies).
+    "NODE_VERSION": (
+        "usr/local/bin/node",
+        "usr/local/lib/node_modules/npm/",
+        "usr/local/lib/node_modules/corepack/",
+    ),
+    "UV_VERSION": ("usr/local/bin/uv", "usr/local/bin/uvx"),
+    "RUFF_VERSION": ("usr/local/bin/ruff",),
+    "PRE_COMMIT_VERSION": ("opt/uv-tools/pre-commit/",),
+    "JUST_VERSION": ("usr/local/bin/just",),
+    "YQ_VERSION": ("usr/local/bin/yq",),
+    "GH_VERSION": ("usr/local/bin/gh",),
+    "MISE_VERSION": ("usr/local/bin/mise",),
+    "RUST_VERSION": ("opt/rustup/",),
+    "CHROME_DEVTOOLS_MCP_VERSION": ("usr/local/lib/node_modules/chrome-devtools-mcp/",),
+    # VSCodium Web ships its own node_modules (shell-quote, tar, undici, ws, ...).
+    "VSCODIUM_VERSION": ("opt/vscodium/",),
 }
 
 # Tool -> how many leading version parts stay fixed. Node follows its LTS major; Python moves minors by hand (as in
-# .github/dependabot.yml).
-HOLD = {"node": 1, "python": 2}
+# .github/dependabot.yml); yarn stays on classic (1.x), as the frontend-dev persona's projects expect.
+HOLD = {"node": 1, "python": 2, "yarn": 1}
 
 PLAIN_VERSION = re.compile(r"\d+(\.\d+)+")
 console = Console()
+
+
+@dataclass
+class Pin:
+    file: Path  # a mise.toml, or the Containerfile
+    name: str  # mise tool, or Containerfile ARG
+    current: str
+    min_age: str = ""
+    new: str = ""
+
+    @property
+    def tool(self) -> str:
+        """The mise tool name its version is looked up under."""
+        return TOOL_ARGS.get(self.name, self.name)
+
+    @property
+    def where(self) -> str:
+        return str(self.file.relative_to(ROOT / "images"))
+
+
+def mise_install_dir(tool: str) -> str:
+    """mise's install directory under /opt/mise/installs: github:dolthub/dolt -> github-dolthub-dolt."""
+    return tool.replace(":", "-").replace("/", "-")
+
+
+def owns(pin: Pin, path: str) -> bool:
+    """Whether bumping pin replaces the file at path (a path in the image, as trivy reports it).
+
+    mise.toml tools install under /opt/mise/installs/<tool>/; Containerfile ARGs under their ARG_INSTALL_PATHS. The
+    match is on whole path components, so `go` never claims `golangci-lint`'s files. Unknown pins own nothing.
+    """
+    path = path.lstrip("/")
+    if pin.file == CONTAINERFILE:
+        prefixes = ARG_INSTALL_PATHS.get(pin.name, ())
+    else:
+        prefixes = (f"opt/mise/installs/{mise_install_dir(pin.name)}/",)
+    return any(path == p or path.startswith(p if p.endswith("/") else p + "/") for p in prefixes)
+
+
+def cooldown(pin: Pin, urgent_paths: list[str], min_age: str) -> str:
+    """The minimum release age for pin: none if it owns a path with a fixable CRITICAL, else min_age."""
+    return NO_COOLDOWN if any(owns(pin, p) for p in urgent_paths) else min_age
 
 
 def latest(tool: str, current: str, min_age: str) -> str | None:
@@ -88,23 +161,23 @@ def newer(candidate: str, current: str) -> bool:
     return tuple(map(int, candidate.split("."))) > tuple(map(int, current.split(".")))
 
 
-def mise_pins() -> dict[str, str]:
-    """Tool -> pinned version, for the plain-version pins in mise.toml."""
-    pins = {}
-    for tool, spec in tomllib.loads(MISE_TOML.read_text())["tools"].items():
+def mise_pins(path: Path) -> list[Pin]:
+    """The plain-version pins in one mise.toml."""
+    pins = []
+    for tool, spec in tomllib.loads(path.read_text())["tools"].items():
         version = spec["version"] if isinstance(spec, dict) else spec
         if PLAIN_VERSION.fullmatch(version):
-            pins[tool] = version
+            pins.append(Pin(path, tool, version))
     return pins
 
 
-def arg_pins(text: str) -> dict[str, str]:
-    pins = {}
+def arg_pins(text: str) -> list[Pin]:
+    pins = []
     for arg in TOOL_ARGS:
         values = set(re.findall(rf"^ARG {arg}=(\S+)$", text, re.MULTILINE))
         if len(values) != 1:
             sys.exit(f"expected one value for ARG {arg} in {CONTAINERFILE}, found {sorted(values) or 'none'}")
-        pins[arg] = values.pop()
+        pins.append(Pin(CONTAINERFILE, arg, values.pop()))
     return pins
 
 
@@ -114,52 +187,112 @@ def set_mise_pin(text: str, tool: str, old: str, new: str) -> str:
     pattern = re.compile(rf'^({key}\s*=\s*(?:\{{[^}}\n]*version\s*=\s*)?"){re.escape(old)}"', re.MULTILINE)
     text, n = pattern.subn(rf'\g<1>{new}"', text)
     if n != 1:
-        sys.exit(f"could not find the pin {tool} = {old} in {MISE_TOML}")
+        sys.exit(f"could not find the pin {tool} = {old}")
     return text
 
 
+def set_arg_pin(text: str, arg: str, old: str, new: str) -> str:
+    return re.sub(rf"^ARG {arg}={re.escape(old)}$", f"ARG {arg}={new}", text, flags=re.MULTILINE)
+
+
+def read_urgent(path: Path | None) -> list[str]:
+    if path is None or not path.exists():
+        return []
+    return [ln.strip() for ln in path.read_text().splitlines() if ln.strip()]
+
+
+def selftest() -> None:
+    base = ROOT / "images/base/mise.toml"
+    cases = [
+        # (pin, path, owns?)
+        (Pin(base, "crane", "0.22.1"), "opt/mise/installs/crane/0.22.1/krane", True),
+        (
+            Pin(base, "github:dolthub/dolt", "2.8.2"),
+            "opt/mise/installs/github-dolthub-dolt/2.8.2/bin/dolt",
+            True,
+        ),
+        (Pin(base, "go", "1.27.5"), "opt/mise/installs/golangci-lint/2.16.0/golangci-lint", False),
+        (Pin(base, "aws-cli", "2.43.7"), "/opt/mise/installs/aws-cli/2.43.7/aws/dist/setuptools", True),
+        (Pin(base, "crane", "0.22.1"), "Python", False),  # a language group, not a path: nobody owns it
+        (Pin(CONTAINERFILE, "VSCODIUM_VERSION", "1"), "opt/vscodium/node_modules/tar/package.json", True),
+        (
+            Pin(CONTAINERFILE, "NODE_VERSION", "24"),
+            "usr/local/lib/node_modules/npm/node_modules/tar/package.json",
+            True,
+        ),
+        (Pin(CONTAINERFILE, "NODE_VERSION", "24"), "usr/local/lib/node_modules/@ibm/bob/package.json", False),
+        (Pin(CONTAINERFILE, "UV_VERSION", "0.1"), "usr/local/bin/uvx", True),
+        (Pin(CONTAINERFILE, "UV_VERSION", "0.1"), "usr/local/bin/uvicorn", False),
+        (Pin(CONTAINERFILE, "UNLISTED_VERSION", "1"), "usr/local/bin/anything", False),
+    ]
+    for pin, path, want in cases:
+        assert owns(pin, path) is want, f"owns({pin.name}, {path}) should be {want}"
+    urgent = ["opt/vscodium/node_modules/shell-quote/package.json"]
+    assert cooldown(Pin(CONTAINERFILE, "VSCODIUM_VERSION", "1"), urgent, "2d") == NO_COOLDOWN
+    assert cooldown(Pin(base, "github:dolthub/dolt", "2.8.2"), urgent, "2d") == "2d", "CRITICAL elsewhere"
+    assert cooldown(Pin(base, "crane", "0.22.1"), [], "2d") == "2d"
+    assert set(ARG_INSTALL_PATHS) <= set(TOOL_ARGS), "ARG_INSTALL_PATHS names an ARG the script does not bump"
+    assert {p.name for p in arg_pins(CONTAINERFILE.read_text())} == set(TOOL_ARGS)
+    assert ROOT / "images/base/mise.toml" in MISE_TOMLS and len(MISE_TOMLS) > 1, (
+        "base and persona mise.toml files"
+    )
+    print("image-bump-tools selftest ok")
+
+
 def main() -> None:
+    if sys.argv[1:] == ["selftest"]:
+        selftest()
+        return
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--check", action="store_true", help="report only; exit 1 if a bump is available")
     p.add_argument(
         "--min-age", default="2d", help="only take releases at least this old (mise duration; default 2d)"
     )
+    p.add_argument(
+        "--urgent",
+        type=Path,
+        help="file of image paths with a fixable CRITICAL; the pins that own them skip the cooldown",
+    )
     args = p.parse_args()
+    urgent = read_urgent(args.urgent)
 
-    mise_text, cf_text = MISE_TOML.read_text(), CONTAINERFILE.read_text()
-    rows: list[tuple[str, str, str, str]] = []  # (where, name, current, new)
-    for tool, current in mise_pins().items():
-        found = latest(tool, current, args.min_age)
-        rows.append(("mise.toml", tool, current, found if found and newer(found, current) else current))
-    for arg, current in arg_pins(cf_text).items():
-        found = latest(TOOL_ARGS[arg], current, args.min_age)
-        rows.append(("Containerfile", arg, current, found if found and newer(found, current) else current))
+    texts = {f: f.read_text() for f in [*MISE_TOMLS, CONTAINERFILE]}
+    pins = [pin for f in MISE_TOMLS for pin in mise_pins(f)] + arg_pins(texts[CONTAINERFILE])
+    for pin in pins:
+        pin.min_age = cooldown(pin, urgent, args.min_age)
+        found = latest(pin.tool, pin.current, pin.min_age)
+        pin.new = found if found and newer(found, pin.current) else pin.current
 
-    changes = [r for r in rows if r[2] != r[3]]
-    table = Table("file", "pin", "current", f"newest ≥ {args.min_age} old", title="Workspace image tools")
-    for where, name, current, new in rows:
-        table.add_row(where, name, current, f"[yellow]{new}[/]" if new != current else f"[green]{new}[/]")
+    changes = [pin for pin in pins if pin.new != pin.current]
+    table = Table(
+        "file", "pin", "current", "min age", "newest at least that old", title="Workspace image tools"
+    )
+    for pin in pins:
+        color = "yellow" if pin.new != pin.current else "green"
+        age = f"[red]{pin.min_age}[/]" if pin.min_age != args.min_age else pin.min_age
+        table.add_row(pin.where, pin.name, pin.current, age, f"[{color}]{pin.new}[/]")
     console.print(table)
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
-        md = [f"### Tool bumps (releases at least {args.min_age} old)", ""]
-        md += [f"- `{name}` ({where}): {current} → **{new}**" for where, name, current, new in changes] or [
-            "None."
-        ]
+        md = [f"### Tool bumps (releases at least {args.min_age} old unless noted)", ""]
+        md += [
+            f"- `{c.name}` ({c.where}): {c.current} → **{c.new}**"
+            + (f" (fixable CRITICAL: cooldown {c.min_age})" if c.min_age != args.min_age else "")
+            for c in changes
+        ] or ["None."]
         with open(summary, "a") as f:
             f.write("\n".join(md) + "\n\n")
 
     if args.check:
         console.print(f"{len(changes)} bump(s) available" if changes else "up to date")
         sys.exit(1 if changes else 0)
-    for where, name, current, new in changes:
-        if where == "mise.toml":
-            mise_text = set_mise_pin(mise_text, name, current, new)
+    for c in changes:
+        if c.file == CONTAINERFILE:
+            texts[c.file] = set_arg_pin(texts[c.file], c.name, c.current, c.new)
         else:
-            cf_text = re.sub(
-                rf"^ARG {name}={re.escape(current)}$", f"ARG {name}={new}", cf_text, flags=re.MULTILINE
-            )
-    MISE_TOML.write_text(mise_text)
-    CONTAINERFILE.write_text(cf_text)
+            texts[c.file] = set_mise_pin(texts[c.file], c.name, c.current, c.new)
+    for f, text in texts.items():
+        if text != f.read_text():
+            f.write_text(text)
     console.print(f"updated {len(changes)} pin(s)" if changes else "nothing to update")
     # A moved Containerfile pin needs its committed sha256 before the build can download it (fetch-verified.sh).
     # image-checksums.py downloads each new asset, checks it against upstream's checksum file and records the sum.

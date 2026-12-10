@@ -30,7 +30,7 @@ images-lint:
 images-bump:
     scripts/image-bump-versions.py
 
-# Bump the tool pins (base/mise.toml, the Containerfile's tool ARGs) to releases at least 2 days old. Then images-bump for a new IMAGE_VERSION.
+# Bump the tool pins (every images/*/mise.toml, the Containerfile's tool ARGs) to releases at least 2 days old. Then images-bump for a new IMAGE_VERSION.
 images-bump-tools *args:
     scripts/image-bump-tools.py {{args}}
 
