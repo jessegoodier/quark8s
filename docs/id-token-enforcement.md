@@ -3,8 +3,9 @@
 The gateway trusts `X-Forwarded-Email` from oauth2-proxy. Its NetworkPolicy admits only oauth2-proxy, and
 `idtoken.go` can also require proof in the protocol: the user's OIDC ID token, which oauth2-proxy forwards as
 `Authorization: Bearer`, must verify against the issuer's keys, name oauth2-proxy's client as audience, be unexpired
-and carry the same email. Until `ID_TOKEN_ENFORCE=true` that check only logs (shadow mode), so a pod that got past
-the NetworkPolicy could sign in as anyone by sending the header. This page is how to turn it on without locking people
+and carry the same email, and its groups claim (`OIDC_GROUPS_CLAIM`) must contain every group in `X-Forwarded-Groups`.
+Until `ID_TOKEN_ENFORCE=true` that check only logs (shadow mode), so a pod that got past the NetworkPolicy could sign
+in as anyone, and as an admin, by sending the headers. This page is how to turn it on without locking people
 out.
 
 ## Why it would have broken before
@@ -32,7 +33,10 @@ fallback, `ID_TOKEN_EXPIRY_GRACE` of 12h or more, would have made expiry meaning
    `just gateway-id-token-report` (or `since=72h`). It shows:
    - the reasons enforce mode would have refused a request. Want **none** for real users. `token expired` means
      refreshes are not renewing the ID token (see step 3). `no Authorization header` from a real user means a path
-     bypasses oauth2-proxy.
+     bypasses oauth2-proxy. `forwarded groups are not in the token's groups claim` from a real user (the log line's
+     `groups_not_in_token` names them) means oauth2-proxy found those groups somewhere other than the ID token, such
+     as the userinfo endpoint, or `OIDC_GROUPS_CLAIM` differs from `oidc_groups_claim`: have the issuer put the groups
+     in the ID token, or fix the setting.
    - the ID token lifetimes the issuer sets. Want all **over 1h**, at least twice `cookie_refresh`. If they are shorter,
      lower `cookie_refresh` to under half the lifetime and repeat this step.
    - the least remaining validity of a forwarded token. Want it **well above 0**.

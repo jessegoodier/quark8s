@@ -19,6 +19,8 @@ import (
 const (
 	testIssuer   = "https://login.example.test/oidc/endpoint/default"
 	testClientID = "quark8s-client"
+	// Not oauth2-proxy's default ("groups"), so a test fails if the configured claim name is ignored.
+	testGroupsClaim = "group_claims"
 )
 
 type testSigner struct{ key *rsa.PrivateKey }
@@ -48,10 +50,11 @@ func (s testSigner) sign(t *testing.T, claims map[string]any) string {
 	return tok
 }
 
-// claims is a valid OIDC ID token for jane@example.org, minted at now, good for an hour.
+// claims is a valid OIDC ID token for jane@example.org, in quark8s_users and quark8s_admins, minted at now, good for an
+// hour.
 func claims(now time.Time, mut func(map[string]any)) map[string]any {
 	c := map[string]any{"iss": testIssuer, "aud": testClientID, "sub": "u1", "email": "jane@example.org",
-		"iat": now.Unix(), "exp": now.Add(time.Hour).Unix()}
+		testGroupsClaim: []string{"quark8s_users", "quark8s_admins"}, "iat": now.Unix(), "exp": now.Add(time.Hour).Unix()}
 	if mut != nil {
 		mut(c)
 	}
@@ -66,8 +69,8 @@ func (s testSigner) verifier() *oidc.IDTokenVerifier {
 // check is an idTokenCheck on a fixed clock; the verifier is the same one discoveringVerifier builds.
 func (s testSigner) check(enforce bool, grace time.Duration, now time.Time) *idTokenCheck {
 	v := s.verifier()
-	return &idTokenCheck{verify: v.Verify, enforce: enforce, grace: grace, now: func() time.Time { return now },
-		logged: map[string]time.Time{}}
+	return &idTokenCheck{verify: v.Verify, enforce: enforce, grace: grace, groupsClaim: testGroupsClaim,
+		now: func() time.Time { return now }, logged: map[string]time.Time{}}
 }
 
 func TestIDTokenProblem(t *testing.T) {
@@ -79,24 +82,50 @@ func TestIDTokenProblem(t *testing.T) {
 		name, header, email string
 		grace               time.Duration
 		want                string // substring of the problem; "" = allowed
+		groups              []string
 	}{
-		{"valid", bearer(good.sign(t, claims(now, nil))), "jane@example.org", 0, ""},
-		{"email case and space differ", bearer(good.sign(t, claims(now, nil))), " Jane@example.org ", 0, ""},
-		{"lowercase bearer scheme", "bearer " + good.sign(t, claims(now, nil)), "jane@example.org", 0, ""},
-		{"missing header", "", "jane@example.org", 0, "no Authorization header"},
-		{"basic auth instead", "Basic dXNlcjpwdw==", "jane@example.org", 0, "not a Bearer token"},
-		{"bearer with nothing", "Bearer ", "jane@example.org", 0, "not a Bearer token"},
-		{"bearer with two words", "Bearer a b", "jane@example.org", 0, "not a Bearer token"},
-		{"malformed token", "Bearer not.a.jwt", "jane@example.org", 0, "token not verified"},
-		{"bad signature", bearer(other.sign(t, claims(now, nil))), "jane@example.org", 0, "token not verified"},
-		{"wrong issuer", bearer(good.sign(t, claims(now, func(c map[string]any) { c["iss"] = "https://evil.test" }))), "jane@example.org", 0, "token not verified"},
-		{"wrong audience", bearer(good.sign(t, claims(now, func(c map[string]any) { c["aud"] = "someone-else" }))), "jane@example.org", 0, "token not verified"},
-		{"expired", bearer(good.sign(t, claims(now.Add(-2*time.Hour), nil))), "jane@example.org", 0, "token expired"},
-		{"expired but inside grace", bearer(good.sign(t, claims(now.Add(-2*time.Hour), nil))), "jane@example.org", 2 * time.Hour, ""},
-		{"expired beyond grace", bearer(good.sign(t, claims(now.Add(-4*time.Hour), nil))), "jane@example.org", 2 * time.Hour, "token expired"},
-		{"email mismatch", bearer(good.sign(t, claims(now, nil))), "admin@example.org", 0, "does not match"},
-		{"token without email", bearer(good.sign(t, claims(now, func(c map[string]any) { delete(c, "email") }))), "jane@example.org", 0, "no email claim"},
-		{"no forwarded email", bearer(good.sign(t, claims(now, nil))), "  ", 0, "no forwarded email"},
+		{"valid", bearer(good.sign(t, claims(now, nil))), "jane@example.org", 0, "", nil},
+		{"email case and space differ", bearer(good.sign(t, claims(now, nil))), " Jane@example.org ", 0, "", nil},
+		{"lowercase bearer scheme", "bearer " + good.sign(t, claims(now, nil)), "jane@example.org", 0, "", nil},
+		{"missing header", "", "jane@example.org", 0, "no Authorization header", nil},
+		{"basic auth instead", "Basic dXNlcjpwdw==", "jane@example.org", 0, "not a Bearer token", nil},
+		{"bearer with nothing", "Bearer ", "jane@example.org", 0, "not a Bearer token", nil},
+		{"bearer with two words", "Bearer a b", "jane@example.org", 0, "not a Bearer token", nil},
+		{"malformed token", "Bearer not.a.jwt", "jane@example.org", 0, "token not verified", nil},
+		{"bad signature", bearer(other.sign(t, claims(now, nil))), "jane@example.org", 0, "token not verified", nil},
+		{"wrong issuer", bearer(good.sign(t, claims(now, func(c map[string]any) { c["iss"] = "https://evil.test" }))), "jane@example.org", 0, "token not verified", nil},
+		{"wrong audience", bearer(good.sign(t, claims(now, func(c map[string]any) { c["aud"] = "someone-else" }))), "jane@example.org", 0, "token not verified", nil},
+		{"expired", bearer(good.sign(t, claims(now.Add(-2*time.Hour), nil))), "jane@example.org", 0, "token expired", nil},
+		{"expired but inside grace", bearer(good.sign(t, claims(now.Add(-2*time.Hour), nil))), "jane@example.org", 2 * time.Hour, "", nil},
+		{"expired beyond grace", bearer(good.sign(t, claims(now.Add(-4*time.Hour), nil))), "jane@example.org", 2 * time.Hour, "token expired", nil},
+		{"email mismatch", bearer(good.sign(t, claims(now, nil))), "admin@example.org", 0, "does not match", nil},
+		{"token without email", bearer(good.sign(t, claims(now, func(c map[string]any) { delete(c, "email") }))), "jane@example.org", 0, "no email claim", nil},
+		{"no forwarded email", bearer(good.sign(t, claims(now, nil))), "  ", 0, "no forwarded email", nil},
+		// Rule 7: forwarded groups must be in the token's groups claim.
+		{"groups match the token", bearer(good.sign(t, claims(now, nil))), "jane@example.org", 0, "", []string{"quark8s_admins,quark8s_users"}},
+		{"groups split over header values", bearer(good.sign(t, claims(now, nil))), "jane@example.org", 0, "", []string{"quark8s_users", " quark8s_admins "}},
+		{"fewer groups than the token", bearer(good.sign(t, claims(now, nil))), "jane@example.org", 0, "", []string{"quark8s_users"}},
+		{"no groups header", bearer(good.sign(t, claims(now, nil))), "jane@example.org", 0, "", nil},
+		{"empty groups header", bearer(good.sign(t, claims(now, nil))), "jane@example.org", 0, "", []string{" , "}},
+		{"admin added to the header", bearer(good.sign(t, claims(now, func(c map[string]any) { c[testGroupsClaim] = []string{"quark8s_users"} }))),
+			"jane@example.org", 0, "not in the token's groups", []string{"quark8s_users,quark8s_admins"}},
+		{"group differs in case", bearer(good.sign(t, claims(now, nil))), "jane@example.org", 0, "not in the token's groups", []string{"QUARK8S_ADMINS"}},
+		{"token without groups claim", bearer(good.sign(t, claims(now, func(c map[string]any) { delete(c, testGroupsClaim) }))),
+			"jane@example.org", 0, "not in the token's groups", []string{"quark8s_users"}},
+		{"token without groups claim, no header", bearer(good.sign(t, claims(now, func(c map[string]any) { delete(c, testGroupsClaim) }))),
+			"jane@example.org", 0, "", nil},
+		{"groups only in the default claim name", bearer(good.sign(t, claims(now, func(c map[string]any) {
+			c["groups"] = c[testGroupsClaim]
+			delete(c, testGroupsClaim)
+		}))), "jane@example.org", 0, "not in the token's groups", []string{"quark8s_users"}},
+		{"groups claim is one string", bearer(good.sign(t, claims(now, func(c map[string]any) { c[testGroupsClaim] = "quark8s_users" }))),
+			"jane@example.org", 0, "", []string{"quark8s_users"}},
+		{"groups claim is one string, header adds admin", bearer(good.sign(t, claims(now, func(c map[string]any) { c[testGroupsClaim] = "quark8s_users" }))),
+			"jane@example.org", 0, "not in the token's groups", []string{"quark8s_users,quark8s_admins"}},
+		{"groups claim of another shape", bearer(good.sign(t, claims(now, func(c map[string]any) { c[testGroupsClaim] = map[string]any{"a": 1} }))),
+			"jane@example.org", 0, "groups claim is not", nil},
+		{"email claim not a string", bearer(good.sign(t, claims(now, func(c map[string]any) { c["email"] = 7 }))),
+			"jane@example.org", 0, "email claim is not a string", nil},
 	}
 	c := good.check(true, 0, now)
 	for _, tc := range cases {
@@ -106,9 +135,9 @@ func TestIDTokenProblem(t *testing.T) {
 			if tc.header != "" {
 				r.Header.Set("Authorization", tc.header)
 			}
-			got, _ := c.allow(r, tc.email)
-			if want := tc.want == ""; got != want {
-				t.Fatalf("allow = %v, want %v", got, want)
+			got, problem := c.allow(r, tc.email, tc.groups)
+			if want := tc.want == ""; got != want || !strings.Contains(problem, tc.want) {
+				t.Fatalf("allow = %v (%q), want %v (%q)", got, problem, want, tc.want)
 			}
 		})
 	}
@@ -120,14 +149,17 @@ func TestIDTokenProblemReasons(t *testing.T) {
 	ok := func(string) (verifiedToken, error) {
 		return verifiedToken{Email: "jane@example.org", IssuedAt: now, Expiry: now.Add(time.Hour)}, nil
 	}
-	if p, _ := idTokenProblem(now, "Bearer x", "jane@example.org", ok, 0); p != "" {
+	if p, _ := idTokenProblem(now, "Bearer x", "jane@example.org", nil, ok, 0); p != "" {
 		t.Errorf("valid: %q", p)
 	}
-	if p, _ := idTokenProblem(now.Add(time.Hour+time.Second), "Bearer x", "jane@example.org", ok, 0); p != "token expired" {
+	if p, _ := idTokenProblem(now.Add(time.Hour+time.Second), "Bearer x", "jane@example.org", nil, ok, 0); p != "token expired" {
 		t.Errorf("expired: %q", p)
 	}
-	if p, _ := idTokenProblem(now, "Bearer x", "mallory@example.org", ok, 0); p != "token email does not match the forwarded email" {
+	if p, _ := idTokenProblem(now, "Bearer x", "mallory@example.org", nil, ok, 0); p != "token email does not match the forwarded email" {
 		t.Errorf("mismatch: %q", p)
+	}
+	if p, _ := idTokenProblem(now, "Bearer x", "jane@example.org", []string{"quark8s_admins"}, ok, 0); p != "forwarded groups are not in the token's groups claim" {
+		t.Errorf("groups: %q", p)
 	}
 }
 
@@ -135,10 +167,10 @@ func TestIDTokenShadowAndEnforce(t *testing.T) {
 	now := time.Now()
 	s := newTestSigner(t)
 	bad := httptest.NewRequest(http.MethodGet, "/", nil) // no Authorization
-	if ok, problem := s.check(false, 0, now).allow(bad, "jane@example.org"); !ok || problem == "" {
+	if ok, problem := s.check(false, 0, now).allow(bad, "jane@example.org", nil); !ok || problem == "" {
 		t.Errorf("shadow mode must let a failing request through and still name the problem: %v %q", ok, problem)
 	}
-	if ok, problem := s.check(true, 0, now).allow(bad, "jane@example.org"); ok || problem != "no Authorization header" {
+	if ok, problem := s.check(true, 0, now).allow(bad, "jane@example.org", nil); ok || problem != "no Authorization header" {
 		t.Errorf("enforce mode must block it: %v %q", ok, problem)
 	}
 }
@@ -153,7 +185,7 @@ func TestIDTokenFailsClosedWithoutJWKS(t *testing.T) {
 	r.Header.Set("Authorization", "Bearer abc.def.ghi")
 	for _, enforce := range []bool{true, false} {
 		c := &idTokenCheck{verify: dv.verify, enforce: enforce, now: func() time.Time { return now }, logged: map[string]time.Time{}}
-		if got, _ := c.allow(r, "jane@example.org"); got == enforce {
+		if got, _ := c.allow(r, "jane@example.org", nil); got == enforce {
 			t.Errorf("enforce=%v allow=%v", enforce, got)
 		}
 	}
@@ -201,9 +233,10 @@ func TestIDTokenCheckFromEnv(t *testing.T) {
 		{"bad enforce", map[string]string{"OIDC_ISSUER_URL": testIssuer, "OIDC_CLIENT_ID": "c", "ID_TOKEN_ENFORCE": "yes"}, true},
 		{"negative grace", map[string]string{"OIDC_ISSUER_URL": testIssuer, "OIDC_CLIENT_ID": "c", "ID_TOKEN_EXPIRY_GRACE": "-1h"}, true},
 		{"shadow by default", map[string]string{"OIDC_ISSUER_URL": testIssuer, "OIDC_CLIENT_ID": "c"}, false},
+		{"blank groups claim", map[string]string{"OIDC_ISSUER_URL": testIssuer, "OIDC_CLIENT_ID": "c", "OIDC_GROUPS_CLAIM": " "}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, k := range []string{"OIDC_ISSUER_URL", "OIDC_CLIENT_ID", "ID_TOKEN_ENFORCE", "ID_TOKEN_EXPIRY_GRACE"} {
+			for _, k := range []string{"OIDC_ISSUER_URL", "OIDC_CLIENT_ID", "OIDC_GROUPS_CLAIM", "ID_TOKEN_ENFORCE", "ID_TOKEN_EXPIRY_GRACE"} {
 				t.Setenv(k, tc.env[k])
 			}
 			c, err := idTokenCheckFromEnv()
@@ -212,6 +245,9 @@ func TestIDTokenCheckFromEnv(t *testing.T) {
 			}
 			if err == nil && c.enforce {
 				t.Error("must default to shadow mode")
+			}
+			if err == nil && c.groupsClaim != "groups" {
+				t.Errorf("groups claim = %q, want oauth2-proxy's default \"groups\"", c.groupsClaim)
 			}
 		})
 	}
@@ -258,17 +294,23 @@ func TestWorkspaceProxyStripsAuthorization(t *testing.T) {
 func TestGatewayServeHTTPIDToken(t *testing.T) {
 	now := time.Now()
 	s := newTestSigner(t)
+	usersOnly := "Bearer " + s.sign(t, claims(now, func(c map[string]any) { c[testGroupsClaim] = []string{"quark8s_users"} }))
 	for _, tc := range []struct {
 		enforce bool
 		auth    string
 		path    string
 		want    int
+		groups  string // X-Forwarded-Groups; "" = not sent
 	}{
-		{true, "", "/quark8s/healthz", http.StatusOK}, // probes carry no token
-		{true, "", "/_gateway/healthz", http.StatusOK},
-		{true, "", "/", http.StatusUnauthorized},
-		{true, "Bearer " + s.sign(t, claims(now, nil)), "/quark8s/settings", http.StatusOK},
-		{false, "", "/quark8s/settings", http.StatusOK},
+		{true, "", "/quark8s/healthz", http.StatusOK, ""}, // probes carry no token
+		{true, "", "/_gateway/healthz", http.StatusOK, ""},
+		{true, "", "/", http.StatusUnauthorized, ""},
+		{true, "Bearer " + s.sign(t, claims(now, nil)), "/quark8s/settings", http.StatusOK, ""},
+		{true, "Bearer " + s.sign(t, claims(now, nil)), "/quark8s/settings", http.StatusOK, "quark8s_users,quark8s_admins"},
+		{true, usersOnly, "/quark8s/settings", http.StatusOK, "quark8s_users"},
+		{true, usersOnly, "/quark8s/settings", http.StatusUnauthorized, "quark8s_users,quark8s_admins"}, // forged admin
+		{false, usersOnly, "/quark8s/settings", http.StatusOK, "quark8s_users,quark8s_admins"},          // shadow: logged only
+		{false, "", "/quark8s/settings", http.StatusOK, ""},
 	} {
 		g := newGateway("X-Forwarded-Email", newMemRegistry(map[string]string{"jane@example.org": "jane"}), &fakeProv{}, 8080, nil)
 		g.idToken = s.check(tc.enforce, 0, now)
@@ -277,10 +319,13 @@ func TestGatewayServeHTTPIDToken(t *testing.T) {
 		if tc.auth != "" {
 			r.Header.Set("Authorization", tc.auth)
 		}
+		if tc.groups != "" {
+			r.Header.Set("X-Forwarded-Groups", tc.groups)
+		}
 		w := httptest.NewRecorder()
 		g.ServeHTTP(w, r)
 		if w.Code != tc.want {
-			t.Errorf("enforce=%v auth=%v path=%s: %d, want %d", tc.enforce, tc.auth != "", tc.path, w.Code, tc.want)
+			t.Errorf("enforce=%v auth=%v path=%s groups=%q: %d, want %d", tc.enforce, tc.auth != "", tc.path, tc.groups, w.Code, tc.want)
 		}
 	}
 }

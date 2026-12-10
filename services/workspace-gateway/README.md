@@ -14,8 +14,10 @@ browser ─▶ Envoy Gateway `edge` ─▶ oauth2-proxy (SSO) ─▶ workspace-g
   also forwards the user's OIDC ID token (`pass_authorization_header`: `Authorization: Bearer <id_token>`). The gateway
   verifies its signature against the issuer's JWKS (found by OIDC discovery on first use, then cached; `OIDC_ISSUER_URL`),
   `aud` = oauth2-proxy's client id (`OIDC_CLIENT_ID`, filled by `just gateway-deploy` from Secrets Manager
-  `agent-platform/oauth2-proxy`) and requires the token's `email` to equal the header's (case-insensitive). The decision is
-  the pure function `idTokenProblem`; `/quark8s/healthz` is exempt. It needs egress to the configured issuer on port 443.
+  `agent-platform/oauth2-proxy`) and requires the token's `email` to equal the header's (case-insensitive). Every group
+  in `X-Forwarded-Groups`, which grants admin and picks the persona, must be in the token's groups claim
+  (`OIDC_GROUPS_CLAIM`, = oauth2-proxy's `oidc_groups_claim`; exact names), so a real token can't carry a forged
+  `quark8s_admins`. The decision is the pure function `idTokenProblem`; `/quark8s/healthz` is exempt. It needs egress to the configured issuer on port 443.
   * **Shadow mode** (`ID_TOKEN_ENFORCE=false`, the default): a failure logs `id token check failed` (WARN: reason,
     email, never the token; once a minute per user and reason) and the request continues. Once an hour per user,
     `id token ok` (INFO) logs the token's `lifetime` (`exp - iat`), `age` and `remaining` validity so you can measure

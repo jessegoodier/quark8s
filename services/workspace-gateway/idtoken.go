@@ -3,13 +3,15 @@ package main
 // Proof that X-Forwarded-Email really came from oauth2-proxy: oauth2-proxy forwards the user's OIDC ID token as
 // `Authorization: Bearer <id_token>` (pass_authorization_header, k8s/platform/oauth2-proxy/values.yaml). The gateway
 // verifies its signature against the issuer's JWKS, checks the client ID as the audience, and requires the token's
-// email to match the header. Without this, the only thing stopping a forged header is the NetworkPolicy source check.
+// email to match the header and its groups claim to contain every group in X-Forwarded-Groups (which decides admin
+// and persona). Without this, the only thing stopping forged headers is the NetworkPolicy source check.
 //
 // Shadow mode (ID_TOKEN_ENFORCE unset/false) only logs failures. The token never reaches a log or an upstream
 // (stripForwarded removes Authorization).
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -26,6 +28,7 @@ import (
 // verifiedToken is what the policy needs from an ID token whose signature, issuer and audience already checked out.
 type verifiedToken struct {
 	Email            string
+	Groups           []string // the groups claim (OIDC_GROUPS_CLAIM); nil when the token has none
 	IssuedAt, Expiry time.Time
 }
 
@@ -41,10 +44,14 @@ type verifiedToken struct {
 //     cookie_refresh shorter than the provider's ID token lifetime a forwarded token is never expired. Grace is how
 //     long after expiry the gateway still accepts one (0 = strict, the default).
 //  6. The token's email equals the header's, ignoring case and surrounding space.
+//  7. Every group oauth2-proxy forwarded (X-Forwarded-Groups) is in the token's groups claim. The gateway grants admin
+//     and picks personas from that header, so a caller holding any user's real token must not be able to add
+//     quark8s_admins to it. oauth2-proxy takes the session's groups from the same claim, so it never forwards one the
+//     token lacks. Fewer forwarded groups than the token has is fine: it only grants less.
 //
 // It is pure: the clock, the header values and the verification function come in as arguments.
-func idTokenProblem(now time.Time, authHeader, forwardedEmail string, verify func(raw string) (verifiedToken, error),
-	grace time.Duration) (string, verifiedToken) {
+func idTokenProblem(now time.Time, authHeader, forwardedEmail string, forwardedGroups []string,
+	verify func(raw string) (verifiedToken, error), grace time.Duration) (string, verifiedToken) {
 	if normalizeEmail(forwardedEmail) == "" {
 		return "no forwarded email", verifiedToken{}
 	}
@@ -67,8 +74,45 @@ func idTokenProblem(now time.Time, authHeader, forwardedEmail string, verify fun
 		return problemExpired, tok
 	case normalizeEmail(tok.Email) != normalizeEmail(forwardedEmail):
 		return "token email does not match the forwarded email", tok
+	case len(groupsNotInToken(forwardedGroups, tok.Groups)) > 0:
+		return problemGroups, tok
 	}
 	return "", tok
+}
+
+const problemGroups = "forwarded groups are not in the token's groups claim"
+
+// groupsNotInToken lists the forwarded groups (header values, each a comma list, as groupList reads them) that the
+// token's groups claim does not contain. Names compare exactly after trimming space, as oauth2-proxy forwards them.
+func groupsNotInToken(forwardedHeaders, tokenGroups []string) []string {
+	inToken := map[string]bool{}
+	for _, g := range tokenGroups {
+		inToken[strings.TrimSpace(g)] = true
+	}
+	var missing []string
+	for _, g := range strings.Split(groupList(forwardedHeaders), ",") {
+		if g != "" && !inToken[g] {
+			missing = append(missing, g)
+		}
+	}
+	return missing
+}
+
+// claimGroups reads a groups claim the way oauth2-proxy does for the common shapes: a list of strings, or one string
+// (a single group). An absent or null claim is no groups. Any other shape is an error, so the request is denied.
+func claimGroups(raw json.RawMessage) ([]string, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
+	}
+	var list []string
+	if err := json.Unmarshal(raw, &list); err == nil {
+		return list, nil
+	}
+	var one string
+	if err := json.Unmarshal(raw, &one); err == nil {
+		return []string{one}, nil
+	}
+	return nil, errors.New("groups claim is not a string or a list of strings")
 }
 
 // problemExpired is the one idTokenProblem reason a fresh sign-in fixes (see reauthOnFailure).
@@ -121,30 +165,38 @@ func rejectIDToken(w http.ResponseWriter, r *http.Request, problem string) {
 
 // idTokenCheck applies idTokenProblem to requests and logs; enforce decides whether a problem blocks the request.
 type idTokenCheck struct {
-	verify  func(ctx context.Context, raw string) (*oidc.IDToken, error)
-	enforce bool
-	grace   time.Duration
-	now     func() time.Time
+	verify      func(ctx context.Context, raw string) (*oidc.IDToken, error)
+	enforce     bool
+	grace       time.Duration
+	groupsClaim string // the token claim holding the user's groups (oauth2-proxy's oidc_groups_claim)
+	now         func() time.Time
 
 	mu     sync.Mutex
 	logged map[string]time.Time // log key -> last time logged, so a busy browser doesn't flood the log
 }
 
-// allow reports whether r may proceed, and the problem if its token failed. Shadow mode always says yes.
-func (c *idTokenCheck) allow(r *http.Request, email string) (bool, string) {
+// allow reports whether r may proceed, and the problem if its token failed. groups are the forwarded group header
+// values. Shadow mode always says yes.
+func (c *idTokenCheck) allow(r *http.Request, email string, groups []string) (bool, string) {
 	now := c.now()
-	problem, tok := idTokenProblem(now, r.Header.Get("Authorization"), email, func(raw string) (verifiedToken, error) {
+	problem, tok := idTokenProblem(now, r.Header.Get("Authorization"), email, groups, func(raw string) (verifiedToken, error) {
 		t, err := c.verify(r.Context(), raw)
 		if err != nil {
 			return verifiedToken{}, err
 		}
-		var claims struct {
-			Email string `json:"email"`
-		}
+		var claims map[string]json.RawMessage
+		var addr string
 		if err := t.Claims(&claims); err != nil {
 			return verifiedToken{}, errors.New("claims unreadable")
 		}
-		return verifiedToken{Email: claims.Email, IssuedAt: t.IssuedAt, Expiry: t.Expiry}, nil
+		if e, ok := claims["email"]; ok && json.Unmarshal(e, &addr) != nil {
+			return verifiedToken{}, errors.New("email claim is not a string")
+		}
+		gs, err := claimGroups(claims[c.groupsClaim])
+		if err != nil {
+			return verifiedToken{}, err
+		}
+		return verifiedToken{Email: addr, Groups: gs, IssuedAt: t.IssuedAt, Expiry: t.Expiry}, nil
 	}, c.grace)
 	if problem == "" {
 		// Measures the issuer's token lifetime and how old the forwarded token gets (see ID_TOKEN_ENFORCE in deployment.yaml).
@@ -155,7 +207,11 @@ func (c *idTokenCheck) allow(r *http.Request, email string) (bool, string) {
 		return true, ""
 	}
 	if c.once("bad|"+email+"|"+problem, time.Minute, now) {
-		slog.Warn("id token check failed", "reason", problem, "email", email, "enforce", c.enforce)
+		args := []any{"reason", problem, "email", email, "enforce", c.enforce}
+		if problem == problemGroups { // group names aren't secret, and they say what to fix at the issuer
+			args = append(args, "groups_not_in_token", strings.Join(groupsNotInToken(groups, tok.Groups), ","))
+		}
+		slog.Warn("id token check failed", args...)
 	}
 	return !c.enforce, problem
 }
@@ -212,6 +268,7 @@ func (d *discoveringVerifier) verify(ctx context.Context, raw string) (*oidc.IDT
 }
 
 // idTokenCheckFromEnv reads OIDC_ISSUER_URL, OIDC_CLIENT_ID (the oauth2-proxy client; both required),
+// OIDC_GROUPS_CLAIM (= oauth2-proxy's oidc_groups_claim; default "groups", oauth2-proxy's default),
 // ID_TOKEN_ENFORCE (default false: shadow mode) and ID_TOKEN_EXPIRY_GRACE (default 0).
 func idTokenCheckFromEnv() (*idTokenCheck, error) {
 	issuer, client := env("OIDC_ISSUER_URL", ""), env("OIDC_CLIENT_ID", "")
@@ -230,6 +287,11 @@ func idTokenCheckFromEnv() (*idTokenCheck, error) {
 	if err != nil || grace < 0 {
 		return nil, errors.New("bad ID_TOKEN_EXPIRY_GRACE")
 	}
+	groupsClaim := strings.TrimSpace(env("OIDC_GROUPS_CLAIM", "groups"))
+	if groupsClaim == "" {
+		return nil, errors.New("OIDC_GROUPS_CLAIM must not be empty")
+	}
 	dv := &discoveringVerifier{issuer: issuer, clientID: client, now: time.Now}
-	return &idTokenCheck{verify: dv.verify, enforce: enforce, grace: grace, now: time.Now, logged: map[string]time.Time{}}, nil
+	return &idTokenCheck{verify: dv.verify, enforce: enforce, grace: grace, groupsClaim: groupsClaim, now: time.Now,
+		logged: map[string]time.Time{}}, nil
 }
