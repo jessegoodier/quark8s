@@ -40,7 +40,8 @@ const settingsSide = `
 {{if .SSHNav}}<a href="/quark8s/settings/advanced#ssh">SSH</a>{{end}}
 {{if .AppPairing}}<a href="/quark8s/settings/advanced#apps">Pair mobile app</a>{{end}}
 <a href="/quark8s/settings/advanced#new-workspace">New workspace</a>
-<a href="/quark8s/settings/advanced#personas">Persona rules</a>{{end}}
+<a href="/quark8s/settings/advanced#personas">Persona rules</a>
+{{if .GitHubInstallURL}}<a href="/quark8s/settings/advanced#repo-access">Repository access</a>{{end}}{{end}}
 {{if .Admin}}<h3>Admin</h3><a href="/quark8s/admin">Workspaces dashboard</a><a href="/quark8s/admin/resources">Resources</a><a href="/quark8s/admin/groups">Groups</a>{{end}}
 </nav>
 </aside>
@@ -111,14 +112,6 @@ in it. Open one in another browser profile to use two side by side.{{end}}</p>
 <a class="btn" href="/quark8s/github/connect" style="margin-left:auto">Reconnect</a>{{else}}<span class="muted">Not connected.</span>
 <a class="btn primary" href="/quark8s/github/connect" style="margin-left:auto">Connect GitHub</a>{{end}}</div>
 {{else}}<div class="box muted">Create your workspace first.</div>{{end}}
-{{if .GitHubInstallURL}}<div class="box">
-<p><strong>Repository access</strong></p>
-<p class="desc">Install the GitHub App on your account or any organization, and choose the repositories quark8s may use.
-An organization you don't own may need its owner's approval. Installing only grants access: any changes quark8s makes on
-GitHub are attributed to your connected GitHub account.</p>
-<a class="btn" href="{{.GitHubInstallURL}}" target="_blank" rel="noopener noreferrer"
-aria-label="Install GitHub App (opens in a new tab)">Install GitHub App <span aria-hidden="true">↗</span></a>
-</div>{{end}}
 </section>
 
 <section id="git">
@@ -274,6 +267,17 @@ group you are in wins. Admins may pick another persona when creating one. Existi
 </tbody></table>
 </div>
 </section>
+{{if .GitHubInstallURL}}
+<section id="repo-access">
+<h2>Repository access</h2>
+<div class="box">
+<p class="desc">Install the GitHub App on your account or any organization, and choose the repositories quark8s may use.
+An organization you don't own may need its owner's approval. Installing only grants access: any changes quark8s makes on
+GitHub are attributed to your connected GitHub account.</p>
+<a class="btn" href="{{.GitHubInstallURL}}" target="_blank" rel="noopener noreferrer"
+aria-label="Install GitHub App (opens in a new tab)">Install GitHub App <span aria-hidden="true">↗</span></a>
+</div>
+</section>{{end}}
 </div></div>` + pageEnd))
 
 // sshOn reports whether this quark8s offers SSH at all; sshDenied says whether it offers it to someone.

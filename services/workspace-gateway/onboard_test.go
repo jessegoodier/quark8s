@@ -1082,8 +1082,8 @@ func TestSettingsSteps(t *testing.T) {
 	g.github = newGitHubConnect("cid", "secret", "my-app", []string{"https://t4.example"}, nil)
 	g.bob = &memBobKeys{keys: map[string]string{}}
 	done := `aria-label="done"`
-	if b := onboardReq(g, http.MethodGet, settingsPath, "new@example.org", "").Body.String(); !strings.Contains(b, installLink) {
-		t.Error("settings page for a user without a workspace lacks the GitHub App install link")
+	if b := onboardReq(g, http.MethodGet, settingsPath, "new@example.org", "").Body.String(); strings.Contains(b, installLink) || strings.Contains(b, "Install GitHub App") {
+		t.Error("settings page for a user without a workspace shows the Repository access box")
 	}
 	// Ready workspace: step 1 done (nav and heading); GitHub, git identity and Bob not yet.
 	b := onboardReq(g, http.MethodGet, settingsPath, email, "").Body.String()
@@ -1101,9 +1101,26 @@ func TestSettingsSteps(t *testing.T) {
 	if n := strings.Count(b, done); n != 8 {
 		t.Errorf("all four steps done: %d checkmarks, want 8", n)
 	}
-	if !strings.Contains(b, installLink) {
-		t.Error("settings page for a connected user lacks the GitHub App install link")
+	if strings.Contains(b, installLink) || strings.Contains(b, "Install GitHub App") {
+		t.Error("settings page for a connected user still shows the GitHub App install link")
 	}
+	if !strings.Contains(b, `href="/quark8s/settings/advanced#repo-access">Repository access</a>`) {
+		t.Error("admin settings nav lacks the Repository access link")
+	}
+	adv := onboardReq(g, http.MethodGet, advancedPath, email, "").Body.String()
+	for _, want := range []string{`id="repo-access"`, "Install the GitHub App on your account", installLink, "Install GitHub App"} {
+		if !strings.Contains(adv, want) {
+			t.Errorf("advanced page lacks %q", want)
+		}
+	}
+	g.github = newGitHubConnect("cid", "secret", "", []string{"https://t4.example"}, nil)
+	if adv := onboardReq(g, http.MethodGet, advancedPath, email, "").Body.String(); strings.Contains(adv, `id="repo-access"`) || strings.Contains(adv, "#repo-access") {
+		t.Error("advanced page shows Repository access without an install URL")
+	}
+	if b := onboardReq(g, http.MethodGet, settingsPath, email, "").Body.String(); strings.Contains(b, "#repo-access") {
+		t.Error("settings nav links Repository access without an install URL")
+	}
+	g.github = newGitHubConnect("cid", "secret", "my-app", []string{"https://t4.example"}, nil)
 	// Creating: GitHub can be connected already; git identity waits for the workspace.
 	reg.mu.Lock()
 	ws.Status, ws.GitHubLogin = statusCreating, ""

@@ -242,21 +242,30 @@ func TestParsePublicURLs(t *testing.T) {
 // The settings page offers GitHub only when it works, and links this quark8s's own app.
 func TestSettingsGitHubSection(t *testing.T) {
 	g, _, _ := githubGateway(t, onOrg, false)
-	page := func() string {
-		r := httptest.NewRequest(http.MethodGet, settingsPath, nil)
+	// The install link lives on the admin-only Advanced page, not the settings page.
+	pageAt := func(path string) string {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
 		r.Header.Set("X-Forwarded-Email", "a@x.com")
+		r.Header.Set("X-Forwarded-Groups", defaultAdminGroups)
 		r.Header.Set("Cookie", noticeCookie+"="+noticeVersion)
 		w := httptest.NewRecorder()
 		g.ServeHTTP(w, r)
 		return w.Body.String()
 	}
+	page := func() string { return pageAt(settingsPath) }
 	const connect, install = `href="/quark8s/github/connect"`, `href="https://github.com/apps/my-app/installations/new"`
-	if b := page(); !strings.Contains(b, connect) || !strings.Contains(b, install) {
+	if b := page(); !strings.Contains(b, connect) || strings.Contains(b, install) {
 		t.Fatalf("GitHub on: %s", b)
+	}
+	if b := pageAt(advancedPath); !strings.Contains(b, install) {
+		t.Fatalf("GitHub on, advanced page: %s", b)
 	}
 	g.github.slug = ""
 	if b := page(); !strings.Contains(b, connect) || strings.Contains(b, "/installations/new") {
 		t.Fatalf("no slug: %s", b)
+	}
+	if b := pageAt(advancedPath); strings.Contains(b, "/installations/new") {
+		t.Fatalf("no slug, advanced page: %s", b)
 	}
 	g.github = nil
 	if b := page(); strings.Contains(b, connect) || strings.Contains(b, "/installations/new") || !strings.Contains(b, "set up on this quark8s") {
