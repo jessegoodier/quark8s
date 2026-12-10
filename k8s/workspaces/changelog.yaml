@@ -13,6 +13,16 @@
 # title and add anything a user would notice before merging. The gateway refuses to load a malformed file and shows
 # versions without notes instead.
 
+- version: 0.4.5
+  date: "2026-12-10"
+  title: Agent and tool updates
+  changes:
+    - Codex 0.175.0 → 0.176.0.
+    - uv 0.13.13 → 0.13.14.
+    - ruff 0.17.6 → 0.17.7.
+    - aws-cli 2.43.6 → 2.43.7.
+    - maven 3.10.2 → 3.10.3.
+
 - version: 0.4.4
   date: "2026-12-10"
   title: Kiro CLI in every workspace, with your own API key

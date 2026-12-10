@@ -1,10 +1,10 @@
 # sha256 of every file the workspace image build (and CI) downloads by URL: "<sha256>  <url>".
 # images/base/scripts/fetch-verified.sh checks downloads against these lines; scripts/image-checksums.py writes them
 # (cross-checked with upstream's checksum file where there is one). Do not edit by hand.
-d4eea36ee6228f6c6bbcf0aea4ebf66fe0e595eedc6cffe628d7b8ba3623390f  https://github.com/astral-sh/ruff/releases/download/0.17.6/ruff-aarch64-unknown-linux-gnu.tar.gz
-94b33791f48cd54ab35ad673a443a5c001d3e6d87effeaba9899070b700d45f3  https://github.com/astral-sh/ruff/releases/download/0.17.6/ruff-x86_64-unknown-linux-gnu.tar.gz
-0fde2c32458c8679c6abfd391a99a3c313527d777859ac2331aa9882bff0aa9e  https://github.com/astral-sh/uv/releases/download/0.13.13/uv-aarch64-unknown-linux-gnu.tar.gz
-f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9  https://github.com/astral-sh/uv/releases/download/0.13.13/uv-x86_64-unknown-linux-gnu.tar.gz
+e89128ab7eee13d3d641b40098146ad7d4171f70bbb11a358838dc019a9dede3  https://github.com/astral-sh/ruff/releases/download/0.17.7/ruff-aarch64-unknown-linux-gnu.tar.gz
+1dedddb9cf7cf14b1e15192a5b8fc916a0fcab9517ada3a1a861f9cbcdd3a3cf  https://github.com/astral-sh/ruff/releases/download/0.17.7/ruff-x86_64-unknown-linux-gnu.tar.gz
+491d65a789c851fd4c05d7bcd053086bcfd0c949f4bacf80dff267da2d2b16bc  https://github.com/astral-sh/uv/releases/download/0.13.14/uv-aarch64-unknown-linux-gnu.tar.gz
+7102a7a85acbd33cd847451ead0b1e955ce28029e17ddb6bcc2bbc35f8fa2595  https://github.com/astral-sh/uv/releases/download/0.13.14/uv-x86_64-unknown-linux-gnu.tar.gz
 23871b1702bfd550fb5f901778fd4290ecf2ee034a45a889fbe96d89b188086d  https://github.com/casey/just/releases/download/1.59.0/just-1.59.0-aarch64-unknown-linux-musl.tar.gz
 409044617b6f06517c1035e55ca38c8c856ff8b650e41bc2aa1ef82d5903a23e  https://github.com/casey/just/releases/download/1.59.0/just-1.59.0-x86_64-unknown-linux-musl.tar.gz
 1bbab1a7006c882dcfb729ea48dd592958b0a681b38da26692018f941955266d  https://github.com/cli/cli/releases/download/v2.106.1/gh_2.106.1_linux_amd64.tar.gz
