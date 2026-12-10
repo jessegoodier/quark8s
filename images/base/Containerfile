@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1.7
 #
 # Workspace images, two targets:
-#   base    Quark, VSCodium Web, Claude Code, Codex, Chrome and development tools.
-#   agents  base + Bob, Kiro and Pi. Personas engineering and bedrock-users.
+#   base    Quark, VSCodium Web, Claude Code, Codex, Kiro CLI, Chrome and development tools.
+#   agents  base + Bob and Pi. Personas engineering and bedrock-users.
 # Build:  docker buildx build --platform linux/amd64 --target base -f images/base/Containerfile -t workspace-base images/base
 #         linux/arm64 builds too (local kind clusters on arm64 Macs); EKS runs amd64. Downloads name their asset through
 #         scripts/arch.sh, which fails the build on any other architecture.
@@ -198,9 +198,11 @@ RUN git lfs install --system --skip-repo \
  && chmod 0644 /etc/gitconfig /etc/ssh/sshd_config.workspace \
       /etc/zsh/workspace.zsh /etc/starship.toml \
       /etc/codex/config.toml \
+      /etc/kiro/default-settings.json \
       /usr/share/workspace/seed/claude-mcp.json \
+      /usr/share/workspace/seed/kiro-cli.json /usr/share/workspace/seed/kiro-agent-quark8s.json \
  && chmod 0755 /usr/local/bin/workspace-entrypoint /usr/local/bin/workspace-pairing /usr/local/bin/workspace-versions \
-      /usr/local/bin/workspace-motd
+      /usr/local/bin/workspace-motd /usr/local/bin/kiro-cli
 
 # ---- Runtime environment ----------------------------------------------------
 # mise: tools baked at build time live in /opt/mise/installs and are exposed to
@@ -231,6 +233,7 @@ ENV MISE_SHARED_INSTALL_DIRS=/opt/mise/installs \
     CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS=1 \
     PI_SKIP_VERSION_CHECK=1 \
     PI_TELEMETRY=0 \
+    KIRO_DEFAULT_SETTINGS=/etc/kiro/default-settings.json \
     DO_NOT_TRACK=1 \
     CHECKPOINT_DISABLE=1 \
     TRIVY_DISABLE_TELEMETRY=true \
@@ -300,6 +303,28 @@ RUN without-trust-env npm install -g --no-fund --no-audit --registry=https://reg
       "@openai/codex@${CODEX_VERSION}" \
  && npm cache clean --force
 
+# ---- Kiro CLI ----------------------------------------------------------------
+# Kiro CLI (`kiro-cli`): the release zip holds one self-contained binary. The host publishes per-version sha256s only
+# in https://prod.download.cli.kiro.dev/stable/index.json, so the checksums are pinned here (x86_64 and aarch64 zips);
+# scripts/image-bump-versions.py bumps all three together. Users sign in themselves (`kiro-cli login`) or save a Kiro
+# API key on /quark8s/settings; either way it is billed to their Kiro subscription, not Bedrock. The binary goes in
+# /usr/local/libexec/kiro-cli: /usr/local/bin/kiro-cli (rootfs) is a wrapper that sets
+# KIRO_API_KEY=ksk_placeholder when egress puts the saved key in (k8s/workspaces/egress-rules-kiro-api-key.yaml).
+ARG KIRO_VERSION=3.10.1
+ARG KIRO_SHA256=3a710a9fc95cc0e5f8a3ebdd531e4ee2edc956c322dc4c1a3114a8b9a9853a5a
+ARG KIRO_SHA256_ARM64=347535d2ac07d18777e444e7cdcbe49e20fa4059525030dd02718313a20f4744
+RUN --mount=type=bind,source=scripts,target=/scripts \
+    gnu=$(/scripts/arch.sh gnu) && d=$(mktemp -d) \
+ && if [ "$gnu" = aarch64 ]; then sha=${KIRO_SHA256_ARM64}; else sha=${KIRO_SHA256}; fi \
+ && without-trust-env curl -fsSL --retry 3 -o "$d/kiro.zip" \
+      "https://prod.download.cli.kiro.dev/stable/${KIRO_VERSION}/kirocli-${gnu}-linux.zip" \
+ && echo "${sha}  $d/kiro.zip" | sha256sum -c - \
+ && install -d -m 0755 /usr/local/libexec/kiro-cli \
+ && unzip -q -j "$d/kiro.zip" kirocli/bin/kiro-cli -d /usr/local/libexec/kiro-cli \
+ && chmod 0755 /usr/local/libexec/kiro-cli/kiro-cli \
+ && grep -q 'kiro-cli wrapper' /usr/local/bin/kiro-cli \
+ && rm -rf "$d"
+
 # ---- VSCodium Web and the workspace HTTP entry point ------------------------
 ARG VSCODIUM_VERSION=1.143.17232
 ARG GOOD_BRANCH_MANAGER_VERSION=0.3.13
@@ -339,7 +364,7 @@ EXPOSE 8080 8081
 # and traps SIGTERM so workspace-gateway can sync-suspend evicted actors.
 ENTRYPOINT ["/usr/local/bin/workspace-entrypoint"]
 
-# ---- agents: Bob, Kiro and Pi --------------------------------------------
+# ---- agents: Bob and Pi ----------------------------------------------------
 FROM base AS agents
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 USER 0:0
@@ -348,18 +373,9 @@ ARG TARGETARCH
 # at install or first use, without verifying it if SHA256SUMS is missing. To add it back, fetch officecli-linux-x64 with
 # fetch-verified.sh, pinned to the version @ibm/bob depends on.
 ARG BOB_VERSION=2.1.0
-# Kiro CLI (`kiro-cli`): the release zip holds one self-contained binary. The host publishes per-version sha256s only
-# in https://prod.download.cli.kiro.dev/stable/index.json, so the checksums are pinned here (x86_64 and aarch64 zips);
-# scripts/image-bump-versions.py bumps all three together. Users sign in themselves (`kiro-cli login`) or save a Kiro
-# API key on /quark8s/settings; either way it is billed to their Kiro subscription, not Bedrock. The binary goes in
-# /usr/local/libexec/kiro-cli: /usr/local/bin/kiro-cli (agents-rootfs) is a wrapper that sets
-# KIRO_API_KEY=ksk_placeholder when egress puts the saved key in (k8s/workspaces/egress-rules-kiro-api-key.yaml).
-ARG KIRO_VERSION=3.10.1
-ARG KIRO_SHA256=3a710a9fc95cc0e5f8a3ebdd531e4ee2edc956c322dc4c1a3114a8b9a9853a5a
-ARG KIRO_SHA256_ARM64=347535d2ac07d18777e444e7cdcbe49e20fa4059525030dd02718313a20f4744
 
 # Bob sends a placeholder API key that the credential provider replaces at egress.
-ENV BOB_API_KEY=placeholder KIRO_DEFAULT_SETTINGS=/etc/kiro/default-settings.json
+ENV BOB_API_KEY=placeholder
 COPY agents-rootfs/ /
 RUN without-trust-env env OFFICECLI_SKIP_BINARY_DOWNLOAD=1 npm install -g --no-fund --no-audit \
       --registry=https://registry.npmjs.org/ "@ibm/bob@${BOB_VERSION}" \
@@ -367,19 +383,6 @@ RUN without-trust-env env OFFICECLI_SKIP_BINARY_DOWNLOAD=1 npm install -g --no-f
  && rm -rf "$bob/node_modules/@officecli" "$bob/node_modules/.bin/officecli" \
  && ! find "$(npm root -g)" -path '*@officecli*' -print -quit | grep -q . \
  && npm cache clean --force
-
-# ---- Kiro CLI --------------------------------------------------------------
-RUN --mount=type=bind,source=scripts,target=/scripts \
-    gnu=$(/scripts/arch.sh gnu) && d=$(mktemp -d) \
- && if [ "$gnu" = aarch64 ]; then sha=${KIRO_SHA256_ARM64}; else sha=${KIRO_SHA256}; fi \
- && without-trust-env curl -fsSL --retry 3 -o "$d/kiro.zip" \
-      "https://prod.download.cli.kiro.dev/stable/${KIRO_VERSION}/kirocli-${gnu}-linux.zip" \
- && echo "${sha}  $d/kiro.zip" | sha256sum -c - \
- && install -d -m 0755 /usr/local/libexec/kiro-cli \
- && unzip -q -j "$d/kiro.zip" kirocli/bin/kiro-cli -d /usr/local/libexec/kiro-cli \
- && chmod 0755 /usr/local/libexec/kiro-cli/kiro-cli \
- && grep -q 'kiro-cli wrapper' /usr/local/bin/kiro-cli \
- && rm -rf "$d"
 
 # Pi coding agent (`pi`): npm package, installed with --ignore-scripts. No credentials: users sign in with their own
 # account (`/login` in pi). workspace-entrypoint seeds its settings only where it is installed.

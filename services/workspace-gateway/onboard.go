@@ -154,7 +154,7 @@ It is not shown again.</p>
 {{if .Kiro}}
 <section id="kiro">
 <h2><span class="step">5</span>Kiro API key{{if not .KiroKeySaved.IsZero}}<span class="done" role="img" aria-label="done">✓</span>{{end}}<span class="tag">Optional</span></h2>
-<p class="desc">If your workspace includes Kiro, save an API key and <code>kiro-cli</code> (and Kiro in Quark) signs in with it,
+<p class="desc">Save an API key and <code>kiro-cli</code> (and Kiro in Quark) signs in with it,
 no <code>kiro-cli login</code> needed. Create a key in the Kiro web portal
 (<a href="https://app.kiro.dev" target="_blank" rel="noopener noreferrer" aria-label="app.kiro.dev (opens in a new tab)">app.kiro.dev&nbsp;↗</a>, API Keys).
 Keys need Kiro Pro or higher; on a subscription your company manages, its Kiro admin turns them on. Use is billed to
