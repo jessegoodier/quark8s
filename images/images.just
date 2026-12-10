@@ -30,6 +30,10 @@ images-lint:
 images-bump:
     scripts/image-bump-versions.py
 
+# Bump the tool pins (base/mise.toml, the Containerfile's tool ARGs) to releases at least 2 days old. Then images-bump for a new IMAGE_VERSION.
+images-bump-tools *args:
+    scripts/image-bump-tools.py {{args}}
+
 # Build workspace/base and workspace/agents :<IMAGE_VERSION> and smoke-test them (versions, /versions.txt, quarkd, pairing, seeds).
 images-base-test *args:
     scripts/image-build-test.py {{args}}
