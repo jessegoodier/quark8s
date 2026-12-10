@@ -3,7 +3,7 @@
 # requires-python = ">=3.14,<3.15"
 # dependencies = [
 #     "awscrt>=0.38.0",  # needed by botocore's 'login' credential provider (aws login profiles)
-#     "boto3[crt]>=1.44.19",  # crt: needed for `aws login` (login_session) profiles
+#     "boto3[crt]>=1.44.20",  # crt: needed for `aws login` (login_session) profiles
 #     "rich>=15.0.0",
 # ]
 # ///
