@@ -1,6 +1,12 @@
-# Daily at 10:00 America/New_York (and on demand; `force` skips the release check): if Claude Code, Bob, Codex, Pi, Kiro or Quark has a new release, bump
-# images/base/Containerfile and its IMAGE_VERSION, open a PR, and start ci-workspace-image-build on the PR's branch. That
-# tests both architectures and publishes them to GHCR, so the image is ready when the PR merges: `just kind-up`.
+# Daily at 10:00 America/New_York (and on demand; `force` skips the release check):
+#   1. Scan the published workspace-agents:<IMAGE_VERSION> (a superset of base) with trivy and keep the
+#      "Workspace image vulnerabilities" issue (label image-vulns) listing its fixable CRITICAL and HIGH CVEs.
+#   2. Bump if Claude Code, Bob, Codex, Pi, Kiro or Quark has a new release, or a pinned tool (images/base/mise.toml, the
+#      tool ARGs in the Containerfile) has a release at least 2 days old (scripts/image-bump-tools.py). The cooldown keeps a
+#      pulled or compromised release out; a fixable CRITICAL drops it and takes the newest tools now. A fixable CRITICAL
+#      in Ubuntu's packages forces a rebuild even with nothing to bump: the Containerfile's apt-get upgrade fixes it.
+#   3. Open a PR with the new IMAGE_VERSION and start ci-workspace-image-build on its branch. That tests both
+#      architectures and publishes them to GHCR, so the image is ready when the PR merges: `just kind-up`.
 # Needs the repo setting "Allow GitHub Actions to create and approve pull requests" (Settings > Actions > General). No AWS access.
 name: update-workspace-images
 
@@ -19,7 +25,8 @@ permissions:
   contents: write # push the bump branch
   pull-requests: write
   actions: write # start ci and ci-workspace-image-build on the bump branch
-  packages: read # see which image tags are taken
+  packages: read # see which image tags are taken, and pull the published image to scan it
+  issues: write # the vulnerability report issue
 
 concurrency:
   group: update-workspace-images
@@ -33,7 +40,7 @@ jobs:
   bump:
     name: Bump the workspace images
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 40 # the scan reads a multi-GB image
     steps:
       # Cron is UTC: run only the entry that is 10:00 in New York today (delay-proof, unlike checking the hour).
       - name: Skip unless it is 10:00 in New York (DST guard)
@@ -54,18 +61,69 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: steps.go.outputs.run == 'true'
 
-      - name: Check Claude Code, Bob, Codex, Pi, Kiro and Quark for new releases
+      # image-bump-tools.py looks versions up with `mise latest`: the release the image pins, checksum-verified.
+      - name: Install mise for the tool version lookups
+        if: steps.go.outputs.run == 'true'
+        run: |
+          v=$(sed -n 's/^ARG MISE_VERSION=//p' images/base/Containerfile | head -n1)
+          url=https://github.com/jdx/mise/releases/download/v$v
+          images/base/scripts/fetch-verified.sh "$url/mise-v$v-linux-x64.tar.gz" "$url/SHASUMS256.txt" "$RUNNER_TEMP/mise.tgz"
+          tar -xzf "$RUNNER_TEMP/mise.tgz" -C "$RUNNER_TEMP" mise/bin/mise
+          echo "$RUNNER_TEMP/mise/bin" >> "$GITHUB_PATH"
+
+      # A failed scan (e.g. IMAGE_VERSION not published yet) must not hold back the release check below.
+      - name: Scan the published workspace image for vulnerabilities
+        id: scan
+        if: steps.go.outputs.run == 'true'
+        continue-on-error: true
+        env:
+          TRIVY_PASSWORD: ${{ github.token }}
+        run: |
+          tag=$(sed -n 's/^ARG IMAGE_VERSION=//p' images/base/Containerfile)
+          TRIVY_USERNAME=$GITHUB_ACTOR scripts/image-scan.py --registry "$IMAGES" --report "$RUNNER_TEMP/vulns.md" "workspace-agents:$tag"
+
+      # One open issue holds the latest report; it closes when nothing CRITICAL or HIGH is fixable.
+      - name: Update the vulnerability report issue
+        if: steps.scan.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FIXABLE: ${{ steps.scan.outputs.critical-or-high }}
+        run: |
+          title="Workspace image vulnerabilities"
+          run="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          printf '\n_From the [update-workspace-images run](%s)._\n' "$run" >> "$RUNNER_TEMP/vulns.md"
+          gh label create image-vulns --color B60205 --description "trivy findings in the workspace images" --force
+          issue=$(gh issue list --label image-vulns --state open --json number -q '.[0].number')
+          if [ "$FIXABLE" -gt 0 ]; then
+            if [ -n "$issue" ]; then gh issue edit "$issue" --body-file "$RUNNER_TEMP/vulns.md"
+            else gh issue create --title "$title" --label image-vulns --body-file "$RUNNER_TEMP/vulns.md"; fi
+          elif [ -n "$issue" ]; then
+            gh issue close "$issue" --comment "No fixable CRITICAL or HIGH vulnerabilities as of $run."
+          fi
+
+      - name: Check agents and tools for new releases
         id: check
         if: steps.go.outputs.run == 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force }}
+          CRITICAL: ${{ steps.scan.outputs.critical || 0 }}
+          OS_CRITICAL: ${{ steps.scan.outputs.os-critical || 0 }}
         run: |
-          if [ "$FORCE" = true ]; then echo update=true >> "$GITHUB_OUTPUT"
-          elif scripts/image-bump-versions.py --check; then echo update=false >> "$GITHUB_OUTPUT"; else
-            [ $? -eq 1 ] || exit 1
-            echo update=true >> "$GITHUB_OUTPUT"
+          # The --check scripts exit 0 when up to date and 1 when an update is available; anything else stops the run.
+          has_update() { local rc=0; "$@" || rc=$?; [ "$rc" -le 1 ] || exit "$rc"; [ "$rc" -eq 1 ]; }
+          # The 2-day cooldown holds unless the image has a fixable CRITICAL: then take the newest tools now.
+          min_age=$([ "$CRITICAL" -gt 0 ] && echo 0d || echo 2d)
+          echo "min-age=$min_age" >> "$GITHUB_OUTPUT"
+          if [ "$FORCE" = true ]; then reason="forced"
+          elif [ "$OS_CRITICAL" -gt 0 ]; then reason="$OS_CRITICAL fixable CRITICAL CVE(s) in OS packages"
+          elif has_update scripts/image-bump-versions.py --check; then reason="new agent release"
+          elif has_update scripts/image-bump-tools.py --check --min-age "$min_age"; then
+            reason="tool releases at least $min_age old"
+            if [ "$CRITICAL" -gt 0 ]; then reason="$reason ($CRITICAL fixable CRITICAL CVE(s): no cooldown)"; fi
           fi
+          if [ -n "${reason:-}" ]; then printf 'update=true\nreason=%s\n' "$reason" >> "$GITHUB_OUTPUT"
+          else echo update=false >> "$GITHUB_OUTPUT"; fi
 
       # An unmerged bump PR already holds the next IMAGE_VERSION; merge (or close) it first.
       - name: Skip if an earlier bump PR is still open
@@ -77,12 +135,14 @@ jobs:
           pr=$(gh pr list --head "$BRANCH" --state open --json url -q '.[0].url')
           if [ -n "$pr" ]; then echo "::notice::bump PR still open, skipping: $pr"; printf 'open=true\npr=%s\n' "$pr" >> "$GITHUB_OUTPUT"; fi
 
-      - name: Bump versions and IMAGE_VERSION in the Containerfile
+      - name: Bump tools, agents and IMAGE_VERSION
         id: bump
         if: steps.check.outputs.update == 'true' && steps.pending.outputs.open != 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          MIN_AGE: ${{ steps.check.outputs.min-age }}
         run: |
+          scripts/image-bump-tools.py --min-age "$MIN_AGE"
           scripts/image-bump-versions.py
           echo "tag=$(sed -n 's/^ARG IMAGE_VERSION=//p' images/base/Containerfile)" >> "$GITHUB_OUTPUT"
 
@@ -114,6 +174,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.bump.outputs.tag }}
+          REASON: ${{ steps.check.outputs.reason }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898729+github-actions[bot]@users.noreply.github.com"
@@ -121,7 +182,7 @@ jobs:
           git commit -am "images: bump workspace images to $TAG"
           git push -f origin "$BRANCH"
           url=$(gh pr create --base "${{ github.ref_name }}" --head "$BRANCH" --title "images: bump workspace images to $TAG" \
-            --body "Automated by the \`update-workspace-images\` workflow ([run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})). \`ci-workspace-image-build\` is testing $TAG and publishing it to GHCR from this branch; merge when its checks pass, then \`just kind-up\` and \`just kind-migrate\`. If its checks fail, close this and raise \`IMAGE_VERSION\` on main: part of $TAG may already be published.")
+            --body "Automated by the \`update-workspace-images\` workflow ([run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}); reason: $REASON; the run's summary lists the version changes). \`ci-workspace-image-build\` is testing $TAG and publishing it to GHCR from this branch; merge when its checks pass, then \`just kind-up\` and \`just kind-migrate\`. If its checks fail, close this and raise \`IMAGE_VERSION\` on main: part of $TAG may already be published.")
           echo "url=$url" >> "$GITHUB_OUTPUT"
 
       # GitHub starts no pull_request or push runs for what this workflow's token does, only workflow_dispatch ones. They
@@ -147,7 +208,7 @@ jobs:
         run: |
           if [ "$GO" != true ]; then msg="Skipped: not 10:00 in New York (DST guard)."
           elif [ "$CHECK" != success ]; then msg="Release check failed; see the logs."
-          elif [ "$UPDATE" != true ]; then msg="Up to date: no new agent releases, nothing built."
+          elif [ "$UPDATE" != true ]; then msg="Up to date: no new agent or tool releases, nothing built."
           elif [ -n "$PENDING" ]; then msg="New releases found, but an earlier bump PR is still open: $PENDING"
           elif [ "$STATUS" != success ]; then msg="Bump to workspace images ${TAG:-?} failed; see the logs. ${PR:+Opened $PR}"
           else msg="Opened $PR and started the build of workspace images $TAG on it."; fi

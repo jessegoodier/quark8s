@@ -9,14 +9,21 @@
 """Scan the built workspace images with trivy and report unique CVEs per image by severity, with how many are fixable.
 
 Defaults to workspace/base:<IMAGE_VERSION> and workspace/agents:<IMAGE_VERSION> from the local Docker daemon (build them
-with scripts/image-build-test.py). With --registry, trivy reads them straight from ECR instead (no local image or pull,
-so CI can prune Docker first: Trivy's daemon mode exports a second full copy of each multi-GB image to disk).
+with scripts/image-build-test.py). With --registry, trivy reads them straight from the registry instead (no local image
+or pull, so CI can prune Docker first: Trivy's daemon mode exports a second full copy of each multi-GB image to disk).
+Registry credentials come from TRIVY_USERNAME/TRIVY_PASSWORD when set (GHCR in CI), otherwise from `aws ecr`.
 The scanner prints a table and also appends it to $GITHUB_STEP_SUMMARY in CI. Findings do not fail the run.
+
+--report writes the fixable CRITICAL and HIGH findings as markdown (update-workspace-images posts it as an issue). In
+CI it also sets the step outputs `critical` (unique fixable CRITICAL CVEs) and `os-critical` (those in OS packages,
+which a rebuild fixes on its own: the Containerfile upgrades Ubuntu's packages).
 
 Examples:
   ./scripts/image-scan.py
   ./scripts/image-scan.py alpine:3.10
   ./scripts/image-scan.py --registry "$(terraform -chdir=infra/terraform/envs/eks-quark8s-1 output -raw ecr_registry)"
+  TRIVY_USERNAME=me TRIVY_PASSWORD="$(gh auth token)" ./scripts/image-scan.py \
+    --registry ghcr.io/<owner>/quark8s --report vulns.md workspace-agents:0.4.0
 """
 
 import argparse
@@ -35,6 +42,8 @@ ROOT = Path(__file__).resolve().parent.parent
 CONTAINERFILE = ROOT / "images/base/Containerfile"
 TRIVY = "aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb"
 SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN"]
+REPORTED = ["CRITICAL", "HIGH"]  # severities --report lists one by one
+REPORT_LIMIT = 60_000  # GitHub issue bodies stop at 65,536 characters
 console = Console()
 
 
@@ -62,8 +71,9 @@ def trivy_json(image: str, registry: str | None) -> dict:
     ]
     env = os.environ.copy()
     if registry:
-        # The ECR token goes in by env name (-e NAME), so it never shows in argv or `ps`.
-        env |= {"TRIVY_USERNAME": "AWS", "TRIVY_PASSWORD": ecr_password()}
+        # The token goes in by env name (-e NAME), so it never shows in argv or `ps`.
+        if not env.get("TRIVY_PASSWORD"):
+            env |= {"TRIVY_USERNAME": "AWS", "TRIVY_PASSWORD": ecr_password()}
         docker += ["-e", "TRIVY_USERNAME", "-e", "TRIVY_PASSWORD"]
         trivy += ["--image-src", "remote", f"{registry}/{image}"]
     else:
@@ -99,6 +109,42 @@ def count(report: dict) -> dict[str, tuple[int, int]]:
     return {s: (len(found[s]), len(fixable[s])) for s in SEVERITIES}
 
 
+def fixable_findings(report: dict, severity: str) -> list[dict]:
+    """One row per (target, package, installed, fixed version) with a fix, listing its CVE IDs."""
+    rows: dict[tuple, dict] = {}
+    for result in report.get("Results") or []:
+        for v in result.get("Vulnerabilities") or []:
+            if v.get("Severity") != severity or not v.get("FixedVersion"):
+                continue
+            # Language packages are grouped under "Node.js", "Python", ...; PkgPath says which install they are in.
+            where = v.get("PkgPath") or result["Target"]
+            key = (where, result.get("Class", ""), v["PkgName"], v["InstalledVersion"], v["FixedVersion"])
+            rows.setdefault(key, {"cves": set()})["cves"].add(v["VulnerabilityID"])
+    return [
+        {"target": t, "class": c, "pkg": p, "installed": i, "fixed": f, "cves": sorted(r["cves"])}
+        for (t, c, p, i, f), r in sorted(rows.items())
+    ]
+
+
+def report_md(image: str, report: dict) -> list[str]:
+    md = [f"## `{image}`", ""]
+    for severity in REPORTED:
+        rows = fixable_findings(report, severity)
+        md.append(f"### {severity.title()}: {len({c for r in rows for c in r['cves']})} fixable")
+        if not rows:
+            md += ["", "None.", ""]
+            continue
+        md += ["", "| Where | Package | Installed | Fixed in | CVEs |", "|---|---|---|---|---|"]
+        for r in rows:
+            md.append(
+                f"| `{r['target']}` | {r['pkg']} | {r['installed']} | {r['fixed']} | "
+                + ", ".join(f"[{c}](https://avd.aquasec.com/nvd/{c.lower()})" for c in r["cves"])
+                + " |"
+            )
+        md.append("")
+    return md
+
+
 def cell(n: int, fix: int) -> str:
     return f"{n} ({fix} fixable)" if n else "0"
 
@@ -112,7 +158,12 @@ def main() -> None:
     )
     p.add_argument(
         "--registry",
-        help="scan <registry>/<image> remotely (ECR) instead of the local Docker daemon",
+        help="scan <registry>/<image> remotely (ECR, GHCR) instead of the local Docker daemon",
+    )
+    p.add_argument(
+        "--report",
+        type=Path,
+        help="write the fixable CRITICAL and HIGH findings to this markdown file",
     )
     args = p.parse_args()
     images = args.images or default_images()
@@ -128,9 +179,19 @@ def main() -> None:
         "| Image | " + " | ".join(s.title() for s in SEVERITIES) + " | Total |",
         "|---" * (len(SEVERITIES) + 2) + "|",
     ]
+    report = []
+    critical, os_critical, high = set(), set(), set()
     for image in images:
         console.print(f"scanning [bold]{image}[/] ...")
-        counts = count(trivy_json(image, args.registry))
+        scan = trivy_json(image, args.registry)
+        for r in fixable_findings(scan, "CRITICAL"):
+            critical.update(r["cves"])
+            if r["class"] == "os-pkgs":
+                os_critical.update(r["cves"])
+        for r in fixable_findings(scan, "HIGH"):
+            high.update(r["cves"])
+        report += report_md(image, scan)
+        counts = count(scan)
         cells = [cell(*counts[s]) for s in SEVERITIES]
         total = cell(sum(n for n, _ in counts.values()), sum(f for _, f in counts.values()))
         table.add_row(image, *cells, total)
@@ -140,6 +201,18 @@ def main() -> None:
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(summary, "a") as f:
             f.write("\n".join(md) + "\n")
+    if args.report:
+        text = "\n".join([*md, "", *report])  # counts table, then the findings
+        if len(text) > REPORT_LIMIT:
+            text = text[:REPORT_LIMIT].rsplit("\n", 1)[0] + "\n\n_Truncated; the run's log has the rest._\n"
+        args.report.write_text(text)
+        console.print(f"wrote {args.report}")
+    console.print(f"fixable CRITICAL CVEs: {len(critical)} ({len(os_critical)} in OS packages)")
+    if output := os.environ.get("GITHUB_OUTPUT"):
+        with open(output, "a") as f:
+            f.write(
+                f"critical={len(critical)}\nos-critical={len(os_critical)}\ncritical-or-high={len(critical | high)}\n"
+            )
 
 
 if __name__ == "__main__":
