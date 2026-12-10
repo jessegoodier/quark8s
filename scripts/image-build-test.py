@@ -458,6 +458,7 @@ def main() -> None:
     global PLATFORM
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--no-build", action="store_true", help="skip the build, test the existing tag")
+    p.add_argument("--gha-cache", action="store_true", help="reuse Buildx layers in GitHub Actions")
     p.add_argument(
         "--target",
         choices=TARGETS,
@@ -473,7 +474,8 @@ def main() -> None:
 
     v = pinned()
     images = []
-    for target in args.target or TARGETS:
+    targets = args.target or TARGETS
+    for index, target in enumerate(targets):
         image = f"workspace/{target}:{v['IMAGE_VERSION']}"
         images.append(image)
         console.rule(image)
@@ -490,6 +492,13 @@ def main() -> None:
                 image,
                 "--load",
             ]
+            if args.gha_cache:
+                scope = f"workspace-{PLATFORM.removeprefix('linux/')}"
+                cache = f"type=gha,version=2,scope={scope}"
+                cmd.extend(["--cache-from", f"{cache},timeout=2m"])
+                # Agents inherits base. Export both stages once, after the last build.
+                if index == len(targets) - 1:
+                    cmd.extend(["--cache-to", f"{cache},mode=max,timeout=3m,ignore-error=true"])
             if docker(*cmd, str(CONTAINERFILE.parent), capture=False).returncode != 0:
                 sys.exit(f"build of {image} failed")
         agents = target == "agents"
