@@ -6,7 +6,7 @@
 # value. A fixed rule would replace the token of a user who signed in with `kiro-cli login`, and answer 403 to a
 # user with no saved key. Without these rules Kiro traffic stays on the "*" tls_passthrough rule.
 #
-# With the rules, the workspace's kiro-cli wrapper (images/base/agents-rootfs/usr/local/bin/kiro-cli) sends
+# With the rules, the workspace's kiro-cli wrapper (images/base/rootfs/usr/local/bin/kiro-cli) sends
 # `Authorization: Bearer ksk_placeholder` (KIRO_API_KEY=ksk_placeholder, `TokenType: API_KEY`) and egress replaces it with
 # "Bearer " + the user's key from github-credential-provider. The key never enters the workspace.
 #

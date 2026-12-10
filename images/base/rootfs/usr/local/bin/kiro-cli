@@ -1,5 +1,5 @@
 #!/bin/bash
-# kiro-cli wrapper (agents image): signs kiro-cli in with the user's saved Kiro API key, which never enters the workspace.
+# kiro-cli wrapper (base image): signs kiro-cli in with the user's saved Kiro API key, which never enters the workspace.
 # The real binary is /usr/local/libexec/kiro-cli/kiro-cli (Containerfile).
 #
 # A user saves the key on /quark8s/settings. The gateway then adds egress rules for their workspaces

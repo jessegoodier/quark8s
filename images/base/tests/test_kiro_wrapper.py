@@ -1,4 +1,4 @@
-"""Tests for the kiro-cli wrapper (agents-rootfs/usr/local/bin/kiro-cli), with a fake curl and a fake kiro-cli.
+"""Tests for the kiro-cli wrapper (rootfs/usr/local/bin/kiro-cli), with a fake curl and a fake kiro-cli.
 
 The wrapper sets KIRO_API_KEY=ksk_placeholder only when egress puts the user's saved key in, which its probe
 (Kiro's GetProfile with the placeholder) sees as HTTP 200. Everything else must leave kiro-cli's own sign-in alone.
@@ -10,7 +10,7 @@ import time
 import unittest
 from pathlib import Path
 
-WRAPPER = Path(__file__).resolve().parents[1] / "agents-rootfs/usr/local/bin/kiro-cli"
+WRAPPER = Path(__file__).resolve().parents[1] / "rootfs/usr/local/bin/kiro-cli"
 
 # Fake curl: answers per region from FAKE_CURL_<region> (default 400) and logs each probe's region to FAKE_CURL_LOG.
 # FAKE_CURL_FAIL=1: a network error (curl prints 000 and exits 7).

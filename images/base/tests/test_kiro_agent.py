@@ -12,7 +12,7 @@ from pathlib import Path
 
 AGENT = json.loads(
     (
-        Path(__file__).resolve().parents[1] / "agents-rootfs/usr/share/workspace/seed/kiro-agent-quark8s.json"
+        Path(__file__).resolve().parents[1] / "rootfs/usr/share/workspace/seed/kiro-agent-quark8s.json"
     ).read_text()
 )
 DENY = [
