@@ -207,9 +207,10 @@ RUN git lfs install --system --skip-repo \
  && chmod 0644 /etc/gitconfig /etc/ssh/sshd_config.workspace \
       /etc/zsh/workspace.zsh /etc/starship.toml \
       /etc/codex/config.toml \
-      /etc/kiro/default-settings.json \
+      /etc/kiro/default-settings.json /etc/t3code/policy.json \
       /usr/share/workspace/seed/claude-mcp.json \
       /usr/share/workspace/seed/kiro-cli.json /usr/share/workspace/seed/kiro-agent-quark8s.json \
+      /usr/share/workspace/seed/t3-settings.json \
  && chmod 0755 /usr/local/bin/workspace-entrypoint /usr/local/bin/workspace-pairing /usr/local/bin/workspace-versions \
       /usr/local/bin/workspace-motd /usr/local/bin/kiro-cli
 
@@ -244,6 +245,7 @@ ENV MISE_SHARED_INSTALL_DIRS=/opt/mise/installs \
     PI_TELEMETRY=0 \
     KIRO_DEFAULT_SETTINGS=/etc/kiro/default-settings.json \
     DO_NOT_TRACK=1 \
+    T3CODE_TELEMETRY_ENABLED=false \
     CHECKPOINT_DISABLE=1 \
     TRIVY_DISABLE_TELEMETRY=true \
     TRIVY_SKIP_VERSION_CHECK=true \
@@ -333,6 +335,33 @@ RUN --mount=type=bind,source=scripts,target=/scripts \
  && chmod 0755 /usr/local/libexec/kiro-cli/kiro-cli \
  && grep -q 'kiro-cli wrapper' /usr/local/bin/kiro-cli \
  && rm -rf "$d"
+
+# ---- T3 Code -----------------------------------------------------------------
+# Upstream T3 Code (github.com/pingdotgg/t3code): its release's Linux CLI archive (a bundled Node runtime, node-pty
+# and the web app), checked against scripts/sha256sums.txt. workspace-entrypoint runs `t3 serve` on loopback :8083;
+# workspace-web serves it when the gateway marks a request for the T3 hostname. /etc/t3code/policy.json (rootfs) is
+# T3's managed policy, which users cannot override:
+#   telemetry false          no product analytics and no T3 Connect relay traces (T3CODE_TELEMETRY_ENABLED=false and
+#                            DO_NOT_TRACK=1 in ENV say the same)
+#   connect false            no T3 Connect: nothing reaches the workspace through T3's cloud relay
+#   clients [local-browser]  only browsers through workspace-web; no desktop or phone app pairing (ROADMAP.md)
+#   previewTunnel false      browsers can't reach the workspace's other loopback ports (quarkd's full API on :7380)
+#   worktreeLayoutCommands   a cloned repo's T3 project config can't run setup commands
+#   webhookTasks false       no inbound webhook-triggered tasks
+#   browserCookieImport      no importing cookies from a local browser profile
+#   updates off              no self-update or update check; T3 changes only with a new image (T3_VERSION)
+#   enableProviderUpdateChecks  setting, locked false: no `npm outdated` checks for the agent CLIs (pinned here)
+# T3 refuses to start on a policy it cannot enforce, so the build checks it here.
+ARG T3_VERSION=0.1.15
+RUN --mount=type=bind,source=scripts,target=/scripts \
+    node=$(/scripts/arch.sh node) && d=$(mktemp -d) \
+ && without-trust-env /scripts/fetch-verified.sh \
+      "https://github.com/pingdotgg/t3code/releases/download/v${T3_VERSION}/t3-${T3_VERSION}-linux-${node}.tar.gz" \
+      "$d/t3.tgz" \
+ && mkdir -p /opt/t3 && tar -xzf "$d/t3.tgz" -C /opt/t3 --strip-components=1 \
+ && ln -s /opt/t3/t3 /usr/local/bin/t3 \
+ && rm -rf "$d" \
+ && t3 policy check /etc/t3code/policy.json
 
 # ---- VSCodium Web and the workspace HTTP entry point ------------------------
 ARG VSCODIUM_VERSION=1.143.17232

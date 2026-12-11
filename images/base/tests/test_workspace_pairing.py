@@ -5,6 +5,7 @@ import http.server
 import json
 import os
 import socket
+import sqlite3
 import stat
 import struct
 import tempfile
@@ -337,6 +338,142 @@ class QuarkdActivityMappingTests(unittest.TestCase):
                 wp.map_quarkd_activity(probe, 0)
 
 
+def make_t3_state(
+    path: str,
+    run: str | None = None,
+    pending: bool = False,
+    event: object = None,
+    next_run: object = None,
+    enabled: object = 1,
+) -> None:
+    """The slice of T3's statev2.sqlite schema (0.1.15 column types) that read_t3_activity reads, one row per table."""
+    con = sqlite3.connect(path)
+    con.executescript(
+        "CREATE TABLE orchestration_v2_projection_runs (thread_id TEXT, status TEXT);"
+        "CREATE TABLE orchestration_v2_projection_runtime_requests (thread_id TEXT, status TEXT);"
+        "CREATE TABLE orchestration_events (sequence INTEGER, occurred_at TEXT);"
+        "CREATE TABLE orchestration_v2_events (sequence INTEGER, occurred_at TEXT);"
+        "CREATE TABLE scheduled_tasks (next_run_at TEXT, enabled INTEGER NOT NULL);"
+    )
+    if run:
+        con.execute("INSERT INTO orchestration_v2_projection_runs VALUES ('t1', ?)", (run,))
+    if pending:
+        con.execute("INSERT INTO orchestration_v2_projection_runtime_requests VALUES ('t1', 'pending')")
+    if event is not None:
+        con.execute("INSERT INTO orchestration_v2_events VALUES (1, ?)", (event,))
+    if next_run is not None:
+        con.execute("INSERT INTO scheduled_tasks VALUES (?, ?)", (next_run, enabled))
+    con.commit()
+    con.close()
+
+
+class T3ActivityTests(unittest.TestCase):
+    """read_t3_activity reads T3's state database read-only; merge_activity combines it with Quark's."""
+
+    def setUp(self) -> None:
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.path = str(Path(d.name) / "statev2.sqlite")
+
+    def test_missing_database_means_no_t3_activity(self) -> None:
+        self.assertIsNone(wp.read_t3_activity(self.path))
+
+    def test_empty_database_is_idle(self) -> None:
+        make_t3_state(self.path)
+        self.assertEqual(
+            wp.read_t3_activity(self.path),
+            {"busy": False, "waiting": False, "lastActivity": 0, "nextScheduled": 0},
+        )
+
+    def test_running_run_is_busy(self) -> None:
+        make_t3_state(self.path, run="running", event="2026-11-21T19:08:54.817Z")
+        got = wp.read_t3_activity(self.path)
+        self.assertEqual((got["busy"], got["waiting"], got["lastActivity"]), (True, False, 1795288134))
+
+    def test_run_waiting_on_the_user_is_waiting_not_busy(self) -> None:
+        make_t3_state(self.path, run="running", pending=True)
+        got = wp.read_t3_activity(self.path)
+        self.assertEqual((got["busy"], got["waiting"]), (False, True))
+
+    def test_finished_run_is_not_busy(self) -> None:
+        make_t3_state(self.path, run="completed")
+        self.assertFalse(wp.read_t3_activity(self.path)["busy"])
+
+    def test_enabled_scheduled_task_is_next(self) -> None:
+        make_t3_state(self.path, next_run="2026-11-21T20:00:00.000Z")
+        self.assertEqual(wp.read_t3_activity(self.path)["nextScheduled"], 1795291200)
+
+    def test_disabled_scheduled_task_is_ignored(self) -> None:
+        for off in (0, "0", "false"):
+            with self.subTest(enabled=off):
+                Path(self.path).unlink(missing_ok=True)
+                make_t3_state(self.path, next_run="2026-11-21T20:00:00Z", enabled=off)
+                self.assertEqual(wp.read_t3_activity(self.path)["nextScheduled"], 0)
+
+    def test_schema_change_raises(self) -> None:
+        sqlite3.connect(self.path).close()  # a database without T3's tables
+        with self.assertRaises(sqlite3.Error):
+            wp.read_t3_activity(self.path)
+
+    def test_bad_timestamp_raises(self) -> None:
+        make_t3_state(self.path, event="yesterday")
+        with self.assertRaises(ValueError):
+            wp.read_t3_activity(self.path)
+
+    def test_database_is_not_modified(self) -> None:
+        make_t3_state(self.path, run="running")
+        before = Path(self.path).read_bytes()
+        wp.read_t3_activity(self.path)
+        self.assertEqual(Path(self.path).read_bytes(), before)
+
+    def test_t3_time_parsing(self) -> None:
+        cases = {
+            None: 0,
+            "": 0,
+            1795288134: 1795288134,
+            1795288134000: 1795288134,
+            "2026-11-21T19:08:54Z": 1795288134,
+        }
+        for value, want in cases.items():
+            with self.subTest(value=value):
+                self.assertEqual(wp.parse_t3_time(value), want)
+        for bad in ("2026-11-21T19:08:54", "x", True, [1]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                wp.parse_t3_time(bad)
+
+
+class MergeActivityTests(unittest.TestCase):
+    IDLE: ClassVar[dict] = {"busy": False, "waiting": False, "lastActivity": 0, "nextScheduled": 0}
+
+    def act(self, **over) -> dict:
+        return {**self.IDLE, **over}
+
+    def test_no_t3_state_keeps_quark(self) -> None:
+        quark = self.act(busy=True, lastActivity=5, nextScheduled=9)
+        self.assertEqual(wp.merge_activity(quark, None), quark)
+
+    def test_either_app_busy_or_waiting_counts(self) -> None:
+        self.assertTrue(wp.merge_activity(self.act(), self.act(busy=True))["busy"])
+        self.assertTrue(wp.merge_activity(self.act(busy=True), self.act())["busy"])
+        self.assertTrue(wp.merge_activity(self.act(), self.act(waiting=True))["waiting"])
+        self.assertFalse(wp.merge_activity(self.act(), self.act())["busy"])
+
+    def test_latest_activity_wins(self) -> None:
+        self.assertEqual(
+            wp.merge_activity(self.act(lastActivity=10), self.act(lastActivity=20))["lastActivity"], 20
+        )
+        self.assertEqual(
+            wp.merge_activity(self.act(lastActivity=30), self.act(lastActivity=20))["lastActivity"], 30
+        )
+
+    def test_earliest_schedule_wins_and_zero_means_none(self) -> None:
+        merge = wp.merge_activity
+        self.assertEqual(merge(self.act(nextScheduled=50), self.act(nextScheduled=40))["nextScheduled"], 40)
+        self.assertEqual(merge(self.act(nextScheduled=0), self.act(nextScheduled=40))["nextScheduled"], 40)
+        self.assertEqual(merge(self.act(nextScheduled=50), self.act(nextScheduled=0))["nextScheduled"], 50)
+        self.assertEqual(merge(self.act(), self.act())["nextScheduled"], 0)
+
+
 class QuarkdActivityEndpointTests(unittest.TestCase):
     """GET /activity against a fake quarkd: every failure must be a 5xx so the gateway never suspends on it."""
 
@@ -363,6 +500,12 @@ class QuarkdActivityEndpointTests(unittest.TestCase):
         patch = mock.patch.object(wp, "QUARKD_PORT", self.fake.server_address[1])
         patch.start()
         self.addCleanup(patch.stop)
+        # Never the developer's own ~/.t3: no T3 state unless a test makes one.
+        self.t3_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.t3_dir.cleanup)
+        t3 = mock.patch.object(wp, "T3_STATE", str(Path(self.t3_dir.name) / "statev2.sqlite"))
+        t3.start()
+        self.addCleanup(t3.stop)
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.fake.server_close)
         self.addCleanup(self.server.shutdown)
@@ -416,6 +559,26 @@ class QuarkdActivityEndpointTests(unittest.TestCase):
             with self.subTest(name):
                 self.fake_status, self.fake_body = status, body
                 self.assertGreaterEqual(self.get("/activity")[0], 500)
+
+    def test_t3_state_is_merged_into_activity(self) -> None:
+        self.fake_body = b'{"version":1,"busy":false,"waiting":false,"last_activity":"2026-11-21T19:00:00Z"}'
+        make_t3_state(
+            wp.T3_STATE, run="running", event="2026-11-21T19:08:54Z", next_run="2026-11-21T20:00:00Z"
+        )
+        status, body = self.get("/activity")
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            json.loads(body),
+            {"busy": True, "waiting": False, "lastActivity": 1795288134, "nextScheduled": 1795291200},
+        )
+
+    def test_unreadable_t3_state_is_5xx(self) -> None:
+        self.fake_body = b'{"version":1,"busy":false,"waiting":false}'
+        con = sqlite3.connect(wp.T3_STATE)
+        con.execute("CREATE TABLE unrelated (x)")  # a T3 schema change: the probe's tables are gone
+        con.commit()
+        con.close()
+        self.assertGreaterEqual(self.get("/activity")[0], 500)
 
     def test_connection_refused_is_5xx(self) -> None:
         self.fake.shutdown()

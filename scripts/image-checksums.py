@@ -113,6 +113,11 @@ ASSETS = (
         GH + "/VSCodium/vscodium/releases/download/{v}/vscodium-reh-web-linux-{node}-{v}.tar.gz.sha256",
     ),
     Asset(
+        "T3_VERSION",
+        GH + "/pingdotgg/t3code/releases/download/v{v}/t3-{v}-linux-{node}.tar.gz",
+        GH + "/pingdotgg/t3code/releases/download/v{v}/SHA256SUMS",
+    ),
+    Asset(
         "CHROME_VERSION",
         "https://storage.googleapis.com/chrome-for-testing-public/{v}/{cft}/chrome-{cft}.zip",
         None,

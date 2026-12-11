@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "organization": "quark8s",
+  "settings": {
+    "enableProviderUpdateChecks": { "value": false, "locked": true }
+  },
+  "limits": {
+    "clients": ["local-browser"],
+    "telemetry": false,
+    "connect": false,
+    "webhookTasks": false,
+    "browserCookieImport": false,
+    "previewTunnel": false,
+    "worktreeLayoutCommands": false,
+    "updates": { "mode": "off", "allowNightly": false }
+  }
+}

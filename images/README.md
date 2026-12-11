@@ -5,7 +5,7 @@ Ubuntu 24.04 is used so workspaces have a full shell, package manager, and offic
 
 ```
 ubuntu:24.04@sha256:…            (pinned by digest)
-└── base                         Quark, VSCodium Web, Claude Code, Codex, Kiro CLI, Bob, Node, Python/uv/ruff/pre-commit, git/gh,
+└── base                         Quark, T3 Code, VSCodium Web, Claude Code, Codex, Kiro CLI, Bob, Node, Python/uv/ruff/pre-commit, git/gh,
     │                            CLI tools, mise, Chrome for Testing + chrome-devtools-mcp,
     │                            base/mise.toml: IT tools (kubectl, helm, kustomize, terraform, shellcheck,
     │                            hadolint, trivy, crane, sops, vault) and workspace tools (Go,
@@ -73,7 +73,7 @@ For ECR, push by digest and reference the digest in the ActorTemplate. Pushing i
 * **Codex (`codex`):** `@openai/codex` from npm (native binary via its per-platform optional dependency). No credentials: each user runs `codex login --device-auth` and signs in with their own account.
 * **Pi (`pi`, SRE):** `@earendil-works/pi-coding-agent` from npm, installed with `--ignore-scripts` in its own layer. No credentials: each user runs `/login` inside `pi` and signs in with their own account. The entrypoint seeds `~/.pi/agent/settings.json` once with `cacheWarming: "off"`, because the default re-sends prompts for up to 30 min between runs. `PI_SKIP_VERSION_CHECK=1`, `PI_TELEMETRY=0`.
 * **`/versions.txt`:** `<name> <version>` per line, sorted, generated in the last layer by `workspace-versions` from what is installed (npm globals by package name, binaries' `--version`, the image semver and Ubuntu digest). Persona images run it again in their last layer, adding their mise tools (`mise:<tool> <version>`) and npm globals.
-* **Entrypoint:** `workspace-entrypoint` seeds user config, starts the pairing endpoint (:8081) and `quarkd serve` (web app and browser API on :8080 for the gateway, full API on loopback :7380 only), then waits as PID1. On SIGTERM (Substrate eviction) it does not exit: it records the time in `/tmp/workspace-sigterm`, served as `GET /eviction`, and workspace-gateway sync-suspends the actor.
+* **Entrypoint:** `workspace-entrypoint` seeds user config, starts the pairing endpoint (:8081), `t3 serve` (loopback :8083) and `quarkd serve` (web app and browser API on :8080 for the gateway, full API on loopback :7380 only), then waits as PID1. On SIGTERM (Substrate eviction) it does not exit: it records the time in `/tmp/workspace-sigterm`, served as `GET /eviction`, and workspace-gateway sync-suspends the actor.
 * **Postgres/Redis (backend-dev):** no cluster is pre-created. Example: `initdb -D /tmp/pg && pg_ctl -D /tmp/pg -o "-k /tmp" -l /tmp/pg.log start`; `redis-server --daemonize yes --dir /tmp`.
 * **Rust (base):** toolchain is read-only in `/opt/rustup`; `CARGO_HOME` is `~/.cargo`. `rustup toolchain install` of another version is not possible without overriding `RUSTUP_HOME`.
 * **Playwright (frontend-dev):** browsers are in read-only `/opt/playwright`. A project that pins a different Playwright version must use its own `PLAYWRIGHT_BROWSERS_PATH`.
@@ -83,6 +83,21 @@ For ECR, push by digest and reference the digest in the ActorTemplate. Pushing i
 1. **Base OS:** `crane digest ubuntu:24.04`, update `UBUNTU_IMAGE` in `base/Containerfile`.
 2. **Base tools:** edit the `ARG`s at the top of `base/Containerfile` (`NODE_VERSION`, `UV_VERSION`, `RUFF_VERSION`, `PRE_COMMIT_VERSION`, `JUST_VERSION`, `YQ_VERSION`, `GH_VERSION`, `MISE_VERSION`, `CLAUDE_CODE_VERSION`, `BOB_VERSION`, `CHROME_VERSION`, `CHROME_DEVTOOLS_MCP_VERSION`). Then run `scripts/image-checksums.py`: it downloads each new asset for amd64 and arm64, checks it against upstream's checksum file (Chrome for Testing publishes none: its first download is pinned) and records the sum in `base/scripts/sha256sums.txt`. The build never trusts a checksum fetched at build time, and pre-commit (`image-checksums.py --check`) fails while a pinned URL has no sum. `RUSTUP_VERSION` pins rustup-init's versioned archive URL the same way. Latest versions: `npm view <pkg> version`, `gh api repos/<o>/<r>/releases/latest -q .tag_name`, Chrome for Testing: `curl -s https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json`.
    **Quark:** built from source in the Containerfile's `quark-build` stage (`scripts/build-quark.sh`) from `QUARK_REPO` at `QUARK_REF` (a branch or tag, resolved at build time). The revision is recorded in `/opt/quark/COMMIT`. It installs `/opt/quark/bin/quarkd` and `/opt/quark/web`.
+
+   **T3 Code:** upstream's Linux CLI archive from the `pingdotgg/t3code` release (`T3_VERSION`, stable releases only;
+   the daily tool bump tracks it), unpacked into `/opt/t3` with `/usr/local/bin/t3`. It bundles its own Node runtime.
+   The entrypoint runs `t3 serve` on loopback :8083 with its state in `~/.t3`. `/etc/t3code/policy.json` is its managed
+   policy, which users cannot override: no telemetry (analytics and T3 Connect relay traces; `T3CODE_TELEMETRY_ENABLED=false`
+   and `DO_NOT_TRACK=1` too), no T3 Connect, browsers only (no desktop or phone app pairing), no preview tunnel to the
+   workspace's loopback ports, no repo-defined worktree setup commands, no webhook tasks, no browser cookie import, and
+   no self-update or update check (its own, or the agent CLIs': `enableProviderUpdateChecks` is locked off). It is checked with `t3 policy check` at build because T3 refuses to start on a
+   policy it cannot enforce. T3 still downloads public JSON without user data and falls back to a bundled copy when it
+   can't: its model list (raw.githubusercontent.com, pingdotgg/t3code) and LiteLLM's model prices.
+   On first boot the entrypoint seeds Kiro and Bob (`bob acp`) as T3 providers into `~/.t3/userdata/settings.json`
+   (`seed/t3-settings.json`, once; existing settings win). T3 counts toward idle suspend: `/activity` on :8081 reads
+   T3's state database read-only and merges it with Quark's probe (either busy or waiting counts, the later activity
+   and the earlier scheduled task win). Nothing routes to it yet: the T3 hostname (`t3.<host>`) in workspace-web and the gateway
+   is a follow-up.
 
    **VSCodium Web:** the Linux `reh-web` release and Jesse Goodier's Good Branch Manager VSIX are pinned by version
    and SHA-256 in the Containerfile. The workspace serves `/code/` behind the same SSO as Quark. VSCodium defaults

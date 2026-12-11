@@ -27,6 +27,8 @@ Checks, per image:
      suspend), ~/.claude.json has the Chrome DevTools MCP server and Kiro is seeded. Both images seed Bob. SRE also seeds Pi.
      Telemetry: kiro-cli reports telemetry.enabled false, Bob's policy and seeded settings say telemetry off, and
      codex doctor shows /etc/codex/config.toml's update check off.
+     T3: `t3 policy check` reports every managed limit, t3 serve answers on loopback :8083, /activity reads T3's state
+     database (its internal schema, checked on every T3 bump), and T3 has Kiro and Bob seeded as providers.
   4. workspace-motd prints the login banner without errors (no host label: it falls back to $USER).
 
 Builds for linux/amd64 by default (EKS; slow under emulation on arm64 Macs). --platform linux/arm64 builds the image
@@ -337,6 +339,53 @@ def test_telemetry_off(cid: str) -> None:
         "bob telemetry off in policy and seeded settings",
         bob.strip(),
     )
+    # T3 prints the limits it enforces; a limit it doesn't know fails `t3 policy check` (and the build) instead.
+    r = docker("exec", cid, "t3", "policy", "check", "/etc/t3code/policy.json")
+    limits = {}
+    if r.returncode == 0 and "{" in r.stdout:
+        limits, _ = json.JSONDecoder().raw_decode(r.stdout[r.stdout.index("{") :])
+    want = {
+        "telemetry": False,
+        "connect": False,
+        "clients": ["local-browser"],
+        "previewTunnel": False,
+        "worktreeLayoutCommands": False,
+        "webhookTasks": False,
+        "browserCookieImport": False,
+    }
+    check(
+        all(limits.get(k) == v for k, v in want.items())
+        and limits.get("updates", {}).get("mode") == "off"
+        and "enableProviderUpdateChecks = false (locked)" in r.stdout,
+        "t3 policy enforces telemetry, Connect, pairing, preview tunnel and update limits",
+        (r.stdout + r.stderr).strip()[-400:],
+    )
+    # t3 serve answers 503 while it migrates its database on first start.
+    deadline, t3 = time.monotonic() + 60, ""
+    while '"policy"' not in t3 and time.monotonic() < deadline:
+        t3 = docker("exec", cid, "curl", "-fsS", "http://127.0.0.1:8083/api/auth/session").stdout
+        if '"policy"' not in t3:
+            time.sleep(2)
+    check(
+        '"policy":"loopback-browser"' in t3,
+        "t3 serve answers on loopback :8083 as a loopback-browser server",
+        t3[:300],
+    )
+    # The gateway's idle suspend reads T3's internal schema through /activity; a T3 bump that changes it fails here.
+    # T3 has created its state database by now (it answers only after its migrations).
+    act = docker("exec", cid, "curl", "-fsS", "http://127.0.0.1:8081/activity")
+    try:
+        got = json.loads(act.stdout)
+        ok = act.returncode == 0 and {"busy", "waiting", "lastActivity", "nextScheduled"} <= got.keys()
+    except json.JSONDecodeError:
+        ok = False
+    check(ok, "/activity on :8081 reads T3's state database", (act.stdout + act.stderr).strip()[-300:])
+    t3cfg = docker("exec", cid, "cat", "/home/dev/.t3/userdata/settings.json").stdout
+    try:
+        on = {k: v.get("enabled") for k, v in json.loads(t3cfg or "{}").get("providerInstances", {}).items()}
+    except json.JSONDecodeError, AttributeError:
+        on = {}
+    check(on.get("kiro") is True and on.get("bob") is True, "T3 has Kiro and Bob enabled", t3cfg[:300])
 
 
 def test_entrypoint(image: str, timeout: int, sre: bool, versions: dict[str, str]) -> None:
