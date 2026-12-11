@@ -92,9 +92,58 @@ verify-k8s-apis:
     kubectl --context {{cluster}} api-versions | grep -E '^certificates.k8s.io/' || true
     kubectl --context {{cluster}} api-resources --api-group=certificates.k8s.io -o wide
 
-# Create the eks-quark8s-1 cluster. github_owner, github_owner_id, github_repo_name and github_repo_id in
-# infra/terraform/envs/eks-quark8s-1/eks-quark8s-1.local.auto.tfvars name the repo trusted to push workspace images.
+# Create the eks-quark8s-1 AWS infrastructure and kubeconfig (no in-cluster workloads; use `just up-all` for the full stack).
+# github_owner, github_owner_id, github_repo_name, github_repo_id and dns_zone_id in
+# infra/terraform/envs/eks-quark8s-1/eks-quark8s-1.local.auto.tfvars configure the image repo and Route 53 zone.
 up: _aws-login tf-bootstrap tf-init tf-plan tf-apply kubeconfig verify-k8s-apis
+
+# Provision eks-quark8s-1 and deploy the full platform stack: Terraform, edge + DNS CNAMEs, Substrate mirror + install,
+# WorkerPool, FinOps proxy, GitHub credential provider, workspace-gateway, oauth2-proxy, website, monitoring,
+# NetworkPolicies, and SSH (per ssh.just). Each Terraform apply asks first; `just up-all yes` skips those prompts.
+[doc("Provision eks-quark8s-1 and deploy every platform component and NetworkPolicy. `just up-all yes` skips Terraform prompts.")]
+up-all approve="": _aws-login
+    #!/usr/bin/env bash
+    set -euo pipefail
+    approve={{ quote(approve) }}
+    [ -z "$approve" ] || [ "$approve" = "yes" ] || { echo "approve must be empty or 'yes', not '$approve'" >&2; exit 1; }
+    aa="{{ if approve == "yes" { "-auto-approve" } else { "" } }}"
+    # Fail fast before provisioning EKS if out-of-band Secrets Manager secrets required by Terraform and deploys are missing.
+    aws secretsmanager describe-secret --secret-id agent-platform/github-app >/dev/null \
+        || { echo "agent-platform/github-app missing: run \`scripts/github_app_setup.py create\` first (docs/github-app.md)" >&2; exit 1; }
+    aws secretsmanager describe-secret --secret-id {{oauth2_proxy_sm_secret}} >/dev/null \
+        || { echo "{{oauth2_proxy_sm_secret}} missing: run \`just oauth2-proxy-secret <client_id_file> <client_secret_file>\` first" >&2; exit 1; }
+    just tf-bootstrap
+    just tf-init
+    terraform -chdir={{tf_dir}} apply -var hibernate=false $aa
+    just _deploy-cluster "$approve" true
+    # Remind the operator if the pinned base workspace image is not in this account's ECR yet.
+    digest=$(sed -nE 's|^  image: QUARK8S_ECR_REGISTRY/workspace/base@(sha256:[0-9a-f]{64}).*|\1|p' k8s/workspaces/template-base.yaml | head -n1)
+    if [ -n "$digest" ] && [ -z "${QUARK8S_ECR_REGISTRY:-}" ]; then
+        if ! aws ecr describe-images --repository-name workspace/base --image-ids imageDigest="$digest" >/dev/null 2>&1; then
+            echo "note: workspace/base@$digest is not in ECR yet; run \`just images-base-test images-base-push gateway-deploy\` before creating workspaces" >&2
+        fi
+    fi
+    echo "up: https://$(terraform -chdir={{tf_dir}} output -raw platform_hostname)"
+
+# Shared by `up-all` and `wake`: deploy edge, DNS CNAMEs, Substrate, WorkerPool, platform services, NetworkPolicies and SSH.
+[private]
+_deploy-cluster approve="" mirror="false": _aws-login
+    #!/usr/bin/env bash
+    set -euo pipefail
+    aa="{{ if approve == "yes" { "-auto-approve" } else { "" } }}"
+    just kubeconfig
+    just verify-k8s-apis
+    just edge
+    terraform -chdir={{tf_dir}} apply -var hibernate=false $aa # DNS: the CNAMEs need the NLB `just edge` created
+    if [ {{ quote(mirror) }} = "true" ]; then
+        just substrate-mirror
+    fi
+    just substrate egress-netpol gateway-ate-owner
+    registry="${QUARK8S_ECR_REGISTRY:-$(terraform -chdir={{tf_dir}} output -raw ecr_registry)}"
+    sed "s|QUARK8S_ECR_REGISTRY|$registry|g" k8s/workspaces/workerpool.yaml | kubectl --context {{cluster}} apply -f -
+    just finops-deploy github-deploy oauth2-proxy website-deploy monitoring
+    just netpol
+    just ssh-deploy
 
 # Hibernate: block the edge, sync-suspend every actor to S3, then destroy EKS (control plane, nodes, Pod Identity
 # associations) and the NAT. Kept: RDS (running), S3, DynamoDB, KMS, Secrets Manager, ECR, ACM, IAM roles, VPC.
@@ -139,17 +188,11 @@ sleep: _aws-login
 wake approve="": _aws-login
     #!/usr/bin/env bash
     set -euo pipefail
+    approve={{ quote(approve) }}
+    [ -z "$approve" ] || [ "$approve" = "yes" ] || { echo "approve must be empty or 'yes', not '$approve'" >&2; exit 1; }
     aa="{{ if approve == "yes" { "-auto-approve" } else { "" } }}"
     terraform -chdir={{tf_dir}} apply -var hibernate=false $aa
-    just kubeconfig
-    just edge
-    terraform -chdir={{tf_dir}} apply -var hibernate=false $aa # DNS: the CNAMEs need the NLB `just edge` created
-    just substrate egress-netpol gateway-ate-owner
-    registry="${QUARK8S_ECR_REGISTRY:-$(terraform -chdir={{tf_dir}} output -raw ecr_registry)}"
-    sed "s|QUARK8S_ECR_REGISTRY|$registry|g" k8s/workspaces/workerpool.yaml | kubectl --context {{cluster}} apply -f -
-    just finops-deploy github-deploy oauth2-proxy website-deploy monitoring
-    just netpol
-    just ssh-deploy
+    just _deploy-cluster "$approve" false
     echo "awake: https://$(terraform -chdir={{tf_dir}} output -raw platform_hostname)"
 
 # Park: sync-suspend every running actor (S3 snapshots), then scale all node groups to 0. Control plane, RDS

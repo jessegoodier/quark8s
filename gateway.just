@@ -76,16 +76,34 @@ gateway-id-token-report since="24h":
         printf '%6s  %s\n' "$(grep -c "$pattern" <<<"$op" || true)" "$pattern"
     done
 
-# The pinned release's kubectl-ate (k8s/substrate/release.json), built by scripts/workspace.py; never an older cached build.
+# The pinned release's kubectl-ate (k8s/substrate/release.json), shared with scripts/workspace.py; never an older cached build.
 gateway_ate := env_var("HOME") + "/.cache/quark8s/kubectl-ate-" + `jq -r '.commit[:7]' k8s/substrate/release.json`
 
+# Build the pinned release's kubectl-ate into ~/.cache/quark8s/ if missing (same commit check as scripts/workspace.py).
+[private]
+_gateway-ate-bin:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    bin={{ quote(gateway_ate) }}
+    [ -x "$bin" ] && exit 0
+    commit=$(jq -r '.commit' k8s/substrate/release.json)
+    [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "invalid Substrate commit in k8s/substrate/release.json" >&2; exit 1; }
+    d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+    echo "building kubectl-ate @ ${commit:0:7}" >&2
+    git clone -q https://github.com/agent-substrate/substrate.git "$d/src"
+    git -C "$d/src" checkout -q "$commit"
+    head=$(git -C "$d/src" rev-parse HEAD)
+    [ "$head" = "$commit" ] || { echo "HEAD $head does not match pinned $commit" >&2; exit 1; }
+    mkdir -p "$(dirname "$bin")"
+    (cd "$d/src" && go build -o "$bin" ./cmd/kubectl-ate)
+
 # Make workspace-gateway a Substrate global owner (k8s/platform/workspace-gateway/ate-access-policy.yaml).
-gateway-ate-owner:
+gateway-ate-owner: _gateway-ate-bin
     {{gateway_ate}} --context {{cluster}} create access-policy --global -f k8s/platform/workspace-gateway/ate-access-policy.yaml \
         || just _gateway-ate-set "$(yq -o json -I0 .bindings k8s/platform/workspace-gateway/ate-access-policy.yaml)"
 
 # Revoke it (the global policy can't be deleted, only emptied). Self-service create and pair stop working.
-gateway-ate-owner-revoke:
+gateway-ate-owner-revoke: _gateway-ate-bin
     just _gateway-ate-set '[]'
 
 # Replace the global policy's bindings; update needs the live metadata.uid/version as preconditions.
