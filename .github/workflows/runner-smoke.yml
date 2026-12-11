@@ -49,7 +49,7 @@ jobs:
         run: |
           printf 'FROM alpine:3.22\nRUN apk add --no-cache curl\n' > "$RUNNER_TEMP/Containerfile"
           for arch in amd64 arm64; do
-            docker buildx build --platform "linux/$arch" -t "smoke:$arch-$GITHUB_RUN_ID" --load "$RUNNER_TEMP"
+            docker buildx build --platform "linux/$arch" -t "smoke:$arch-$GITHUB_RUN_ID" --load -f "$RUNNER_TEMP/Containerfile" "$RUNNER_TEMP"
             test "$(docker run --rm --platform "linux/$arch" "smoke:$arch-$GITHUB_RUN_ID" uname -m)" = \
               "$([ "$arch" = amd64 ] && echo x86_64 || echo aarch64)"
             docker rmi "smoke:$arch-$GITHUB_RUN_ID"
