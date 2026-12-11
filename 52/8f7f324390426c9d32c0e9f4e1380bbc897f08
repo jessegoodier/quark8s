@@ -1,0 +1,22 @@
+services/workspace-gateway/bob_test.go
+  h_cca6aa2712613d 38
+services/workspace-gateway/dashboard.go
+  h_cca6aa2712613d 220-223
+services/workspace-gateway/dashboard_test.go
+  h_cca6aa2712613d 302-305
+services/workspace-gateway/gateway.go
+  h_cca6aa2712613d 203-209
+services/workspace-gateway/gateway_test.go
+  h_cca6aa2712613d 5-6,197,218,225-257
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "528f7f324390426c9d32c0e9f4e1380bbc897f08",
+  "prompts": {},
+  "humans": {
+    "h_cca6aa2712613d": {
+      "author": "jesse goodier <31039225+jessegoodier@users.noreply.github.com>"
+    }
+  }
+}
