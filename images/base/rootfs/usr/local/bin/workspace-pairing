@@ -6,8 +6,8 @@ POST /host-label {"label": ..., "github": ...} -> PRETTY_HOSTNAME and QUARK8S_GI
 line) live and workspace-motd reports QUARK8S_GITHUB, and
 POST /authorized-keys {"keys": [...]} -> atomically validate and write ~/.ssh/authorized_keys.
 GET /activity -> {"busy", "waiting", "lastActivity", "nextScheduled"}, from quarkd's loopback idle probe
-(GET http://127.0.0.1:7380/v1/internal/activity) and the latest SSH input or editor edit, for idle suspend (idle.go).
-Any probe failure is a 5xx here, so the gateway never suspends on a bad probe.
+(GET http://127.0.0.1:7380/v1/internal/activity), T3's state database (read-only) and the latest SSH input or editor
+edit, for idle suspend (idle.go). Any probe failure is a 5xx here, so the gateway never suspends on a bad probe.
 GET /eviction -> {"sigterm"}: when workspace-entrypoint (PID1) last got SIGTERM, unix seconds, 0: never. The gateway
 polls it and sync-suspends the actor before Substrate's 30-minute eviction window runs out (idle.go).
 GET /tcp/<port>: WebSocket bridge to a loopback port (SSH and workspace ports).
@@ -27,6 +27,7 @@ import json
 import os
 import re
 import socket
+import sqlite3
 import struct
 import subprocess
 import tempfile
@@ -48,6 +49,10 @@ QUARKD_ACTIVITY_PATH = "/v1/internal/activity"
 QUARKD_ACTIVITY_TIMEOUT = 5.0
 QUARKD_ACTIVITY_VERSION = 1  # contract version of the probe response; any other version is not understood
 MAX_QUARKD_ACTIVITY_BYTES = 64 * 1024
+# T3 Code's state database (t3 serve, workspace-entrypoint). Missing until T3 first starts: then T3 has done nothing.
+T3_STATE = os.path.join(
+    os.environ.get("T3CODE_HOME") or os.path.expanduser("~/.t3"), "userdata", "statev2.sqlite"
+)
 SIGTERM_FILE = os.environ.get("SIGTERM_FILE", "/tmp/workspace-sigterm")
 
 # ---- SSH authorized_keys policy (fail-closed) --------------------------------
@@ -384,15 +389,93 @@ def fetch_quarkd_activity() -> object:
         conn.close()
 
 
+def parse_t3_time(value: object) -> int:
+    """A T3 timestamp -> unix seconds. T3 writes ISO 8601 UTC ("2026-11-21T19:08:54.817Z"); epoch numbers (seconds or
+    milliseconds) are accepted too. None or "" -> 0. Anything unparsable raises ValueError (fail closed)."""
+    if value is None or value == "":
+        return 0
+    if isinstance(value, bool):
+        raise ValueError("timestamp is a boolean")  # noqa: TRY004 -- every bad probe is ValueError
+    if isinstance(value, (int, float)):
+        return int(value / 1000 if value > 1e11 else value)
+    if not isinstance(value, str):
+        raise ValueError("timestamp must be a string or a number")  # noqa: TRY004 -- every bad probe is ValueError
+    parsed = datetime.datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        raise ValueError("timestamp has no timezone")
+    return int(parsed.timestamp())
+
+
+def read_t3_activity(path: str) -> dict | None:
+    """What T3 is doing, read-only from its state database; None when the database does not exist yet (T3 never started,
+    so it has done nothing). busy: a run is in progress and not waiting on the user; waiting: a pending approval or
+    question; lastActivity: the newest orchestration event (every message, tool call and status change writes one);
+    nextScheduled: the earliest enabled scheduled task (0: none). Unix seconds.
+    shortcut: reads T3's internal schema (T3 0.x, as in t3-on-k8s). scripts/image-build-test.py checks it on every T3
+    bump. Opened read-only, so a schema change raises sqlite3.Error (a 5xx: the gateway never suspends) instead of
+    touching T3's state."""
+    if not os.path.exists(path):
+        return None
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+    try:
+
+        def one(q: str) -> tuple:
+            row = con.execute(q).fetchone()
+            if row is None:
+                raise ValueError("T3 activity query returned no row")
+            return row
+
+        busy = one(
+            "SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_runs r WHERE r.status = 'running' AND NOT EXISTS"
+            " (SELECT 1 FROM orchestration_v2_projection_runtime_requests q"
+            " WHERE q.thread_id = r.thread_id AND q.status = 'pending'))"
+        )[0]
+        waiting = one(
+            "SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_runtime_requests WHERE status = 'pending')"
+        )[0]
+        last = 0
+        for table in ("orchestration_events", "orchestration_v2_events"):
+            row = con.execute(f"SELECT occurred_at FROM {table} ORDER BY sequence DESC LIMIT 1").fetchone()
+            last = max(last, parse_t3_time(row[0]) if row else 0)
+        nxt = 0
+        for (v,) in con.execute(
+            "SELECT next_run_at FROM scheduled_tasks"
+            " WHERE next_run_at IS NOT NULL AND enabled NOT IN (0, '0', 'false')"
+        ):
+            t = parse_t3_time(v)
+            nxt = t if nxt == 0 else min(nxt, t)
+    finally:
+        con.close()
+    return {"busy": bool(busy), "waiting": bool(waiting), "lastActivity": last, "nextScheduled": nxt}
+
+
+def merge_activity(quark: dict, t3: dict | None) -> dict:
+    """Pure merge of Quark's and T3's activity (both already in the gateway's /activity shape). No I/O.
+      - busy / waiting: either app counts, so neither UI's run is suspended under it.
+      - lastActivity: the later of the two.
+      - nextScheduled: the earlier non-zero one (0 from one app means it has nothing scheduled).
+    t3 None (no T3 state yet) leaves Quark's activity unchanged."""
+    if t3 is None:
+        return dict(quark)
+    due = [t for t in (quark["nextScheduled"], t3["nextScheduled"]) if t]
+    return {
+        "busy": quark["busy"] or t3["busy"],
+        "waiting": quark["waiting"] or t3["waiting"],
+        "lastActivity": max(quark["lastActivity"], t3["lastActivity"]),
+        "nextScheduled": min(due) if due else 0,
+    }
+
+
 def activity() -> dict:
-    """Merge Quark's idle probe with SSH input and VSCodium edits."""
+    """Merge Quark's idle probe and T3's state with SSH input and VSCodium edits."""
     editor_input = 0
     if path := os.environ.get("WORKSPACE_EDITOR_ACTIVITY"):
         try:
             editor_input = int(os.stat(path).st_mtime)
         except FileNotFoundError:
             pass  # No edits yet.
-    return map_quarkd_activity(fetch_quarkd_activity(), max(bridge_last_input, editor_input))
+    quark = map_quarkd_activity(fetch_quarkd_activity(), max(bridge_last_input, editor_input))
+    return merge_activity(quark, read_t3_activity(T3_STATE))
 
 
 def eviction() -> dict:
@@ -417,7 +500,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         try:
             body = json.dumps(endpoints[self.path]()).encode()
-        except (OSError, http.client.HTTPException, ValueError, TypeError) as e:
+        except (OSError, http.client.HTTPException, sqlite3.Error, ValueError, TypeError) as e:
             self.send_error(500, type(e).__name__)
             return
         self.send_response(200)

@@ -31,12 +31,14 @@ quark8s is in early development. Local kind clusters are tested end to end; the 
 - **Role-specific workspaces:** build, test, and wire the `frontend-dev`, `backend-dev`, and `sre-ops` images into CI, persona templates, and local kind
 - **Fleet scaling:** batched workspace migrations (avoiding `staleUpdate` timeouts), shared per-persona templates, LRU credential caching in `bedrock-finops-proxy`, optional Valkey/ElastiCache realtime store, and non-streaming Bedrock `Converse` support
 - **Unattended run limits:** cap wall-clock duration and spend per unattended run
+- **T3 Code in the browser:** route `t3.<host>` to the workspace's T3 (already in the image, on loopback), add **Open Quark** and **Open T3** links to the dashboard, and sign the browser in with one click: the gateway gets a short-lived token from the workspace (`t3 auth pairing create`) and redirects to T3's `/pair`, and a browser without a T3 session is sent to that button instead of T3's own sign-in page
+- **T3 policy load check:** have the image smoke test run `t3 policy show` in the running workspace to prove `t3 serve` loaded `/etc/t3code/policy.json`, not just that the file is valid
 
 ## Later
 
 - **Native apps:** Quark desktop and mobile clients over VPC-level VPN
 - **T3 app pairing:** pair the T3 Code desktop and mobile apps with a workspace (the image's T3 policy allows browsers only today)
 - **SSH for everyone:** open SSH gateway access beyond admins with granular team controls
-- **Multiple workspaces:** let any user run multiple workspaces side by side (e.g., per-workspace subdomains)
+- **Multiple workspaces:** let any user run multiple workspaces side by side (e.g., per-workspace subdomains). T3's session cookie is per hostname, so T3 in an extra workspace needs its own hostname (or a new sign-in on every switch)
 - **Additional LLM providers:** metering and policy enforcement for non-Bedrock enterprise model endpoints
 - **Notifications:** Slack or email alerts when unattended runs finish, wait for approval, or reach limits

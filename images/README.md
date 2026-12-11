@@ -92,7 +92,11 @@ For ECR, push by digest and reference the digest in the ActorTemplate. Pushing i
    workspace's loopback ports, no repo-defined worktree setup commands, no webhook tasks, no browser cookie import, and
    no self-update or update check (its own, or the agent CLIs': `enableProviderUpdateChecks` is locked off). It is checked with `t3 policy check` at build because T3 refuses to start on a
    policy it cannot enforce. T3 still downloads public JSON without user data and falls back to a bundled copy when it
-   can't: its model list (raw.githubusercontent.com, pingdotgg/t3code) and LiteLLM's model prices. Nothing routes to it yet: the T3 hostname (`t3.<host>`) in workspace-web and the gateway
+   can't: its model list (raw.githubusercontent.com, pingdotgg/t3code) and LiteLLM's model prices.
+   On first boot the entrypoint seeds Kiro and Bob (`bob acp`) as T3 providers into `~/.t3/userdata/settings.json`
+   (`seed/t3-settings.json`, once; existing settings win). T3 counts toward idle suspend: `/activity` on :8081 reads
+   T3's state database read-only and merges it with Quark's probe (either busy or waiting counts, the later activity
+   and the earlier scheduled task win). Nothing routes to it yet: the T3 hostname (`t3.<host>`) in workspace-web and the gateway
    is a follow-up.
 
    **VSCodium Web:** the Linux `reh-web` release and Jesse Goodier's Good Branch Manager VSIX are pinned by version

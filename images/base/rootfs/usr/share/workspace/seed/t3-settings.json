@@ -1,0 +1,11 @@
+{
+  "providerInstances": {
+    "kiro": { "driver": "kiro", "displayName": "Kiro", "enabled": true },
+    "bob": {
+      "driver": "acpRegistry",
+      "displayName": "Bob",
+      "enabled": true,
+      "config": { "source": "local", "commandPath": "bob", "commandArgs": ["acp"] }
+    }
+  }
+}

@@ -210,6 +210,7 @@ RUN git lfs install --system --skip-repo \
       /etc/kiro/default-settings.json /etc/t3code/policy.json \
       /usr/share/workspace/seed/claude-mcp.json \
       /usr/share/workspace/seed/kiro-cli.json /usr/share/workspace/seed/kiro-agent-quark8s.json \
+      /usr/share/workspace/seed/t3-settings.json \
  && chmod 0755 /usr/local/bin/workspace-entrypoint /usr/local/bin/workspace-pairing /usr/local/bin/workspace-versions \
       /usr/local/bin/workspace-motd /usr/local/bin/kiro-cli
 
