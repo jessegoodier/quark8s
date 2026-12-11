@@ -217,6 +217,10 @@ func (g *gateway) dashboard(w http.ResponseWriter, r *http.Request, email string
 	if err == nil {
 		g.noteVisitor(ws, email, r)
 	}
+	if err == nil && ws == nil { // nothing to show yet: settings is where a workspace is created
+		http.Redirect(w, r, settingsPath+"#workspace", http.StatusSeeOther)
+		return
+	}
 	g.renderDashboard(w, r, email, ws, errText(err, "Looking up your workspace failed. Reload to try again."), "")
 }
 

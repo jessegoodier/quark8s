@@ -299,10 +299,10 @@ func TestDashboard(t *testing.T) {
 		}
 	})
 
-	t.Run("no workspace", func(t *testing.T) {
-		b := settingsGet(g, dashboardPath, "nobody@example.org", testUsers).Body.String()
-		if !strings.Contains(b, `href="/quark8s/settings#workspace">Set up your workspace`) || strings.Contains(b, "What's new") {
-			t.Errorf("no workspace: %s", b)
+	t.Run("no workspace", func(t *testing.T) { // goes to settings, where a workspace is created
+		w := settingsGet(g, dashboardPath, "nobody@example.org", testUsers)
+		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != settingsPath+"#workspace" {
+			t.Errorf("no workspace: %d -> %q", w.Code, w.Header().Get("Location"))
 		}
 	})
 
