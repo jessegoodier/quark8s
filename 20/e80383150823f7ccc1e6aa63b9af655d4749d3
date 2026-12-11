@@ -1,0 +1,58 @@
+infra/terraform/envs/eks-quark8s-min-1/.terraform.lock.hcl
+  s_551cb35e77efb4::t_f1fe1dd83b78c4 9,33,55,78,99
+minimal.just
+  s_551cb35e77efb4::t_f1fe1dd83b78c4 13-29
+infra/terraform/envs/eks-quark8s-min-1/profile.tf
+  s_551cb35e77efb4::t_f1fe1dd83b78c4 37-78,100-103
+scripts/install_substrate.py
+  s_551cb35e77efb4::t_4257d8de578293 63-64
+  s_551cb35e77efb4::t_ea8744569a50ad 206-209
+k8s/platform/oauth2-proxy/values.yaml
+  s_551cb35e77efb4::t_34f35b7a51ae92 13-14
+  s_551cb35e77efb4::t_93c4c8282a2d64 8-10
+scripts/mirror_substrate.py
+  s_551cb35e77efb4::t_ea83b21e92db96 226-237,258
+k8s/minimal/moto-proxy.yaml
+  s_551cb35e77efb4::t_a7c3fbaafb64e0 8-12
+  s_551cb35e77efb4::t_61cea834d2ec47 45-48
+infra/terraform/envs/eks-quark8s-1/edge.tf
+  s_551cb35e77efb4::t_f1fe1dd83b78c4 47-48,50-54,128
+infra/terraform/envs/eks-quark8s-min-1/example.tfvars
+  h_cca6aa2712613d 9-12
+  s_551cb35e77efb4::t_c2ed121490ea95 1-8
+infra/terraform/envs/eks-quark8s-min-1/tests/profile.tftest.hcl
+  s_551cb35e77efb4::t_f1fe1dd83b78c4 63-64
+.github/workflows/minimal-images.yml
+  s_551cb35e77efb4::t_58e04c0774e4ef 61-68,79
+scripts/minimal_aws.py
+  s_551cb35e77efb4::t_f1fe1dd83b78c4 697-706,711
+  s_551cb35e77efb4::t_b84a2f1ffb4fbb 337-362,381-383
+  s_551cb35e77efb4::t_3aa44ad2cceb47 366-371
+  s_551cb35e77efb4::t_03f1f1ed6675da 410-426
+  s_551cb35e77efb4::t_6dec8bf87ad5a5 25
+  s_551cb35e77efb4::t_3ddba851b16739 503-504,674-696
+docs/deployment-options.md
+  s_551cb35e77efb4::t_d6b6523767a8c3 100
+  s_551cb35e77efb4::t_f2e5202e584c1c 67
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "20e80383150823f7ccc1e6aa63b9af655d4749d3",
+  "prompts": {},
+  "humans": {
+    "h_cca6aa2712613d": {
+      "author": "jesse goodier <31039225+jessegoodier@users.noreply.github.com>"
+    }
+  },
+  "sessions": {
+    "s_551cb35e77efb4": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "77a94868-864e-4d3f-948b-fe07da4191e6",
+        "model": "default"
+      },
+      "human_author": "jesse goodier <31039225+jessegoodier@users.noreply.github.com>"
+    }
+  }
+}
