@@ -36,7 +36,7 @@ env:
 jobs:
   bump:
     name: Bump the workspace images
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, quark8s-builder]
     timeout-minutes: 40 # the scan reads a multi-GB image
     permissions:
       contents: write # push the bump branch
@@ -222,7 +222,7 @@ jobs:
     name: Merge the image bump pull request
     needs: [bump, ci, image-build]
     if: needs.bump.outputs.pr != '' && needs.ci.result == 'success' && needs.image-build.result == 'success'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, quark8s-builder]
     timeout-minutes: 5
     permissions:
       contents: write
@@ -251,7 +251,7 @@ jobs:
     name: Summarize what this run did
     needs: [bump, ci, image-build, merge]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, quark8s-builder]
     timeout-minutes: 5
     permissions: {}
     steps:

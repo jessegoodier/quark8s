@@ -32,7 +32,7 @@ concurrency:
 jobs:
   go:
     name: Go (${{ matrix.service }})
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, quark8s-builder]
     timeout-minutes: 10
     strategy:
       fail-fast: false
@@ -67,7 +67,7 @@ jobs:
 
   python:
     name: Python and pre-commit
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, quark8s-builder]
     timeout-minutes: 10
     steps:
       - name: Check out repository
@@ -91,7 +91,7 @@ jobs:
 
   terraform:
     name: Terraform
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, quark8s-builder]
     timeout-minutes: 10
     env:
       TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/.terraform-plugin-cache
@@ -126,7 +126,7 @@ jobs:
 
   kubernetes:
     name: Kubernetes manifests
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, quark8s-builder]
     timeout-minutes: 5
     steps:
       - name: Check out repository
@@ -157,7 +157,7 @@ jobs:
   # The workspace images under images/ are multi-GB and stay in ci-workspace-image-build.
   containers:
     name: Container (${{ matrix.service }})
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, quark8s-builder]
     timeout-minutes: 10
     strategy:
       fail-fast: false
@@ -193,7 +193,7 @@ jobs:
 
   lint:
     name: Containerfiles, workflows, shell
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, quark8s-builder]
     timeout-minutes: 5
     steps:
       - name: Check out repository

@@ -1,4 +1,5 @@
-# Build and smoke-test workspace/base and workspace/sre for amd64 and arm64, each on a native runner (no QEMU), and
+# Build and smoke-test workspace/base and workspace/sre for amd64 and arm64 on the self-hosted runners (arm64 under
+# QEMU; github.com/jessegoodier/gh-hosted-runner), and
 # publish them to GHCR as ghcr.io/<owner>/<repo>/workspace-base and workspace-sre. Separate from ci.yml, which must stay under 5 minutes.
 #   pull_request: build and test amd64 only.
 #   push to main, workflow_dispatch, or workflow_call: also push <IMAGE_VERSION>-amd64 and <IMAGE_VERSION>-arm64, then
@@ -44,8 +45,8 @@ env:
 jobs:
   build:
     name: Workspace images (${{ matrix.arch }})
-    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
-    timeout-minutes: 90
+    runs-on: [self-hosted, quark8s-builder]
+    timeout-minutes: 180 # arm64 runs under QEMU
     permissions:
       contents: read
       packages: write # push to GHCR
@@ -53,6 +54,8 @@ jobs:
       fail-fast: false
       matrix:
         arch: ${{ fromJSON(github.event_name == 'pull_request' && '["amd64"]' || '["amd64","arm64"]') }}
+    env:
+      LOCAL_SUFFIX: ${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -91,35 +94,17 @@ jobs:
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
 
-      # The image plus buildx's cache can overflow the runner's ~14 GB free; drop preinstalled SDKs we never use.
-      - name: Free runner disk space
-        if: steps.exists.outputs.skip != 'true'
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          docker system prune -af
-          df -h /
-
-      - name: Set up Docker Buildx
-        if: steps.exists.outputs.skip != 'true'
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      # JavaScript actions receive the cache credentials that shell steps need for Buildx.
-      - name: Enable the GitHub Actions build cache
-        if: steps.exists.outputs.skip != 'true'
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: |
-            core.setSecret(process.env.ACTIONS_RUNTIME_TOKEN)
-            core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN)
-            core.exportVariable('ACTIONS_RESULTS_URL', process.env.ACTIONS_RESULTS_URL)
-
       - name: Build both images and run the smoke tests
         if: steps.exists.outputs.skip != 'true'
-        run: scripts/image-build-test.py --platform linux/${{ matrix.arch }} --gha-cache
+        # The runners share one Docker daemon and its build cache (that is what makes rebuilds fast), so each job
+        # tags its images with the arch and run ID: a concurrent build of the same IMAGE_VERSION can't swap them.
+        run: >-
+          scripts/image-build-test.py --platform linux/${{ matrix.arch }} --tag-suffix="-$LOCAL_SUFFIX"
+          --timeout ${{ matrix.arch == 'arm64' && 900 || 180 }}
 
       - name: Report disk space after the build
         if: always() && steps.exists.outputs.skip != 'true'
-        run: df -h /
+        run: df -h "$(docker info --format '{{.DockerRootDir}}')"
 
       - name: Push this architecture to GHCR
         if: env.PUBLISH == 'true' && steps.exists.outputs.skip != 'true'
@@ -129,15 +114,26 @@ jobs:
           MISSING: ${{ steps.exists.outputs.missing }}
         run: |
           for name in $MISSING; do
-            docker tag "workspace/$name:$VERSION" "$IMAGES/workspace-$name:$TAG"
+            docker tag "workspace/$name:$VERSION-$LOCAL_SUFFIX" "$IMAGES/workspace-$name:$TAG"
             docker push "$IMAGES/workspace-$name:$TAG"
+            docker rmi "$IMAGES/workspace-$name:$TAG"
+          done
+
+      # Layers stay in the build cache; only this run's tags go.
+      - name: Remove this run's local tags
+        if: always() && steps.exists.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          for name in base sre; do
+            docker rmi "workspace/$name:$VERSION-$LOCAL_SUFFIX" 2>/dev/null || true
           done
 
   publish-manifest:
     name: Publish the multi-arch tags
     needs: build
     if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, quark8s-builder]
     timeout-minutes: 10
     permissions:
       contents: read

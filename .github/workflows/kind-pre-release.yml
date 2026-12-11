@@ -8,7 +8,11 @@ permissions:
 
 jobs:
   kind:
-    runs-on: ubuntu-24.04 # Standard public runner: 4 CPUs and 16 GB RAM.
+    runs-on: [self-hosted, quark8s-builder]
+    # The runners share one Docker daemon, and kind's container names and registry port are fixed: one cluster at a time.
+    concurrency:
+      group: kind-pre-release
+      cancel-in-progress: false
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -35,8 +39,6 @@ jobs:
             echo "::error::Use a clean runner without a competing kind cluster or registry."
             exit 1
           fi
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          docker system prune -af
           df -h / "$(docker info --format '{{.DockerRootDir}}')"
 
       - name: Start kind from this checkout
