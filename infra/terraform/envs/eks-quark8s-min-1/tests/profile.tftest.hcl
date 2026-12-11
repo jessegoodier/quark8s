@@ -60,6 +60,8 @@ variables {
   platform_domain    = "minimal.example.com"
   platform_hostname  = "workspace.minimal.example.com"
   registry_namespace = "example"
+  oidc_issuer_url    = "https://idp.example.com/oidc/endpoint/default"
+  oidc_email_domains = ["example.com"]
 }
 
 run "default_is_ghcr_without_bedrock" {

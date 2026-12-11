@@ -22,7 +22,7 @@ import yaml
 from botocore.exceptions import BotoCoreError, ClientError
 from egress_ca import cluster_ca, create_in_cluster
 from egress_ca import valid as valid_egress_ca
-from kind import ATE, ROOT, ensure_checkout, ensure_kubectl_ate, image_version, source_tag
+from kind import ATE, ROOT, ensure_checkout, ensure_kubectl_ate, github_repo, image_version, source_tag
 
 CONTEXT = "eks-quark8s-min-1"
 TF = ROOT / "infra/terraform/envs/eks-quark8s-min-1"
@@ -334,12 +334,41 @@ def repository(registry, namespace, name):
     return f"{host}/{namespace}/{name.replace('/', '-')}"
 
 
-def publish_images(registry, namespace, enabled, github):
+def published_workspace_image(name, version):
+    """Digest of the linux/amd64 workspace image this repo's image workflow publishes."""
+    repo = github_repo()
+    if not repo:
+        raise SystemExit(
+            "origin is not a github.com remote, so the published workspace image cannot be found."
+        )
+    target = name.removeprefix("workspace/")
+    ref = f"ghcr.io/{repo.lower()}/workspace-{target}:{version}"
+    probe = subprocess.run(
+        ["crane", "digest", "--platform", "linux/amd64", ref],
+        check=False,
+        text=True,
+        capture_output=True,
+    )
+    digest = probe.stdout.strip()
+    if probe.returncode or not digest.startswith("sha256:"):
+        detail = (probe.stderr or "").strip().splitlines()
+        tail = detail[-1] if detail else "crane digest failed"
+        raise SystemExit(f"{ref} is not published ({tail}).")
+    image = f"{ref.rpartition(':')[0]}@{digest}"
+    print(f"using published {image}")
+    return image
+
+
+def publish_images(registry, namespace, enabled, github, published_workspaces=False):
     if not re.fullmatch(r"[a-z0-9][a-z0-9.-]*", namespace):
         raise SystemExit("Invalid container registry namespace.")
     if registry == "ecr":
-        password = run("aws", "ecr", "get-login-password", capture=True)
-        run("docker", "login", "--username", "AWS", "--password-stdin", namespace, data=password)
+        # amazon-ecr-credential-helper answers pulls/pushes itself; docker login cannot store into it.
+        cfg = Path(os.environ.get("DOCKER_CONFIG", Path.home() / ".docker")) / "config.json"
+        helpers = json.loads(cfg.read_text()).get("credHelpers", {}) if cfg.exists() else {}
+        if namespace not in helpers:
+            password = run("aws", "ecr", "get-login-password", capture=True)
+            run("docker", "login", "--username", "AWS", "--password-stdin", namespace, data=password)
     images = {}
     services = ["workspace-gateway"] + (["github-credential-provider"] if github else [])
     if enabled:
@@ -349,6 +378,9 @@ def publish_images(registry, namespace, enabled, github):
     for target in ("base", "sre"):
         builds.append((f"workspace/{target}", "images/base", ["--target", target], f"{version}-"))
     for name, source, flags, prefix in builds:
+        if published_workspaces and name.startswith("workspace/"):
+            images[name] = published_workspace_image(name, version)
+            continue
         repo = repository(registry, namespace, name)
         ref = f"{repo}:{prefix}{source_tag(source)}"
         probe = subprocess.run(["crane", "digest", ref], check=False, text=True, capture_output=True)
@@ -375,21 +407,24 @@ def publish_images(registry, namespace, enabled, github):
 def release_images(tfo, github):
     registry = tfo["image_registry"]
     namespace = tfo["ecr_registry"] if registry == "ecr" else tfo["registry_namespace"]
-    images = publish_images(registry, namespace, tfo["bedrock_enabled"], github)
-    if registry != "ecr":
-        # A build operator's credentials can resolve a private image that the worker cannot pull.
-        with tempfile.TemporaryDirectory() as docker_config:
-            for image in images.values():
-                probe = subprocess.run(
-                    ["crane", "digest", image],
-                    env={**os.environ, "DOCKER_CONFIG": docker_config},
-                    capture_output=True,
-                    check=False,
+    # Workspace images come from this repo's public GHCR packages (ci-workspace-image-build).
+    # Platform images still publish to image_registry (ECR avoids a local write:packages token).
+    images = publish_images(registry, namespace, tfo["bedrock_enabled"], github, published_workspaces=True)
+    with tempfile.TemporaryDirectory() as docker_config:
+        for image in images.values():
+            if ".dkr.ecr." in image:
+                continue
+            # A build operator's credentials can resolve a private image that the worker cannot pull.
+            probe = subprocess.run(
+                ["crane", "digest", image],
+                env={**os.environ, "DOCKER_CONFIG": docker_config},
+                capture_output=True,
+                check=False,
+            )
+            if probe.returncode:
+                raise SystemExit(
+                    f"Anonymous pull failed for {image}. Check registry visibility and availability."
                 )
-                if probe.returncode:
-                    raise SystemExit(
-                        f"Anonymous pull failed for {image}. Check registry visibility and availability."
-                    )
     return images
 
 
@@ -465,6 +500,8 @@ def gateway_manifests(tfo, github, images):
         AWS_ACCESS_KEY_ID="minimal",
         AWS_SECRET_ACCESS_KEY="minimal",
         PUBLIC_URL=f"https://{tfo['platform_hostname']}",
+        OIDC_ISSUER_URL=tfo["oidc_issuer_url"],
+        OIDC_GROUPS_CLAIM=tfo["oidc_groups_claim"],
         GITHUB_APP_SECRET_ID=None,
         GITHUB_TOKEN_KMS_KEY=KMS_ALIAS,
         USERS_TABLE="users",
@@ -634,18 +671,45 @@ def deploy(tfo, path, install):
     print(f"Minimal AWS workspace gateway ready at https://{tfo['platform_hostname']}")
 
 
+def quoted(value):
+    if not isinstance(value, str) or not value or '"' in value or "\n" in value:
+        raise SystemExit(f"oauth2-proxy setting must be one line without quotes: {value!r}")
+    return f'"{value}"'
+
+
+def assign(text, key, rendered):
+    """Replace one `key = ...` line in the oauth2-proxy config file."""
+    updated, count = re.subn(rf"(?m)^{re.escape(key)} = .*$", f"{key} = {rendered}", text, count=1)
+    if count != 1:
+        raise SystemExit(f"oauth2-proxy config has no {key} setting")
+    return updated
+
+
+def sso_config(text, tfo):
+    """Fill the chart's sample SSO settings from the minimal tfvars. The callback follows platform_hostname."""
+    host = tfo["platform_hostname"]
+    groups = [
+        group
+        for group in tfo["oidc_allowed_groups"]
+        if tfo["bedrock_enabled"] or group != "quark8s_profile_bedrock_users"
+    ]
+    if not groups:
+        raise SystemExit("oidc_allowed_groups is empty after dropping the Bedrock group.")
+    text = assign(text, "oidc_issuer_url", quoted(tfo["oidc_issuer_url"]))
+    text = assign(text, "redirect_url", quoted(f"https://{host}/oauth2/callback"))
+    text = assign(
+        text, "email_domains", "[ " + ", ".join(quoted(domain) for domain in tfo["oidc_email_domains"]) + " ]"
+    )
+    text = assign(text, "oidc_groups_claim", quoted(tfo["oidc_groups_claim"]))
+    return assign(text, "allowed_groups", "[ " + ", ".join(quoted(group) for group in groups) + " ]")
+
+
 def deploy_sso(tfo):
     verify_context(tfo)
     config = yaml.safe_load((PLATFORM / "oauth2-proxy/values.yaml").read_text())
     host = tfo["platform_hostname"]
-    config["config"]["configFile"] = config["config"]["configFile"].replace(
-        "https://t4-stage.quark8s.example.com/oauth2/callback", f"https://{host}/oauth2/callback"
-    )
+    config["config"]["configFile"] = sso_config(config["config"]["configFile"], tfo)
     config["gatewayApi"]["hostnames"] = [host]
-    if not tfo["bedrock_enabled"]:
-        config["config"]["configFile"] = config["config"]["configFile"].replace(
-            ', "quark8s_profile_bedrock_users"', ""
-        )
     run("helm", "repo", "add", "oauth2-proxy", "https://oauth2-proxy.github.io/manifests", "--force-update")
     run(
         "helm",

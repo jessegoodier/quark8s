@@ -60,6 +60,8 @@ CREDENTIAL_PROVIDER = {
     "name": "github.quark8s.internal",
     "address": "github-credential-provider.agent-system.svc:50051",
 }
+# ate-setup refuses a deploy that leaves this unset. Without GitHub there is no provider to dial.
+CREDENTIAL_PROVIDER_OFF = {"enabled": False}
 
 
 def run(
@@ -201,10 +203,10 @@ def main() -> int:
             *postgres_args,
             "--ingress-allowed-spiffe-ids",
             ",".join(INGRESS_SPIFFE_IDS),
-            *(
-                []
-                if a.without_github
-                else ["--credential-provider", json.dumps(CREDENTIAL_PROVIDER, separators=(",", ":"))]
+            "--credential-provider",
+            json.dumps(
+                CREDENTIAL_PROVIDER_OFF if a.without_github else CREDENTIAL_PROVIDER,
+                separators=(",", ":"),
             ),
             "--rollout-timeout",
             a.rollout_timeout,

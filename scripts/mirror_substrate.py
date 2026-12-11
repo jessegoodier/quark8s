@@ -223,6 +223,18 @@ def cmd_gvisor(args: argparse.Namespace) -> int:
         for version, release, arch, pinned in GVISOR_PINS:
             key = GVISOR_KEY.format(release=release, arch=arch)
             s3_url = f"s3://{args.assets_bucket}/{key}"
+            try:
+                head = s3.head_object(Bucket=args.assets_bucket, Key=key)
+                exists_ok = head.get("Metadata", {}).get("sha256") == pinned
+            except ClientError:
+                exists_ok = False
+
+            # A mirrored object already carries the pinned sha256; skip the GCS download.
+            if exists_ok:
+                table.add_row(version, arch, "[green]already mirrored[/green] (sha256 ok)", s3_url)
+                urls.append(s3_url)
+                continue
+
             local = Path(tmp) / f"{version}-{arch}.tar.zstd"
             https = GVISOR_HTTPS.format(release=release, arch=arch)
             digest = hashlib.sha256()
@@ -243,15 +255,7 @@ def cmd_gvisor(args: argparse.Namespace) -> int:
                 )
                 continue
 
-            try:
-                head = s3.head_object(Bucket=args.assets_bucket, Key=key)
-                exists_ok = head.get("Metadata", {}).get("sha256") == pinned
-            except ClientError:
-                exists_ok = False
-
-            if exists_ok:
-                status = "already mirrored"
-            elif args.dry_run:
+            if args.dry_run:
                 status = "would upload"
             else:
                 s3.upload_file(
