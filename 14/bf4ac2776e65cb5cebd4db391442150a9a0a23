@@ -1,0 +1,28 @@
+ROADMAP.md
+  h_cca6aa2712613d 34-35,42
+images/README.md
+  h_cca6aa2712613d 95-99
+images/base/Containerfile
+  h_cca6aa2712613d 213
+images/base/rootfs/usr/local/bin/workspace-entrypoint
+  h_cca6aa2712613d 2,71-82
+images/base/rootfs/usr/local/bin/workspace-pairing
+  h_cca6aa2712613d 9-10,30,52-55,392-468,470,477-478,503
+images/base/rootfs/usr/share/workspace/seed/t3-settings.json
+  h_cca6aa2712613d 1-11
+images/base/tests/test_workspace_pairing.py
+  h_cca6aa2712613d 8,341-476,503-508,563-582
+scripts/image-build-test.py
+  h_cca6aa2712613d 30-31,374-388
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "14bf4ac2776e65cb5cebd4db391442150a9a0a23",
+  "prompts": {},
+  "humans": {
+    "h_cca6aa2712613d": {
+      "author": "jesse goodier <31039225+jessegoodier@users.noreply.github.com>"
+    }
+  }
+}
