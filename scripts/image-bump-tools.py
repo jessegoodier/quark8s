@@ -8,7 +8,7 @@
 
 """Bump the tool pins of the workspace images to upstream releases that are at least --min-age old (default 2d).
 
-Covers every images/*/mise.toml (base and the personas) and the tool ARGs in images/base/Containerfile (TOOL_ARGS).
+Covers the base, SRE and persona mise.toml files and the tool ARGs in images/base/Containerfile (TOOL_ARGS).
 Agents and IMAGE_VERSION are scripts/image-bump-versions.py's job; run it after this one for a new image tag. Versions
 come from `mise latest`, which needs mise on PATH (GITHUB_TOKEN raises its GitHub API rate limit). The age gate is a
 supply-chain cooldown: a release that gets pulled or turns out to be compromised in its first days never lands.
@@ -46,7 +46,7 @@ from rich.console import Console
 from rich.table import Table
 
 ROOT = Path(__file__).resolve().parent.parent
-MISE_TOMLS = sorted((ROOT / "images").glob("*/mise.toml"))  # base and each persona
+MISE_TOMLS = sorted((ROOT / "images").glob("*/mise.toml")) + [ROOT / "images/base/sre/mise.toml"]
 CONTAINERFILE = ROOT / "images/base/Containerfile"
 NO_COOLDOWN = "0d"
 
@@ -226,7 +226,11 @@ def selftest() -> None:
             True,
         ),
         (Pin(base, "go", "1.27.5"), "opt/mise/installs/golangci-lint/2.16.0/golangci-lint", False),
-        (Pin(base, "aws-cli", "2.43.7"), "/opt/mise/installs/aws-cli/2.43.7/aws/dist/setuptools", True),
+        (
+            Pin(ROOT / "images/base/sre/mise.toml", "aws-cli", "2.43.5"),
+            "/opt/mise/installs/aws-cli/2.43.5/aws/dist/setuptools",
+            True,
+        ),
         (Pin(base, "crane", "0.22.1"), "Python", False),  # a language group, not a path: nobody owns it
         (Pin(CONTAINERFILE, "VSCODIUM_VERSION", "1"), "opt/vscodium/node_modules/tar/package.json", True),
         (

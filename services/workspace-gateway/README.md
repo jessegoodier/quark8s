@@ -69,8 +69,9 @@ browser ─▶ Envoy Gateway `edge` ─▶ oauth2-proxy (SSO) ─▶ workspace-g
     | Persona | Image | Tools | Bedrock |
     | :-- | :-- | :-- | :-- |
     | `base` (default) | `workspace/base` | Quark, Claude Code, Codex, Kiro, Chrome | no: users sign in themselves |
-    | `engineering` | `workspace/agents` | `base`, plus Bob and Pi | no: users sign in themselves |
-    | `bedrock-users` | `workspace/agents` | same tools as `engineering` | yes (`egress-policy-bedrock-users.yaml`) |
+    | `engineering` | `workspace/base` | same tools as `base` | no: users sign in themselves |
+    | `bedrock-users` | `workspace/base` | same tools as `base` | yes (`egress-policy-bedrock-users.yaml`) |
+    | `sre` | `workspace/sre` | Pi and the AWS, Google Cloud and Azure CLIs | no |
 
     **Who gets which:** `PERSONA_GROUPS` (`group=persona,…`) maps OIDC group claims, from oauth2-proxy's
     `X-Forwarded-Groups`, to personas; the first listed group the user is in wins, no match gets `DEFAULT_PERSONA`.

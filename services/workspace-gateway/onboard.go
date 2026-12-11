@@ -528,8 +528,10 @@ func (g *gateway) renderView(w http.ResponseWriter, email string, ws *workspace,
 	if v.DesktopLink != "" {
 		v.DesktopQR = qrSVG(v.DesktopLink)
 	}
-	if sr.admin && len(g.personas.names) > 1 {
-		v.Personas = g.personas.names
+	if sr.admin {
+		if names := g.personas.primaryNames(); len(names) > 1 {
+			v.Personas = names
+		}
 	}
 	if ws != nil {
 		v.Status, v.Ref, v.Detail = ws.Status, ws.Ref.atespace+"/"+ws.Ref.name, ws.Detail
@@ -597,6 +599,9 @@ func (g *gateway) create(w http.ResponseWriter, r *http.Request, email string) {
 			return
 		case !g.personas.has(p):
 			g.render(w, email, nil, "Unknown persona.")
+			return
+		case !g.personas.allowsPrimary(p):
+			g.render(w, email, nil, "This persona is only available for extra workspaces.")
 			return
 		}
 		persona = p

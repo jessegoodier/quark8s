@@ -775,10 +775,32 @@ func TestProvisionPersona(t *testing.T) {
 	}
 }
 
+func TestSREPersonaIsExtraOnly(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"base", "sre"} {
+		if err := os.WriteFile(templatePath(dir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ps, err := loadPersonas(dir, "base")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ps.has("sre") || ps.allowsPrimary("sre") || !reflect.DeepEqual(ps.primaryNames(), []string{"base"}) {
+		t.Fatalf("unexpected persona availability: %v", ps)
+	}
+	if _, err := parseTeams("team=sre", ps); err == nil {
+		t.Error("group can select SRE as a primary persona")
+	}
+	if _, err := loadPersonas(dir, "sre"); err == nil {
+		t.Error("SRE accepted as the primary default")
+	}
+}
+
 // Bedrock is the persona's egress rules: only bedrock-users gets the bedrock-proxy rule; the real manifests all load.
 func TestProvisionBedrockByPersona(t *testing.T) {
 	ps, err := loadPersonas("../../k8s/workspaces", "base")
-	if err != nil || !reflect.DeepEqual(ps.names, []string{"base", "bedrock-users", "engineering"}) {
+	if err != nil || !reflect.DeepEqual(ps.primaryNames(), []string{"base", "bedrock-users", "engineering"}) {
 		t.Fatalf("personas %v %v", ps, err)
 	}
 	for persona, want := range map[string]bool{"base": false, "bedrock-users": true, "engineering": false} {
@@ -889,7 +911,7 @@ func TestPersonaChoice(t *testing.T) {
 	newG := func(adm string) (*gateway, *memRegistry, *fakeProv) {
 		reg, prov := newMemRegistry(nil), &fakeProv{provDone: make(chan struct{}, 1)}
 		g := newGateway("X-Forwarded-Email", reg, prov, 8080, &routerDialer{})
-		g.personas = &personaSet{names: []string{"backend-dev", "base"}, def: "base"}
+		g.personas = &personaSet{names: []string{"backend-dev", "base", "sre"}, def: "base"}
 		g.admins = parseAdminGroups(adm)
 		return g, reg, prov
 	}
@@ -897,7 +919,8 @@ func TestPersonaChoice(t *testing.T) {
 	// An admin (quark8s_admins is in ADMIN_GROUPS): the form offers the personas and the pick is used.
 	g, reg, prov := newG("quark8s_admins")
 	if w := onboardReq(g, http.MethodGet, "/quark8s/settings", email, ""); !strings.Contains(w.Body.String(), `<option>backend-dev</option>`) ||
-		!strings.Contains(w.Body.String(), `<option value="" selected>team default</option>`) {
+		!strings.Contains(w.Body.String(), `<option value="" selected>team default</option>`) ||
+		strings.Contains(w.Body.String(), `<option>sre</option>`) {
 		t.Fatalf("no persona select: %s", w.Body)
 	}
 	if w := post(g, email, "backend-dev"); w.Code != http.StatusSeeOther {
@@ -912,6 +935,10 @@ func TestPersonaChoice(t *testing.T) {
 	g, reg, _ = newG("quark8s_admins")
 	if w := post(g, email, "../etc"); !strings.Contains(w.Body.String(), "Unknown persona.") || len(reg.ws) != 0 {
 		t.Fatalf("unknown persona: %d %s", w.Code, w.Body)
+	}
+
+	if w := post(g, email, "sre"); !strings.Contains(w.Body.String(), "only available for extra workspaces") || len(reg.ws) != 0 {
+		t.Fatalf("SRE primary workspace: %d %s", w.Code, w.Body)
 	}
 
 	// Not an admin: no select, a forged pick is refused, and the default is used.

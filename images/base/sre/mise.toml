@@ -1,0 +1,5 @@
+# Cloud CLI tools for explicitly created SRE workspaces.
+[tools]
+aws-cli = "2.43.5"
+gcloud = "595.0.0"
+azure-cli = { version = "2.94.1", uvx_args = "--python /usr/bin/python3" }

@@ -346,7 +346,7 @@ def publish_images(registry, namespace, enabled, github):
         services.append("bedrock-finops-proxy")
     builds = [(f"platform/{name}", f"services/{name}", [], "") for name in services]
     version = image_version((ROOT / "images/base/Containerfile").read_text())
-    for target in ("base", "agents"):
+    for target in ("base", "sre"):
         builds.append((f"workspace/{target}", "images/base", ["--target", target], f"{version}-"))
     for name, source, flags, prefix in builds:
         repo = repository(registry, namespace, name)
@@ -431,10 +431,10 @@ def values(**env):
 def gateway_manifests(tfo, github, images):
     docs = kustomize(PLATFORM / "workspace-gateway")
     enabled = tfo["bedrock_enabled"]
-    personas = {"base": "base", "engineering": "agents"}
+    personas = {"base": "base", "engineering": "base", "sre": "sre"}
     groups = ["quark8s_profile_engineering=engineering"]
     if enabled:
-        personas["bedrock-users"] = "agents"
+        personas["bedrock-users"] = "base"
         groups.insert(0, "quark8s_profile_bedrock_users=bedrock-users")
     config = next(d for d in docs if d["kind"] == "ConfigMap")["data"]
     if not enabled:
@@ -445,7 +445,10 @@ def gateway_manifests(tfo, github, images):
         del config["egress-rules-kiro-api-key.yaml"]  # needs github-credential-provider
     for persona, target in personas.items():
         path = f"template-{persona}.yaml"
-        template = yaml.safe_load(config[path])
+        # Full EKS registers the SRE template on its first image push. Minimal EKS pins its own images.
+        template = yaml.safe_load(
+            config.get(path, config["template-base.yaml"]) if persona == "sre" else config[path]
+        )
         template["containers"][0]["image"] = images[f"workspace/{target}"]
         digest = hashlib.sha256(yaml.safe_dump(template).encode()).hexdigest()
         template["metadata"]["name"] = f"workspace-{persona}-v{int(digest[:12], 16)}"

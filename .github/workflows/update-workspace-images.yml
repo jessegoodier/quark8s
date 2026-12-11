@@ -1,7 +1,7 @@
 # Daily at 10:00 America/New_York (and on demand; `force` skips the release check):
-#   1. Scan the published workspace-agents:<IMAGE_VERSION> (a superset of base) with trivy and keep the
+#   1. Scan the published workspace-sre:<IMAGE_VERSION> (a superset of base) with trivy and keep the
 #      "Workspace image vulnerabilities" issue (label image-vulns) listing its fixable CRITICAL and HIGH CVEs.
-#   2. Bump if Claude Code, Bob, Codex, Pi, Kiro or Quark has a new release, or a pinned tool (images/*/mise.toml, the
+#   2. Bump if Claude Code, Bob, Codex, Pi, Kiro or Quark has a new release, or a pinned tool (workspace mise.toml files or the
 #      tool ARGs in the Containerfile) has a release at least 2 days old (scripts/image-bump-tools.py). The cooldown keeps a
 #      pulled or compromised release out; a fixable CRITICAL drops it only for the tool that installed the vulnerable
 #      file (--urgent), never for the rest. A fixable CRITICAL in Ubuntu's packages forces a rebuild even with nothing to
@@ -92,7 +92,7 @@ jobs:
         run: |
           tag=$(sed -n 's/^ARG IMAGE_VERSION=//p' images/base/Containerfile)
           TRIVY_USERNAME=$GITHUB_ACTOR scripts/image-scan.py --registry "$IMAGES" --report "$RUNNER_TEMP/vulns.md" \
-            --critical-paths "$RUNNER_TEMP/critical-paths.txt" "workspace-agents:$tag"
+            --critical-paths "$RUNNER_TEMP/critical-paths.txt" "workspace-sre:$tag"
 
       # One open issue holds the latest report; it closes when nothing CRITICAL or HIGH is fixable.
       - name: Update the vulnerability report issue
@@ -166,7 +166,7 @@ jobs:
           TAG: ${{ steps.bump.outputs.tag }}
         run: |
           echo "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          for name in base agents; do
+          for name in base sre; do
             for tag in "$TAG" "$TAG-amd64" "$TAG-arm64"; do
               image="$IMAGES/workspace-$name:$tag"
               if found=$(docker manifest inspect "$image" 2>&1); then

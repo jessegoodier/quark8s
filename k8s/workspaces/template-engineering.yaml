@@ -1,5 +1,5 @@
-# Workspace ActorTemplate, engineering persona: template-base.yaml plus Bob and Pi (workspace/agents). No Bedrock: users sign in to
-# every agent themselves. Notes on every field: template-base.yaml. scripts/image-push.py pins workspace/agents here.
+# Workspace ActorTemplate, engineering persona. Users sign in to their coding tools.
+# scripts/image-push.py pins the common workspace/base image on the next rollout.
 # How personas work and who gets this one: docs/personas.md.
 metadata:
   atespace: u-jesse

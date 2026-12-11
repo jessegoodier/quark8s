@@ -59,7 +59,7 @@ printf '\n  %sWelcome to your quark8s workspace, %s%s%s\n' "$B" "$C" "${who:-$US
 [ -n "$label" ] && printf '  %s%s%s\n' "$D" "$label" "$R"
 echo
 row image "$(ver image)  ${D}quarkd$R $(ver quarkd)"
-pi=$(ver @earendil-works/pi-coding-agent) # only in the agents image
+pi=$(ver @earendil-works/pi-coding-agent) # only in the SRE image
 bob=$(ver @ibm/bob)
 kiro=$(ver kiro-cli)
 row agents "${D}claude$R $(ver @anthropic-ai/claude-code)  ${D}codex$R $(ver @openai/codex)${pi:+  ${D}pi$R $pi}${bob:+  ${D}bob$R $bob}${kiro:+  ${D}kiro$R $kiro}"

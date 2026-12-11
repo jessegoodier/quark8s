@@ -13,6 +13,15 @@
 # title and add anything a user would notice before merging. The gateway refuses to load a malformed file and shows
 # versions without notes instead.
 
+- version: 0.4.8
+  date: "2026-12-11"
+  title: Bob in every workspace and an opt-in SRE workspace
+  changes:
+    - Bob is now included in the base image with telemetry disabled.
+    - Pi and the AWS, Google Cloud and Azure CLIs are available in extra SRE workspaces.
+    - Engineering and Bedrock workspaces move to the base image on update. Use an extra SRE workspace for Pi.
+    - Quark is built from the upstream main branch.
+
 - version: 0.4.7
   date: "2026-12-11"
   title: Agent and tool updates

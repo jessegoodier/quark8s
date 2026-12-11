@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-# sre-ops persona: base (which has kubectl, helm, kustomize, terraform, shellcheck, hadolint, trivy, crane, aws-cli) + local-only infra validation tooling.
+# sre-ops persona: base (which has kubectl, helm, kustomize, terraform, shellcheck, hadolint, trivy, crane) + local-only infra validation tooling.
 # No cloud credentials are injected into workspaces (no gcloud/az).
 ARG BASE_IMAGE=workspace-base:dev
 FROM ${BASE_IMAGE}
