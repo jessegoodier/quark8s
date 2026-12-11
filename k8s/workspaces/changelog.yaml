@@ -13,6 +13,12 @@
 # title and add anything a user would notice before merging. The gateway refuses to load a malformed file and shows
 # versions without notes instead.
 
+- version: 0.4.9
+  date: "2026-12-11"
+  title: Agent and tool updates
+  changes:
+    - Codex 0.177.0 → 0.177.1.
+
 - version: 0.4.8
   date: "2026-12-11"
   title: Bob in every workspace and an opt-in SRE workspace
