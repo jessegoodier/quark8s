@@ -1,0 +1,20 @@
+images/README.md
+  h_cca6aa2712613d 93
+images/base/Containerfile
+  h_cca6aa2712613d 352
+images/base/rootfs/etc/t3code/policy.json
+  h_cca6aa2712613d 4-6
+scripts/image-build-test.py
+  h_cca6aa2712613d 355-357
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "093df69d4d2a4d2507f376651e667bd1c38b6bbf",
+  "prompts": {},
+  "humans": {
+    "h_cca6aa2712613d": {
+      "author": "jesse goodier <31039225+jessegoodier@users.noreply.github.com>"
+    }
+  }
+}
