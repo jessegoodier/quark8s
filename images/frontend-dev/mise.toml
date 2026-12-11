@@ -2,4 +2,4 @@
 # (shared installs). Node.js itself comes from the base image (/usr/local).
 # Users can add or override versions per project; those land in ~/.local/share/mise.
 [tools]
-yarn = "1.22.22"
+yarn = "4.19.0"

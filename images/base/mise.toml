@@ -23,7 +23,7 @@ go = "1.27.5"
 golangci-lint = "2.16.0"
 goreleaser = "2.20.6"
 # This version takes precedence over Ubuntu's system Python on PATH.
-python = "3.14.11"
+python = "3.15.3"
 java = "temurin-21"
 maven = "3.10.3"
 protoc = "37.0"
