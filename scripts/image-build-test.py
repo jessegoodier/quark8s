@@ -155,6 +155,45 @@ def http(
         return e.code, e.read().decode()
 
 
+# The vendored npm packages patched in the image (images/base/scripts/patch-npm-package.sh), exercised the way their
+# bundles use them, offline: npm packs and installs a tarball (tar.c and tar.x via pacote); VSCodium's own node runs
+# tar.x (agent host), undici fetch with an Agent over a unix socket (extension host), ws and shell-quote.
+VENDORED_NPM_SCRIPT = r"""
+set -e
+cd "$(mktemp -d)"
+mkdir pkg && printf '{"name":"smoke","version":"1.0.0"}' > pkg/package.json
+(cd pkg && npm pack --silent >/dev/null)
+mkdir app && cd app && printf '{"name":"app","version":"1.0.0"}' > package.json
+npm install --offline --no-audit --no-fund ../pkg/smoke-1.0.0.tgz >/dev/null
+test -f node_modules/smoke/package.json && echo npm-ok
+cd /opt/vscodium && ./node --input-type=module -e '
+import fs from "fs"; import http from "http"; import os from "os"; import path from "path"; import { execSync } from "child_process";
+import * as tar from "tar"; import { fetch, Agent } from "undici"; import { WebSocketServer } from "ws"; import sq from "shell-quote";
+const d = fs.mkdtempSync(path.join(os.tmpdir(), "vsc-"));
+fs.writeFileSync(path.join(d, "a.txt"), "hi"); execSync(`tar czf ${d}/a.tgz -C ${d} a.txt`); fs.mkdirSync(`${d}/out`);
+await tar.x({ file: `${d}/a.tgz`, cwd: `${d}/out` });
+if (fs.readFileSync(`${d}/out/a.txt`, "utf8") !== "hi") throw new Error("tar.x");
+const sock = `${d}/s.sock`; const srv = http.createServer((q, r) => r.end("pong")).listen(sock);
+await new Promise(r => srv.on("listening", r));
+const body = await (await fetch("http://localhost/", { dispatcher: new Agent({ socketPath: sock }) })).text();
+srv.close(); if (body !== "pong") throw new Error("undici");
+new WebSocketServer({ noServer: true }).close();
+if (sq.parse("a \"b c\"").length !== 2) throw new Error("shell-quote");
+console.log("vscodium-ok");'
+"""
+
+
+def test_vendored_npm(image: str) -> None:
+    r = docker(
+        "run", "--rm", "--network=none", *TLS_ENV, "--entrypoint", "bash", image, "-c", VENDORED_NPM_SCRIPT
+    )
+    out = r.stdout.split()
+    check("npm-ok" in out, "npm packs and installs with its patched tar", r.stderr.strip()[-500:])
+    check(
+        "vscodium-ok" in out, "VSCodium's patched tar, undici, ws, shell-quote work", r.stderr.strip()[-500:]
+    )
+
+
 def test_versions(image: str, v: dict[str, str], agents: bool) -> None:
     r = docker(
         "run",
@@ -508,6 +547,7 @@ def main() -> None:
         agents = target == "agents"
         test_versions(image, v, agents)
         test_versions_file(image, v, agents)
+        test_vendored_npm(image)
         test_motd(image)
         test_entrypoint(image, args.timeout, agents, v)
     if failures:

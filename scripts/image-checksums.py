@@ -22,7 +22,9 @@ scripts/image-bump-tools.py runs the default mode after it moves a pin; run it b
 """
 
 import argparse
+import base64
 import hashlib
+import json
 import re
 import sys
 import urllib.request
@@ -46,7 +48,11 @@ console = Console()
 ARCHES = {
     "amd64": {"gnu": "x86_64", "node": "x64", "go": "amd64", "cft": "linux64"},
     "arm64": {"gnu": "aarch64", "node": "arm64", "go": "arm64", "cft": "linux-arm64"},
+    "any": {},  # one download for both architectures (npm package tarballs)
 }
+# Asset.sums value for npm registry tarballs: checked against the version's `dist.integrity` (sha512) instead of a file.
+NPM_INTEGRITY = "npm-integrity"
+NPM = "https://registry.npmjs.org"
 
 
 @dataclass(frozen=True)
@@ -111,6 +117,14 @@ ASSETS = (
         "https://storage.googleapis.com/chrome-for-testing-public/{v}/{cft}/chrome-{cft}.zip",
         None,
     ),
+    # Vendored npm packages replaced in the image (scripts/patch-npm-package.sh).
+    Asset("NPM_TAR_VERSION", NPM + "/tar/-/tar-{v}.tgz", NPM_INTEGRITY, ("any",)),
+    Asset("VSCODIUM_TAR_VERSION", NPM + "/tar/-/tar-{v}.tgz", NPM_INTEGRITY, ("any",)),
+    Asset(
+        "VSCODIUM_SHELL_QUOTE_VERSION", NPM + "/shell-quote/-/shell-quote-{v}.tgz", NPM_INTEGRITY, ("any",)
+    ),
+    Asset("VSCODIUM_UNDICI_VERSION", NPM + "/undici/-/undici-{v}.tgz", NPM_INTEGRITY, ("any",)),
+    Asset("VSCODIUM_WS_VERSION", NPM + "/ws/-/ws-{v}.tgz", NPM_INTEGRITY, ("any",)),
     # CI only (lint job), amd64 runners.
     Asset(
         "ACTIONLINT_VERSION",
@@ -148,7 +162,7 @@ def required(versions: dict[str, str]) -> dict[str, str | None]:
     for a in ASSETS:
         for arch in a.arches:
             fmt = {"v": versions[a.version_arg], **ARCHES[arch]}
-            out[a.url.format(**fmt)] = a.sums.format(**fmt) if a.sums else None
+            out[a.url.format(**fmt)] = a.sums.format(**fmt) if a.sums else None  # NPM_INTEGRITY has no fields
     return out
 
 
@@ -194,8 +208,23 @@ def upstream_sum(sums_text: str, name: str) -> str | None:
     return bare[1].lower() if bare else None
 
 
+def npm_pinned_sum(url: str) -> str:
+    """sha256 of an npm registry tarball whose sha512 matches the registry's `dist.integrity` for that version."""
+    m = re.fullmatch(re.escape(NPM) + r"/([a-z0-9._-]+)/-/\1-([0-9A-Za-z.+-]+)\.tgz", url)
+    if not m:
+        sys.exit(f"not an npm registry tarball URL: {url}")
+    integrity = json.loads(fetch(f"{NPM}/{m[1]}/{m[2]}"))["dist"]["integrity"]
+    data = fetch(url)
+    got = "sha512-" + base64.b64encode(hashlib.sha512(data).digest()).decode()
+    if got != integrity:
+        sys.exit(f"MISMATCH {url}: downloaded {got}, the registry says {integrity}")
+    return hashlib.sha256(data).hexdigest()
+
+
 def pinned_sum(url: str, sums_url: str | None) -> str:
     """sha256 of url's bytes, which must equal upstream's published sum when there is one."""
+    if sums_url == NPM_INTEGRITY:
+        return npm_pinned_sum(url)
     got = sha256_of_url(url)
     if sums_url is None:
         console.print(f"  [yellow]no upstream checksums[/]: {url} (pinned as downloaded)")

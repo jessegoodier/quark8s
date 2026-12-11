@@ -32,7 +32,7 @@ ARG QUARK_REPO
 ARG QUARK_REF
 
 # Same Node line as base. Rust: the toolchain is the stable one rustup picks, Quark's rust-version is the floor.
-ARG NODE_VERSION=24.24.0
+ARG NODE_VERSION=26.15.0
 ARG RUST_VERSION=1.100.1
 ARG RUSTUP_VERSION=1.29.3
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
@@ -66,8 +66,8 @@ FROM ${UBUNTU_IMAGE} AS base
 ARG TARGETARCH
 
 # ---- Pinned versions (single place to bump; see images/README.md) ----------
-# Node.js: Active/Maintenance LTS line (v24 "Krypton"). Required by Claude Code tooling and chrome-devtools-mcp.
-ARG NODE_VERSION=24.24.0
+# Node.js: the newest release at least 2 days old (scripts/image-bump-tools.py). Required by Claude Code tooling and chrome-devtools-mcp.
+ARG NODE_VERSION=26.15.0
 ARG UV_VERSION=0.13.14
 ARG RUFF_VERSION=0.17.7
 ARG PRE_COMMIT_VERSION=4.7.0
@@ -143,6 +143,15 @@ RUN --mount=type=bind,source=scripts,target=/scripts \
     $f "https://github.com/jdx/mise/releases/download/v${MISE_VERSION}/mise-v${MISE_VERSION}-linux-${node}.tar.gz" mise.tgz; \
     tar -xzf mise.tgz -C /usr/local --strip-components=1 mise/bin/mise; \
     cd /; rm -rf "$d"
+
+# ---- Vendored npm dependencies with a fix upstream has not shipped yet --------
+# Each replaces a package bundled inside npm or VSCodium with a newer release from the npm registry
+# (scripts/patch-npm-package.sh; sums in sha256sums.txt). scripts/image-bump-tools.py moves these ARGs like any tool
+# pin; a patch whose upstream has caught up is skipped at build time and can be deleted.
+# npm's own tar (Node's npm). tar 8 breaks npm (`tar.c(...).on is not a function`), so this one stays on 7.x.
+ARG NPM_TAR_VERSION=7.5.24
+RUN --mount=type=bind,source=scripts,target=/scripts \
+    /scripts/patch-npm-package.sh /usr/local/lib/node_modules/npm/node_modules tar "${NPM_TAR_VERSION}"
 
 # pre-commit as a uv tool: venv in /opt/uv-tools, shim in /usr/local/bin.
 RUN UV_TOOL_DIR=/opt/uv-tools UV_TOOL_BIN_DIR=/usr/local/bin UV_CACHE_DIR=/tmp/uv-cache \
@@ -328,12 +337,22 @@ RUN --mount=type=bind,source=scripts,target=/scripts \
 # ---- VSCodium Web and the workspace HTTP entry point ------------------------
 ARG VSCODIUM_VERSION=1.143.17232
 ARG GOOD_BRANCH_MANAGER_VERSION=0.3.13
+# Packages bundled in VSCodium's node_modules, patched to releases with their CVE fixes (see the npm tar note above).
+ARG VSCODIUM_TAR_VERSION=8.1.5
+ARG VSCODIUM_SHELL_QUOTE_VERSION=1.12.0
+ARG VSCODIUM_UNDICI_VERSION=8.14.1
+ARG VSCODIUM_WS_VERSION=8.23.1
 RUN --mount=type=bind,source=scripts,target=/scripts \
     arch=$(/scripts/arch.sh node) && d=$(mktemp -d) \
  && without-trust-env /scripts/fetch-verified.sh \
       "https://github.com/VSCodium/vscodium/releases/download/${VSCODIUM_VERSION}/vscodium-reh-web-linux-${arch}-${VSCODIUM_VERSION}.tar.gz" \
       "$d/codium.tgz" \
  && mkdir -p /opt/vscodium && tar -xzf "$d/codium.tgz" -C /opt/vscodium \
+ && patch="without-trust-env /scripts/patch-npm-package.sh /opt/vscodium/node_modules" \
+ && $patch tar "${VSCODIUM_TAR_VERSION}" \
+ && $patch shell-quote "${VSCODIUM_SHELL_QUOTE_VERSION}" \
+ && $patch undici "${VSCODIUM_UNDICI_VERSION}" \
+ && $patch ws "${VSCODIUM_WS_VERSION}" \
  && without-trust-env curl -fsSL --retry 5 --retry-all-errors -o "$d/good-branch-manager.vsix" \
       "https://github.com/JesseGoodier/good-branch-manager-extension/releases/download/v${GOOD_BRANCH_MANAGER_VERSION}/good-branch-manager-${GOOD_BRANCH_MANAGER_VERSION}.vsix" \
  && printf '%s  %s\n' 3c26b0c035c876b15f198993ce9075da71e2f132ab266d27a2bfbfd1f2c33c82 "$d/good-branch-manager.vsix" | sha256sum -c - \

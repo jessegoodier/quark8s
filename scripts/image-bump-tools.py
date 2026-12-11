@@ -21,7 +21,8 @@ component no pin controls (an upstream binary's vendored dependency, say) never 
 Each moved Containerfile pin gets its sha256 recorded in images/base/scripts/sha256sums.txt (scripts/image-checksums.py,
 run at the end), which the image build checks every download against.
 
-Tools are bumped to the newest release overall, except those in HOLD, which stay on their current major or minor.
+Every pin moves to the newest release overall, majors included. HOLD is the exception list: only pins shown to break
+on a new major, each with the reason.
 Pins that are not plain versions (java = "temurin-21") are left alone, and a pin is never moved backwards.
 
 Examples:
@@ -62,6 +63,12 @@ TOOL_ARGS = {
     "RUST_VERSION": "rust",
     "CHROME_DEVTOOLS_MCP_VERSION": "npm:chrome-devtools-mcp",
     "VSCODIUM_VERSION": "github:VSCodium/vscodium",
+    # Vendored npm packages patched in place (images/base/scripts/patch-npm-package.sh).
+    "NPM_TAR_VERSION": "npm:tar",
+    "VSCODIUM_TAR_VERSION": "npm:tar",
+    "VSCODIUM_SHELL_QUOTE_VERSION": "npm:shell-quote",
+    "VSCODIUM_UNDICI_VERSION": "npm:undici",
+    "VSCODIUM_WS_VERSION": "npm:ws",
 }
 
 # Containerfile ARG -> where it installs in the image (paths as trivy reports them: no leading slash). A fixable
@@ -84,11 +91,18 @@ ARG_INSTALL_PATHS = {
     "CHROME_DEVTOOLS_MCP_VERSION": ("usr/local/lib/node_modules/chrome-devtools-mcp/",),
     # VSCodium Web ships its own node_modules (shell-quote, tar, undici, ws, ...).
     "VSCODIUM_VERSION": ("opt/vscodium/",),
+    "NPM_TAR_VERSION": ("usr/local/lib/node_modules/npm/node_modules/tar/",),
+    "VSCODIUM_TAR_VERSION": ("opt/vscodium/node_modules/tar/",),
+    "VSCODIUM_SHELL_QUOTE_VERSION": ("opt/vscodium/node_modules/shell-quote/",),
+    "VSCODIUM_UNDICI_VERSION": ("opt/vscodium/node_modules/undici/",),
+    "VSCODIUM_WS_VERSION": ("opt/vscodium/node_modules/ws/",),
 }
 
-# Tool -> how many leading version parts stay fixed. Node follows its LTS major; Python moves minors by hand (as in
-# .github/dependabot.yml); yarn stays on classic (1.x), as the frontend-dev persona's projects expect.
-HOLD = {"node": 1, "python": 2, "yarn": 1}
+# Pin (mise tool or Containerfile ARG) -> how many leading version parts stay fixed. Only for a major shown to break.
+HOLD = {
+    # npm calls tar.c(...).on(...); tar 8's c() returns no stream, so npm pack/install fail (tested with npm 11.21.3).
+    "NPM_TAR_VERSION": 1,
+}
 
 PLAIN_VERSION = re.compile(r"\d+(\.\d+)+")
 console = Console()
@@ -136,9 +150,9 @@ def cooldown(pin: Pin, urgent_paths: list[str], min_age: str) -> str:
     return NO_COOLDOWN if any(owns(pin, p) for p in urgent_paths) else min_age
 
 
-def latest(tool: str, current: str, min_age: str) -> str | None:
-    """Newest release of tool at least min_age old, within its HOLD prefix; None if mise finds none."""
-    prefix = ".".join(current.split(".")[: HOLD[tool]]) if tool in HOLD else ""
+def latest(tool: str, current: str, min_age: str, hold: int = 0) -> str | None:
+    """Newest release of tool at least min_age old, keeping the first `hold` version parts; None if mise finds none."""
+    prefix = ".".join(current.split(".")[:hold])
     query = f"{tool}@{prefix}" if prefix else tool
     r = subprocess.run(
         ["mise", "latest", "--minimum-release-age", min_age, query],
@@ -232,6 +246,13 @@ def selftest() -> None:
     assert cooldown(Pin(base, "github:dolthub/dolt", "2.8.2"), urgent, "2d") == "2d", "CRITICAL elsewhere"
     assert cooldown(Pin(base, "crane", "0.22.1"), [], "2d") == "2d"
     assert set(ARG_INSTALL_PATHS) <= set(TOOL_ARGS), "ARG_INSTALL_PATHS names an ARG the script does not bump"
+    pins = {p.name for f in MISE_TOMLS for p in mise_pins(f)} | set(TOOL_ARGS)
+    assert set(HOLD) <= pins, "HOLD names a pin that does not exist"
+    tar = Pin(CONTAINERFILE, "NPM_TAR_VERSION", "7")
+    assert owns(tar, "usr/local/lib/node_modules/npm/node_modules/tar/package.json")
+    assert not owns(tar, "opt/vscodium/node_modules/tar/package.json"), (
+        "npm's tar and VSCodium's are separate pins"
+    )
     assert {p.name for p in arg_pins(CONTAINERFILE.read_text())} == set(TOOL_ARGS)
     assert ROOT / "images/base/mise.toml" in MISE_TOMLS and len(MISE_TOMLS) > 1, (
         "base and persona mise.toml files"
@@ -260,7 +281,7 @@ def main() -> None:
     pins = [pin for f in MISE_TOMLS for pin in mise_pins(f)] + arg_pins(texts[CONTAINERFILE])
     for pin in pins:
         pin.min_age = cooldown(pin, urgent, args.min_age)
-        found = latest(pin.tool, pin.current, pin.min_age)
+        found = latest(pin.tool, pin.current, pin.min_age, HOLD.get(pin.name, 0))
         pin.new = found if found and newer(found, pin.current) else pin.current
 
     changes = [pin for pin in pins if pin.new != pin.current]
