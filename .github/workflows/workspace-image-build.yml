@@ -53,7 +53,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: ${{ fromJSON(github.event_name == 'pull_request' && '["amd64","arm64"]' || '["amd64","arm64"]') }}
+        arch: ${{ fromJSON(github.event_name == 'pull_request' && '["amd64"]' || '["amd64","arm64"]') }}
     env:
       LOCAL_SUFFIX: ${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
