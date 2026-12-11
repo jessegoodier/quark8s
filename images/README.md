@@ -90,7 +90,7 @@ For ECR, push by digest and reference the digest in the ActorTemplate. Pushing i
    policy, which users cannot override: no telemetry (analytics and T3 Connect relay traces; `T3CODE_TELEMETRY_ENABLED=false`
    and `DO_NOT_TRACK=1` too), no T3 Connect, browsers only (no desktop or phone app pairing), no preview tunnel to the
    workspace's loopback ports, no repo-defined worktree setup commands, no webhook tasks, no browser cookie import, and
-   no self-update or update check. It is checked with `t3 policy check` at build because T3 refuses to start on a
+   no self-update or update check (its own, or the agent CLIs': `enableProviderUpdateChecks` is locked off). It is checked with `t3 policy check` at build because T3 refuses to start on a
    policy it cannot enforce. T3 still downloads public JSON without user data and falls back to a bundled copy when it
    can't: its model list (raw.githubusercontent.com, pingdotgg/t3code) and LiteLLM's model prices. Nothing routes to it yet: the T3 hostname (`t3.<host>`) in workspace-web and the gateway
    is a follow-up.

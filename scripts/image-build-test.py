@@ -352,7 +352,9 @@ def test_telemetry_off(cid: str) -> None:
         "browserCookieImport": False,
     }
     check(
-        all(limits.get(k) == v for k, v in want.items()) and limits.get("updates", {}).get("mode") == "off",
+        all(limits.get(k) == v for k, v in want.items())
+        and limits.get("updates", {}).get("mode") == "off"
+        and "enableProviderUpdateChecks = false (locked)" in r.stdout,
         "t3 policy enforces telemetry, Connect, pairing, preview tunnel and update limits",
         (r.stdout + r.stderr).strip()[-400:],
     )
