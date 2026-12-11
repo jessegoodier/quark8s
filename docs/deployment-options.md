@@ -12,7 +12,7 @@
 | Container images                   | Amazon ECR                                                            | GHCR by default, with ECR and Docker Hub selectable                                                 | `kind-registry` at `localhost:5001`                                         |
 | Workspace snapshots                | Amazon S3                                                             | Amazon S3                                                                                           | RustFS                                                                      |
 | Bedrock                            | Deployed by the eks-quark8s-1 recipes.                                  | `bedrock_enabled = false` by default                                                                | Omitted                                                                     |
-| Lifecycle                          | `just up`, `just sleep`, `just wake`, and `just ws-deploy`            | `just minimal-plan`, `just minimal-up`, `just minimal-deploy` and `just minimal-netpol-probe`       | `just kind-up`, `just kind-open`, `just kind-migrate`, and `just kind-down` |
+| Lifecycle                          | `just up` (AWS infra), `just up-all` (full stack), `just sleep`, `just wake`, and `just ws-deploy` | `just minimal-plan`, `just minimal-up`, `just minimal-deploy` and `just minimal-netpol-probe`       | `just kind-up`, `just kind-open`, `just kind-migrate`, and `just kind-down` |
 
 ## Managed AWS (`eks-quark8s-1`)
 
