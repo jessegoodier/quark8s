@@ -512,6 +512,11 @@ def main() -> None:
     )
     p.add_argument("--timeout", type=int, default=180, help="seconds to wait for quarkd serve")
     p.add_argument(
+        "--tag-suffix",
+        default="",
+        help="append to the local tag, workspace/<target>:<IMAGE_VERSION><suffix> (CI keeps concurrent runs apart)",
+    )
+    p.add_argument(
         "--platform", choices=PLATFORMS, default=PLATFORM, help="image platform (default: %(default)s)"
     )
     args = p.parse_args()
@@ -521,7 +526,7 @@ def main() -> None:
     images = []
     targets = args.target or TARGETS
     for index, target in enumerate(targets):
-        image = f"workspace/{target}:{v['IMAGE_VERSION']}"
+        image = f"workspace/{target}:{v['IMAGE_VERSION']}{args.tag_suffix}"
         images.append(image)
         console.rule(image)
         if not args.no_build:

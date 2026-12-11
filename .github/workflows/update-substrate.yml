@@ -22,7 +22,7 @@ env:
 jobs:
   bump:
     name: Pin the newest Substrate release
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, quark8s-builder]
     timeout-minutes: 10
     permissions:
       contents: write # push the bump branch

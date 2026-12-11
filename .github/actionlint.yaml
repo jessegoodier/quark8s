@@ -1,0 +1,4 @@
+# Labels of the self-hosted runners (github.com/jessegoodier/gh-hosted-runner), so actionlint accepts them in runs-on.
+self-hosted-runner:
+  labels:
+    - quark8s-builder

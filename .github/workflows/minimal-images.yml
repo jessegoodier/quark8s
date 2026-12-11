@@ -29,7 +29,7 @@ concurrency:
 
 jobs:
   publish:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, quark8s-builder]
     timeout-minutes: 90
     permissions:
       contents: read

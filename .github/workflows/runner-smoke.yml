@@ -1,0 +1,75 @@
+# Checks the self-hosted runners (github.com/jessegoodier/gh-hosted-runner): toolchain, rootless Docker,
+# arm64 emulation, and that a job cannot reach the host or its networks. Run it after changing the runner host.
+name: Runner smoke test
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Self-hosted runner smoke test
+    runs-on: [self-hosted, quark8s-builder]
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go from a service's go.mod
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: services/workspace-gateway/go.mod
+          cache: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Toolchain
+        run: |
+          set -x
+          id; nproc; free -g; df -h "$GITHUB_WORKSPACE"
+          go version; uv --version; git --version; git lfs version; gh --version | head -1
+          jq --version; kubectl version --client; kustomize version; kind version; aws --version
+          docker version --format 'client {{.Client.Version}} server {{.Server.Version}}'
+          docker buildx version
+
+      - name: sudo does not work
+        run: |
+          if sudo -n true 2>/dev/null; then echo "::error::sudo works on the runner"; exit 1; fi
+          echo "sudo refused, as intended"
+
+      - name: Build and run an image, native and arm64
+        run: |
+          printf 'FROM alpine:3.22\nRUN apk add --no-cache curl\n' > "$RUNNER_TEMP/Containerfile"
+          for arch in amd64 arm64; do
+            docker buildx build --platform "linux/$arch" -t "smoke:$arch-$GITHUB_RUN_ID" --load -f "$RUNNER_TEMP/Containerfile" "$RUNNER_TEMP"
+            test "$(docker run --rm --platform "linux/$arch" "smoke:$arch-$GITHUB_RUN_ID" uname -m)" = \
+              "$([ "$arch" = amd64 ] && echo x86_64 || echo aarch64)"
+            docker rmi "smoke:$arch-$GITHUB_RUN_ID"
+          done
+
+      - name: A published container port is reachable from the job
+        run: |
+          cid=$(docker run -d --rm -p 127.0.0.1::80 nginx:alpine)
+          trap 'docker rm -f "$cid" >/dev/null' EXIT
+          port=$(docker port "$cid" 80/tcp | head -1 | cut -d: -f2)
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 -o /dev/null "http://127.0.0.1:$port/"
+
+      - name: The internet is reachable; the host and private networks are not
+        run: |
+          curl -fsS -o /dev/null https://api.github.com/zen
+          blocked() {
+            if curl -sS -o /dev/null --max-time 5 "$1" 2>/dev/null; then
+              echo "::error::$1 is reachable from a job"; return 1
+            fi
+            echo "blocked: $1"
+          }
+          gw=$(ip route | awk '/default/ {print $3; exit}')
+          blocked "http://$gw:22/"                    # the host side of the runner's namespace
+          blocked http://10.0.2.2:5001/               # host loopback via the namespace gateway
+          blocked http://169.254.169.254/latest/meta-data/
+          blocked http://192.168.1.1/
+          blocked http://100.100.100.100/             # Tailscale

@@ -94,6 +94,21 @@ workload:
   (k8s/platform/edge/gateway.yaml). Adding one makes its routes public: give it its own auth and add its backend to the
   `edge-proxy` egress rule.
 
+## CI runners: self-hosted, `[self-hosted, quark8s-builder]`
+
+Every workflow runs on the self-hosted runners from github.com/jessegoodier/gh-hosted-runner (private; one always-on VM,
+16 CPUs). A new job uses `runs-on: [self-hosted, quark8s-builder]`, not `ubuntu-*`. What differs from GitHub-hosted:
+
+- **No sudo, no apt.** Jobs run as an unprivileged user inside rootless Docker's namespaces. Install tools with a setup
+  action or a checksummed download into `$RUNNER_TEMP`; ask for a host package in gh-hosted-runner's `config.env`.
+- **No host network.** A job reaches the internet, and ports its own containers publish on its `localhost`. It cannot
+  reach the VM, its LAN, Tailscale or metadata. Don't add a step that needs them.
+- **One shared Docker daemon and build cache** across concurrent jobs. That's what makes image rebuilds fast (no
+  `type=gha` cache). Tag local images per run (`workspace-image-build.yml` uses `LOCAL_SUFFIX`), never
+  `docker system prune`, and serialize anything with fixed container names or ports (`kind-pre-release.yml`).
+- **arm64 builds run under QEMU** on the same amd64 VM: correct but several times slower than native.
+- **Fork PRs need approval** (repo setting: all external contributors) before they run here.
+
 ## Before pushing: run what CI runs
 
 `.github/workflows/ci.yml` must stay green and under 5 minutes, with no AWS access. Locally:
