@@ -1,0 +1,32 @@
+ROADMAP.md
+  h_cca6aa2712613d 38
+images/README.md
+  h_cca6aa2712613d 8,76,87-97
+images/base/Containerfile
+  h_cca6aa2712613d 210,247,338-363
+images/base/rootfs/etc/t3code/policy.json
+  h_cca6aa2712613d 1-14
+images/base/rootfs/usr/local/bin/workspace-entrypoint
+  h_cca6aa2712613d 3,113-115
+images/base/rootfs/usr/local/bin/workspace-versions
+  h_cca6aa2712613d 33
+images/base/scripts/sha256sums.txt
+  h_cca6aa2712613d 18-19
+scripts/image-build-test.py
+  h_cca6aa2712613d 340-369
+scripts/image-bump-tools.py
+  h_cca6aa2712613d 66,95-96
+scripts/image-checksums.py
+  h_cca6aa2712613d 115-119
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e544cad0c7f233c335df5ca588d4fb2a6406d1f8",
+  "prompts": {},
+  "humans": {
+    "h_cca6aa2712613d": {
+      "author": "jesse goodier <31039225+jessegoodier@users.noreply.github.com>"
+    }
+  }
+}
