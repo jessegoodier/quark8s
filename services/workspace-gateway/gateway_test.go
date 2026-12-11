@@ -2,6 +2,8 @@ package main
 
 import (
 	"bufio"
+	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -192,7 +194,7 @@ func TestLegacyRedirects(t *testing.T) {
 }
 
 // quarkd has no login, so once the first-visit notice is acknowledged "/" goes straight to the workspace: no pairing
-// step, no Quark cookie needed. Without the acknowledgement it goes to the notice.
+// step, no Quark cookie needed. Without the acknowledgement it goes to settings, which shows the notice.
 func TestRootProxiedAfterNotice(t *testing.T) {
 	var seenPath string
 	gw := startStack(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -213,10 +215,43 @@ func TestRootProxiedAfterNotice(t *testing.T) {
 		resp.Body.Close()
 		return resp
 	}
-	if resp := req(""); resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != dashboardPath || seenPath != "" {
+	if resp := req(""); resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != settingsPath || seenPath != "" {
 		t.Fatalf("without the notice: %d %s, workspace saw %q", resp.StatusCode, resp.Header.Get("Location"), seenPath)
 	}
 	if resp := req(noticeCookie + "=" + noticeVersion); resp.StatusCode != http.StatusOK || seenPath != "/" {
 		t.Fatalf("with the notice only: %d, workspace saw %q", resp.StatusCode, seenPath)
+	}
+}
+
+// downRegistry fails every lookup, like a registry backend that cannot be reached.
+type downRegistry struct{ *memRegistry }
+
+func (downRegistry) Lookup(context.Context, string) (*workspace, error) {
+	return nil, errors.New("registry down")
+}
+
+// A browser that has not acknowledged the first-visit notice goes to settings before any workspace lookup, so a
+// registry outage shows the notice rather than an error page.
+func TestRootNoticeBeforeLookup(t *testing.T) {
+	g := newGateway("X-Forwarded-Email", downRegistry{newMemRegistry(nil)}, &fakeProv{}, 8080, nil)
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.Header.Set("X-Forwarded-Email", "new@example.com")
+	w := httptest.NewRecorder()
+	g.ServeHTTP(w, r)
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != settingsPath {
+		t.Fatalf("without the notice, registry down: %d -> %q, want 303 to %s", w.Code, w.Header().Get("Location"), settingsPath)
+	}
+}
+
+// Signed in with the notice acknowledged but no workspace yet: "/" goes to settings to create one.
+func TestRootNoWorkspaceToSettings(t *testing.T) {
+	g := newGateway("X-Forwarded-Email", newMemRegistry(nil), &fakeProv{}, 8080, nil)
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.Header.Set("X-Forwarded-Email", "new@example.com")
+	r.AddCookie(&http.Cookie{Name: noticeCookie, Value: noticeVersion})
+	w := httptest.NewRecorder()
+	g.ServeHTTP(w, r)
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != settingsPath {
+		t.Fatalf("no workspace: %d -> %q, want 303 to %s", w.Code, w.Header().Get("Location"), settingsPath)
 	}
 }
