@@ -52,4 +52,7 @@ data:
       default_backend moto
 
     backend moto
-      server server moto.agent-system.svc:5443 ssl sni str(moto.agent-system.svc) verify required verifyhost moto.agent-system.svc ca-file /run/moto-tls/ca.pem crt /run/moto-tls/identity.pem ssl-min-ver TLSv1.2 resolvers kubernetes init-addr libc,none
+      # HAProxy's runtime resolver ignores resolv.conf search domains, so the address must be a FQDN: the short
+      # name resolves at startup (libc) and then goes NXDOMAIN, marking the server down. The certificate names
+      # the short form, so sni and verifyhost keep it.
+      server server moto.agent-system.svc.cluster.local:5443 ssl sni str(moto.agent-system.svc) verify required verifyhost moto.agent-system.svc ca-file /run/moto-tls/ca.pem crt /run/moto-tls/identity.pem ssl-min-ver TLSv1.2 resolvers kubernetes init-addr libc,none
