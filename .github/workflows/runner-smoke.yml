@@ -2,11 +2,7 @@
 # arm64 emulation, and that a job cannot reach the host or its networks. Run it after changing the runner host.
 name: Runner smoke test
 
-on:
-  workflow_dispatch:
-  push:
-    branches: [self-hosted-runners]
-    paths: [.github/workflows/runner-smoke.yml]
+on: workflow_dispatch
 
 permissions:
   contents: read
