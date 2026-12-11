@@ -1,6 +1,6 @@
 #!/bin/bash
 # Workspace PID1 entrypoint: seed user-scope config (Claude MCP, Bob, Pi, Kiro) into the
-# (initially empty) durableDir, start pairing, Quark and the web editor, then wait without exiting on SIGTERM (eviction,
+# (initially empty) durableDir, start pairing, Quark, T3 and the web editor, then wait without exiting on SIGTERM (eviction,
 # below). Seeding runs once (marker file),
 # so users can later remove or change the chrome-devtools MCP server. Claude Code and Pi are seeded only where they are
 # installed (Pi: the SRE image), so moving a workspace to an image that has them later still seeds them.
@@ -110,6 +110,9 @@ export WORKSPACE_EDITOR_ACTIVITY
 /opt/vscodium/bin/codium-server --host 127.0.0.1 --port 8787 --server-base-path /code \
   --without-connection-token --telemetry-level off &
 /usr/local/bin/workspace-web &
+# T3 Code on loopback only, for the T3 hostname (workspace-web). Its state is in ~/.t3. If it exits, Quark keeps
+# running: T3 is the second UI, not what keeps the actor alive.
+t3 serve --host 127.0.0.1 --port 8083 --no-browser "$HOME" &
 # Quark's worker API stays on loopback :7380. {path} is the project folder.
 quarkd serve --hosted-listen 127.0.0.1:8082 --web-dir /opt/quark/web \
   --github-connect-url '/quark8s/settings#github' \

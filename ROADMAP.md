@@ -35,6 +35,7 @@ quark8s is in early development. Local kind clusters are tested end to end; the 
 ## Later
 
 - **Native apps:** Quark desktop and mobile clients over VPC-level VPN
+- **T3 app pairing:** pair the T3 Code desktop and mobile apps with a workspace (the image's T3 policy allows browsers only today)
 - **SSH for everyone:** open SSH gateway access beyond admins with granular team controls
 - **Multiple workspaces:** let any user run multiple workspaces side by side (e.g., per-workspace subdomains)
 - **Additional LLM providers:** metering and policy enforcement for non-Bedrock enterprise model endpoints

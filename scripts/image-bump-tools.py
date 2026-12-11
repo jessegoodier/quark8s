@@ -63,6 +63,7 @@ TOOL_ARGS = {
     "RUST_VERSION": "rust",
     "CHROME_DEVTOOLS_MCP_VERSION": "npm:chrome-devtools-mcp",
     "VSCODIUM_VERSION": "github:VSCodium/vscodium",
+    "T3_VERSION": "github:pingdotgg/t3code",  # stable releases only: mise skips the nightly prereleases
     # Vendored npm packages patched in place (images/base/scripts/patch-npm-package.sh).
     "NPM_TAR_VERSION": "npm:tar",
     "VSCODIUM_TAR_VERSION": "npm:tar",
@@ -91,6 +92,8 @@ ARG_INSTALL_PATHS = {
     "CHROME_DEVTOOLS_MCP_VERSION": ("usr/local/lib/node_modules/chrome-devtools-mcp/",),
     # VSCodium Web ships its own node_modules (shell-quote, tar, undici, ws, ...).
     "VSCODIUM_VERSION": ("opt/vscodium/",),
+    # T3's archive bundles its Node runtime and node_modules.
+    "T3_VERSION": ("opt/t3/",),
     "NPM_TAR_VERSION": ("usr/local/lib/node_modules/npm/node_modules/tar/",),
     "VSCODIUM_TAR_VERSION": ("opt/vscodium/node_modules/tar/",),
     "VSCODIUM_SHELL_QUOTE_VERSION": ("opt/vscodium/node_modules/shell-quote/",),

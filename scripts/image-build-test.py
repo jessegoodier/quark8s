@@ -337,6 +337,36 @@ def test_telemetry_off(cid: str) -> None:
         "bob telemetry off in policy and seeded settings",
         bob.strip(),
     )
+    # T3 prints the limits it enforces; a limit it doesn't know fails `t3 policy check` (and the build) instead.
+    r = docker("exec", cid, "t3", "policy", "check", "/etc/t3code/policy.json")
+    limits = {}
+    if r.returncode == 0 and "{" in r.stdout:
+        limits, _ = json.JSONDecoder().raw_decode(r.stdout[r.stdout.index("{") :])
+    want = {
+        "telemetry": False,
+        "connect": False,
+        "clients": ["local-browser"],
+        "previewTunnel": False,
+        "worktreeLayoutCommands": False,
+        "webhookTasks": False,
+        "browserCookieImport": False,
+    }
+    check(
+        all(limits.get(k) == v for k, v in want.items()) and limits.get("updates", {}).get("mode") == "off",
+        "t3 policy enforces telemetry, Connect, pairing, preview tunnel and update limits",
+        (r.stdout + r.stderr).strip()[-400:],
+    )
+    # t3 serve answers 503 while it migrates its database on first start.
+    deadline, t3 = time.monotonic() + 60, ""
+    while '"policy"' not in t3 and time.monotonic() < deadline:
+        t3 = docker("exec", cid, "curl", "-fsS", "http://127.0.0.1:8083/api/auth/session").stdout
+        if '"policy"' not in t3:
+            time.sleep(2)
+    check(
+        '"policy":"loopback-browser"' in t3,
+        "t3 serve answers on loopback :8083 as a loopback-browser server",
+        t3[:300],
+    )
 
 
 def test_entrypoint(image: str, timeout: int, sre: bool, versions: dict[str, str]) -> None:

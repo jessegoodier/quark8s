@@ -15,6 +15,8 @@ b9feb492d97f0005cb26c6f3be4a7f217cd14937be6d3eae1214254e1cf2a8b6  https://github
 073b574ef96a105ce36b0a7cfd714f5f2030b4da6639a5189e08cf95d32377a8  https://github.com/jdx/mise/releases/download/v2026.12.6/mise-v2026.12.6-linux-x64.tar.gz
 09a25baa0e136b8633949e03117fc82cb9e50d10910f988ef17a1305539ebce4  https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_linux_amd64.tar.gz
 980de87c439acb5172707560dd137e9fe4a1628af5aaf6f33b293f04c71d4e9d  https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_linux_arm64.tar.gz
+e7dc5bb8d5fd0059fbca314810fd12e5e42b65f4222514059e6cd1b8c4670015  https://github.com/pingdotgg/t3code/releases/download/v0.1.15/t3-0.1.15-linux-arm64.tar.gz
+ea80913cdfb6c823614cac110dc86b32dc7a9fb3369cedacea029ef08414e7a4  https://github.com/pingdotgg/t3code/releases/download/v0.1.15/t3-0.1.15-linux-x64.tar.gz
 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
 9e5b85bcf94d014fa1790a3215f9d72974ad5832fa9f9b9459fa01d415fd30af  https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-arm64.tar.xz
 8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6  https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-x64.tar.xz

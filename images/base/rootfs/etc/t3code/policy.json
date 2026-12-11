@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "organization": "quark8s",
+  "limits": {
+    "clients": ["local-browser"],
+    "telemetry": false,
+    "connect": false,
+    "webhookTasks": false,
+    "browserCookieImport": false,
+    "previewTunnel": false,
+    "worktreeLayoutCommands": false,
+    "updates": { "mode": "off", "allowNightly": false }
+  }
+}
