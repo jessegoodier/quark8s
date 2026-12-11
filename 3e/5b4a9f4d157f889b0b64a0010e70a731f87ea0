@@ -1,0 +1,14 @@
+k8s/minimal/moto-proxy.yaml
+  h_cca6aa2712613d 55-58
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "3e5b4a9f4d157f889b0b64a0010e70a731f87ea0",
+  "prompts": {},
+  "humans": {
+    "h_cca6aa2712613d": {
+      "author": "jesse goodier <31039225+jessegoodier@users.noreply.github.com>"
+    }
+  }
+}
