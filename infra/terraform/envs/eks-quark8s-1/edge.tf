@@ -44,19 +44,14 @@ resource "aws_acm_certificate" "wildcard" {
   }
 }
 
-resource "aws_route53_record" "acm_validation" {
-  for_each = { for o in aws_acm_certificate.wildcard.domain_validation_options : o.domain_name => o }
-
-  zone_id = var.dns_zone_id
-  name    = each.value.resource_record_name
-  type    = each.value.resource_record_type
-  records = [each.value.resource_record_value]
-  ttl     = 300
-}
-
+# ACM gives one account a single validation CNAME for a name and its wildcard. The apex
+# record below publishes it; a second record with that name is rejected as already existing.
 resource "aws_acm_certificate_validation" "wildcard" {
-  certificate_arn         = aws_acm_certificate.wildcard.arn
-  validation_record_fqdns = [for r in aws_route53_record.acm_validation : r.fqdn]
+  certificate_arn = aws_acm_certificate.wildcard.arn
+  validation_record_fqdns = [
+    for option in aws_acm_certificate.wildcard.domain_validation_options :
+    aws_route53_record.apex_acm_validation[trimprefix(option.domain_name, "*.")].fqdn
+  ]
 }
 
 # Landing page at the bare platform_domain (website/), which *.<domain> doesn't cover. A second cert rather than a SAN
@@ -130,7 +125,7 @@ output "acm_certificate_arn" {
   value = aws_acm_certificate.wildcard.arn
 }
 
-# Managed above (aws_route53_record.acm_validation); ACM keeps renewing as long as it stays.
+# Published by aws_route53_record.apex_acm_validation, which also covers the wildcard. ACM keeps renewing as long as it stays.
 output "acm_validation_record" {
   value = [for o in aws_acm_certificate.wildcard.domain_validation_options : {
     name  = o.resource_record_name

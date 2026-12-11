@@ -5,10 +5,13 @@ config:
   existingSecret: oauth2-proxy
   configFile: |-
     provider = "oidc"
-    # Replace with your OIDC provider's issuer URL and platform callback URL.
+    # Sample values. eks-quark8s-1 applies this file as written (`just oauth2-proxy`).
+    # The minimal profile overwrites the issuer, callback, email domains, groups claim, and
+    # allowed groups from its tfvars (`scripts/minimal_aws.py`).
     oidc_issuer_url = "https://idp.example.com/oidc/endpoint/default"
     redirect_url = "https://t4-stage.quark8s.example.com/oauth2/callback"
-    scope = "openid email profile"
+    # Include groups: with an explicit scope, oauth2-proxy does not add it for allowed_groups the way it does when scope is unset.
+    scope = "openid email profile groups"
     # Access requires an approved email domain and group membership. The issuer sends memberships in the `group_claims` claim;
     # without the claim (or a group) a user gets 403 here. workspace-gateway (k8s/platform/workspace-gateway/deployment.yaml)
     # maps groups to personas (PERSONA_GROUPS: quark8s_profile_bedrock_users, quark8s_profile_engineering;

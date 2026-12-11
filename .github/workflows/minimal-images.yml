@@ -58,7 +58,14 @@ jobs:
           DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
         run: printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USERNAME" --password-stdin
       - name: Install crane
-        run: go install github.com/google/go-containerregistry/cmd/crane@v0.22.1
+        run: |
+          case "$(uname -m)" in
+            x86_64) arch=x86_64 ;;
+            aarch64|arm64) arch=arm64 ;;
+            *) echo "unsupported arch: $(uname -m)" >&2; exit 1 ;;
+          esac
+          curl -fsSL "https://github.com/google/go-containerregistry/releases/download/v0.22.1/go-containerregistry_Linux_${arch}.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin crane
       - name: Publish digest-pinned images
         env:
           REGISTRY: ${{ inputs.registry }}
@@ -69,4 +76,4 @@ jobs:
           opts=()
           if [[ "$GITHUB_APP" == true ]]; then opts+=(--github); fi
           if [[ "$BEDROCK" == true ]]; then opts+=(--bedrock); fi
-          PATH="$(go env GOPATH)/bin:$PATH" scripts/minimal_aws.py publish "$REGISTRY" "$NAMESPACE" "${opts[@]}"
+          scripts/minimal_aws.py publish "$REGISTRY" "$NAMESPACE" "${opts[@]}"

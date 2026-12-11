@@ -10,8 +10,23 @@ minimal-init *flags: _aws-login
     bucket=$(just _tf-state-bucket)
     terraform -chdir={{minimal_tf_dir}} init -input=false -backend-config="bucket=$bucket" {{flags}}
 
-[doc("Plan minimal AWS with a dedicated tfvars file.")]
-minimal-plan vars: minimal-init
+# Fail before Terraform init. `just --list` prints the parameter name, and copying it
+# (`just minimal-plan vars`) otherwise spends an init on a path that is not a file.
+[private]
+_minimal-tfvars path:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    file={{quote(absolute_path(path))}}
+    if [[ -f "$file" ]]; then
+        exit 0
+    fi
+    printf 'No tfvars file at %s\n' "$file" >&2
+    printf 'Copy %s/example.tfvars, set the Route 53 zone, domain, hostname, and registry namespace, then pass that path:\n' {{quote(minimal_tf_dir)}} >&2
+    printf '  just minimal-plan /path/to/minimal.tfvars\n' >&2
+    exit 1
+
+[doc("Plan minimal AWS: just minimal-plan /path/to/minimal.tfvars")]
+minimal-plan vars: (_minimal-tfvars vars) minimal-init
     terraform -chdir={{minimal_tf_dir}} plan -var-file={{quote(absolute_path(vars))}} -out=tfplan
 
 [doc("Provision and deploy minimal AWS. Pass an age-encrypted bootstrap file on first use.")]
