@@ -5,11 +5,12 @@ A persona is a kind of workspace: which image it runs, so which tools it has, an
 
 | Persona         | Group that gets it              | What it has                                                                                         |
 | --------------- | ------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `base`          | everyone else                   | Quark, Claude Code, Codex, Kiro                                                                     |
-| `engineering`   | `quark8s_profile_engineering`   | `base`, plus Bob and Pi                                                                             |
-| `bedrock-users` | `quark8s_profile_bedrock_users` | Same tools as `engineering`, with Claude Code configured for Amazon Bedrock. **Hosted on AWS only** |
+| `base`          | everyone else                   | Quark, Claude Code, Codex, Kiro, Bob                                                                     |
+| `engineering`   | `quark8s_profile_engineering`   | Same tools as `base`                                                                             |
+| `bedrock-users` | `quark8s_profile_bedrock_users` | Same tools as `base`, with Claude Code configured for Amazon Bedrock. **Hosted on AWS only** |
+| `sre`           | none                            | `base` plus Pi, AWS CLI, Google Cloud CLI and Azure CLI. No cloud credentials are supplied. |
 
-Sign in from the workspace with `claude auth login`, `codex login --device-auth` and `kiro-cli login`. Extended
+Sign in from the workspace with `claude auth login`, `codex login --device-auth` and `kiro-cli login`. SRE
 workspaces also support `/login` inside `pi`. Run `bob` to review its terms, and save its API key on the settings page.
 Instead of `kiro-cli login`, users with Kiro Pro or higher can save a Kiro API key on the settings page.
 Claude Code uses the platform's Bedrock credentials for `bedrock-users`.
@@ -21,8 +22,8 @@ Claude Code uses the platform's Bedrock credentials for `bedrock-users`.
    match they get `base`.
 3. The workspace keeps that persona. Changing the rules or their groups later only affects new workspaces.
 
-An admin can pick any persona when creating a workspace, and add extra workspaces with other personas under
-**Advanced settings → New workspace**. The rules in force are listed there too, under **Persona rules**.
+An admin can choose a persona when creating a main workspace, and add extra workspaces under
+**Advanced settings → New workspace**. SRE is available only for extra workspaces. The rules in force are listed there too, under **Persona rules**.
 
 ## Make someone an admin
 
@@ -53,11 +54,8 @@ QUARK8S_PERSONAS=quark8s_profile_engineering=engineering,data_team=base
 Set them with `just install` (under advanced settings) or edit `.env`, then run `just kind-up`.
 
 A local cluster has no real sign-in: everyone who opens it is the one person in `QUARK8S_EMAIL`, in the groups in
-`QUARK8S_GROUPS`. So to get a workspace of your own with Pi, add the group **before** you create it:
-
-```sh
-QUARK8S_GROUPS=quark8s_users,quark8s_admins,quark8s_profile_engineering
-```
+`QUARK8S_GROUPS`. An admin can create a separate `sre` workspace under **Advanced settings → New workspace**.
+On EKS, the first image push creates and registers its digest-pinned template.
 
 To see what someone else would get, `just kind-as jane@example.com quark8s_profile_engineering` signs you in as them until
 the next `just kind-up`.
@@ -69,7 +67,7 @@ the next `just kind-up`.
    cp k8s/workspaces/template-base.yaml k8s/workspaces/template-data.yaml
    ```
 2. Edit the copy. The useful parts are under `containers:`:
-   - `image`: one ending `/workspace/base@sha256:…` or `/workspace/agents@sha256:…` means this repo's image. Any other image
+   - `image`: one ending `/workspace/base@sha256:…` or `/workspace/sre@sha256:…` means this repo's image. Any other image
      must be pinned by digest, and the cluster must be able to pull it.
    - `env`: environment variables, as in `template-bedrock-users.yaml`.
 

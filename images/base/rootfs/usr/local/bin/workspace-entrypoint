@@ -3,7 +3,7 @@
 # (initially empty) durableDir, start pairing, Quark and the web editor, then wait without exiting on SIGTERM (eviction,
 # below). Seeding runs once (marker file),
 # so users can later remove or change the chrome-devtools MCP server. Claude Code and Pi are seeded only where they are
-# installed (Pi: the agents image), so moving a workspace to an image that has them later still seeds them.
+# installed (Pi: the SRE image), so moving a workspace to an image that has them later still seeds them.
 # Uses jq, not `claude mcp ...`, which health-checks servers and can hang at boot.
 set -euo pipefail
 seed=/usr/share/workspace/seed

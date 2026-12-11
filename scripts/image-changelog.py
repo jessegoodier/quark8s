@@ -7,7 +7,7 @@
 """Draft the k8s/workspaces/changelog.yaml entry for a new IMAGE_VERSION: the tool and agent versions that moved.
 
 Compares the working tree with a git ref (default HEAD): the `ARG <NAME>_VERSION=` pins in images/base/Containerfile
-and the [tools] of every images/*/mise.toml. Run it after scripts/image-bump-tools.py and scripts/image-bump-versions.py
+and the [tools] of the workspace mise.toml files. Run it after scripts/image-bump-tools.py and scripts/image-bump-versions.py
 (update-workspace-images does), before committing. It prepends one entry for the new IMAGE_VERSION, or does nothing
 when IMAGE_VERSION did not move or already has an entry. Edit the drafted title and changes by hand before merging:
 the quark8s dashboard shows them to users.
@@ -74,7 +74,7 @@ def mise_tools(text: str) -> dict[str, str]:
     if not text:
         return {}
     tools = tomllib.loads(text).get("tools", {})
-    return {k: v for k, v in tools.items() if isinstance(v, str)}
+    return {name: spec["version"] if isinstance(spec, dict) else spec for name, spec in tools.items()}
 
 
 def moves(old: dict[str, str], new: dict[str, str]) -> list[tuple[str, str, str]]:
@@ -96,7 +96,7 @@ def draft(base: str) -> tuple[str, str, list[str]] | None:
     moved = moves(old_args, new_args)
     moved.sort(key=lambda m: AGENTS.index(m[0]) if m[0] in AGENTS else len(AGENTS))
     changes = [describe(NAMES.get(k, k.replace("_", " ").title()), o, n) for k, o, n in moved]
-    for f in sorted((ROOT / "images").glob("*/mise.toml")):
+    for f in sorted((ROOT / "images").glob("**/mise.toml")):
         rel = f.relative_to(ROOT).as_posix()
         persona = f.parent.name
         for k, o, n in moves(mise_tools(git_show(base, rel)), mise_tools(f.read_text())):

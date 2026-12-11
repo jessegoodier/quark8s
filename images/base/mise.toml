@@ -1,11 +1,11 @@
-# Toolchains for every profile (base, agents and the personas built FROM them). Copied to /etc/mise/config.toml and
+# Toolchains for every profile (base and the personas built FROM it). Copied to /etc/mise/config.toml and
 # installed at build time into /opt/mise (shared installs). Persona images add theirs in /etc/mise/conf.d/.
 # Users can add or override versions per project (`mise use go@…`); those land in ~/.local/share/mise.
 # Rust is not here: it is installed with rustup in the Containerfile (RUST_VERSION), because mise's rust backend writes
 # to ~/.rustup and ~/.cargo, which the durable home hides.
 # Not here on purpose: gcloud; kind, docker and podman (no container runtime in a gVisor actor; container builds run in CI).
 [tools]
-# ---- IT tools: author and validate infra. The workspace has no cloud credentials, so aws/vault can't sign in by default ----
+# ---- IT tools: author and validate infra. The workspace has no cloud credentials by default ----
 kubectl = "1.37.4"
 helm = "4.3.3"
 kustomize = "5.8.3"
@@ -15,7 +15,6 @@ hadolint = "2.16.1"
 trivy = "0.77.0"
 crane = "0.22.1"
 sops = "3.13.3"
-aws-cli = "2.43.7"
 vault = "2.2.2"
 
 # ---- Workspace languages and build tools ----

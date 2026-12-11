@@ -5,9 +5,10 @@ locals {
     "ateworker-microvm", "kubernetes-secrets", "objectstore-plugin", "podcertcontroller", "envoy-dataplane",
   ]
 
+  # Keep workspace/agents available for existing digest-pinned workspaces.
   ecr_repos = toset(concat(
     [for n in local.substrate_images : "substrate/${n}"],
-    [for n in ["base", "agents", "frontend-dev", "backend-dev", "sre-ops"] : "workspace/${n}"],
+    [for n in ["base", "agents", "sre", "frontend-dev", "backend-dev", "sre-ops"] : "workspace/${n}"],
     [for n in ["workspace-gateway", "bedrock-finops-proxy", "github-credential-provider"] : "platform/${n}"],
   ))
 }

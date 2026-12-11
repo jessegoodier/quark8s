@@ -628,7 +628,7 @@ NOT_ON_KIND = {"bedrock-users"}  # needs bedrock-finops-proxy, which kind doesn'
 
 def personas() -> list[str]:
     found = (m[1] for f in TEMPLATES.iterdir() if (m := re.fullmatch(r"template-([a-z0-9-]+)\.yaml", f.name)))
-    return sorted(set(found) - NOT_ON_KIND)
+    return sorted((set(found) | {"sre"}) - NOT_ON_KIND)
 
 
 def persona_rules_problem(rules: str, known: list[str]) -> str | None:
@@ -638,6 +638,8 @@ def persona_rules_problem(rules: str, known: list[str]) -> str | None:
         group, eq, persona = rule.partition("=")
         if not eq or not GROUP_RE.fullmatch(group):
             return f"{rule!r} is not group=persona"
+        if persona == "sre":
+            return "the sre persona is for extra workspaces"
         if persona not in known:
             return f"there is no persona {persona!r} here, only {', '.join(known)}"
     return None
@@ -651,9 +653,9 @@ def persona_rules() -> str:
 
 
 def image_of(template: dict) -> str | None:
-    """Which of this repo's images ("base", "agents") a template runs, or None for another image, which is left alone."""
+    """Select the local image for a repo-owned template. Old agents pins move to base in kind."""
     m = re.fullmatch(r"\S+/workspace/([a-z-]+)@sha256:[0-9a-f]{64}", template["containers"][0]["image"])
-    return m[1] if m else None
+    return ("base" if m[1] == "agents" else m[1]) if m else None
 
 
 def kind_template(persona: str, template: dict, images: dict[str, str], version: str) -> dict:
@@ -671,7 +673,18 @@ def kind_template(persona: str, template: dict, images: dict[str, str], version:
 
 
 def load_templates() -> dict[str, dict]:
-    return {p: yaml.safe_load((TEMPLATES / f"template-{p}.yaml").read_text()) for p in personas()}
+    templates = {}
+    for persona in personas():
+        path = TEMPLATES / f"template-{persona}.yaml"
+        if persona == "sre" and not path.exists():
+            # The first ECR push writes the real digest. Kind substitutes its own digest below.
+            text = (
+                (TEMPLATES / "template-base.yaml").read_text().replace("/workspace/base@", "/workspace/sre@")
+            )
+        else:
+            text = path.read_text()
+        templates[persona] = yaml.safe_load(text)
+    return templates
 
 
 def local_github_app() -> dict | None:
@@ -1262,6 +1275,7 @@ def selftest() -> None:
         "=base",
         "a=nope",
         "a=bedrock-users",
+        "a=sre",
         "a=base,",
         "a b=base",
         "a=base;b=base",
@@ -1270,11 +1284,12 @@ def selftest() -> None:
         assert persona_rules_problem(rules, known), rules
     local = {
         "base": "localhost:5001/workspace/base@sha256:1",
-        "agents": "localhost:5001/workspace/agents@sha256:2",
+        "sre": "localhost:5001/workspace/sre@sha256:2",
     }
     made = {p: kind_template(p, t, local, "0.3.12") for p, t in load_templates().items()}
     assert made["base"]["containers"][0]["image"] == local["base"]
-    assert made["engineering"]["containers"][0]["image"] == local["agents"]
+    assert made["engineering"]["containers"][0]["image"] == local["base"]
+    assert made["sre"]["containers"][0]["image"] == local["sre"]
     names = [t["metadata"]["name"] for t in made.values()]
     assert all(re.fullmatch(r"workspace-[a-z0-9-]+-v312\d{5}", n) for n in names), names
     base = load_templates()["base"]

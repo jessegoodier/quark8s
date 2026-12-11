@@ -5,9 +5,9 @@ images_platform := "linux/amd64"
 images_registry := "workspace"
 images_tag := "dev"
 
-# Build base, agents and all persona images locally (tags: workspace/<name>:<tag>).
+# Build base, SRE and all persona images locally (tags: workspace/<name>:<tag>).
 images-build:
-    for t in base agents; do \
+    for t in base sre; do \
         docker buildx build --platform {{images_platform}} --target $t -f images/base/Containerfile \
             -t {{images_registry}}/$t:{{images_tag}} --load images/base || exit 1; \
     done
@@ -34,7 +34,7 @@ images-bump:
 images-bump-tools *args:
     scripts/image-bump-tools.py {{args}}
 
-# Build workspace/base and workspace/agents :<IMAGE_VERSION> and smoke-test them (versions, /versions.txt, quarkd, pairing, seeds).
+# Build workspace/base and workspace/sre :<IMAGE_VERSION> and smoke-test them (versions, /versions.txt, quarkd, pairing, seeds).
 images-base-test *args:
     scripts/image-build-test.py {{args}}
 

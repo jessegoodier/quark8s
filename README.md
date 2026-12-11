@@ -61,7 +61,7 @@ flowchart LR
 | Path                                                                                  | Purpose                                                                                                        |
 | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | [docs/](docs/architecture.md)                                                         | Architecture deep dive, GitHub App setup                                                                       |
-| [images/](images/README.md)                                                           | Base, agents and persona images, installed tools, and smoke checks                                             |
+| [images/](images/README.md)                                                           | Base, SRE and persona images, installed tools, and smoke checks                                             |
 | [services/workspace-gateway/](services/workspace-gateway/README.md)                   | User routing, onboarding, pairing, GitHub OAuth, admin pages, idle suspend                                     |
 | [services/bedrock-finops-proxy/](services/bedrock-finops-proxy/README.md)             | Bedrock authentication, quotas, metering, and logging                                                          |
 | [services/github-credential-provider/](services/github-credential-provider/README.md) | GitHub token and Bob key retrieval for egress injection                                                        |
@@ -111,7 +111,7 @@ Data stores, KMS keys, secrets and ECR repositories carry `prevent_destroy`, so 
 
 1. `just images-bump` updates `CLAUDE_CODE_VERSION`, `BOB_VERSION`, `CODEX_VERSION`, `PI_VERSION`, `KIRO_VERSION`/`KIRO_SHA256`/`KIRO_SHA256_ARM64` in `images/base/Containerfile` to the latest releases, and raises the patch of `IMAGE_VERSION` (the image tag) on every run (`--check` only reports). Quark is built from `QUARK_REF` as it is at image-build time. Runtime auto-updates are disabled, so upgrades happen through image releases.
 2. `just ws-deploy` does the rest, step by step:
-   - `images-base-test`: builds `workspace/base:<IMAGE_VERSION>` and `workspace/agents:<IMAGE_VERSION>` (semver; each lists its contents in `/versions.txt`) for `linux/amd64` and runs the [smoke checks](images/README.md#smoke-test).
+   - `images-base-test`: builds `workspace/base:<IMAGE_VERSION>` and `workspace/sre:<IMAGE_VERSION>` (semver; each lists its contents in `/versions.txt`) for `linux/amd64` and runs the [smoke checks](images/README.md#smoke-test).
    - `images-base-push`: pushes both tags to ECR (immutable; if present it warns and pins the existing digest, so a rebuild without a bump is not deployed), pins the digests in the persona templates (`k8s/workspaces/template-*.yaml`) and bumps their names (`scripts/workspace.py` and the gateway both read them from there).
    - Scales `workspace-gateway` to 0 so browser reconnects can't resume actors mid-switch, runs `ws-up` (suspend, repoint, resume the eks-quark8s-1 actor; `/home/dev` kept), then `gateway-deploy` (new-workspace template, replicas restored).
 3. `scripts/workspace.py migrate` moves the other workspaces to their persona's new template (they cold-boot on next use).
@@ -123,7 +123,7 @@ The `update-workspace-images` workflow does step 1 daily: it opens a bump PR and
 
 A rebuild or gateway deployment alone does not migrate existing actors. `just ws-up` handles the eks-quark8s-1 actor's template migration and `just ws-migrate` every workspace's. During the suspend-and-switch step they mark each workspace `updating`, so the gateway shows its users a status page instead of resuming the actor. Keep the previous template and image digest available for rollback.
 
-The `base` image ships Quark, Claude Code, Codex and Kiro. Users sign in to Claude Code and Codex with their own accounts (`claude`, `codex login --device-auth`, `kiro-cli login` or a saved Kiro API key). The `agents` image adds Bob and Pi. The gateway picks a persona (`k8s/workspaces/template-<persona>.yaml`) by SSO group: `base` uses the `base` image, and `engineering` and `bedrock-users` use `agents`, and only `bedrock-users` reaches Bedrock, through `bedrock-finops-proxy`. [docs/personas.md](docs/personas.md) says how to assign and add them. The `frontend-dev`, `backend-dev` and `sre-ops` images are in the repository but no template uses them yet.
+The `base` image ships Quark, Claude Code, Codex, Kiro and Bob. The `base`, `engineering` and `bedrock-users` personas use it after rollout. Only `bedrock-users` reaches Bedrock through `bedrock-finops-proxy`. The opt-in `sre` persona adds Pi and the AWS, Google Cloud and Azure CLIs. An admin can create an extra SRE workspace under Advanced settings. See [personas](docs/personas.md).
 
 ## Pre-release check
 

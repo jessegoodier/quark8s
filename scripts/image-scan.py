@@ -8,7 +8,7 @@
 
 """Scan the built workspace images with trivy and report unique CVEs per image by severity, with how many are fixable.
 
-Defaults to workspace/base:<IMAGE_VERSION> and workspace/agents:<IMAGE_VERSION> from the local Docker daemon (build them
+Defaults to workspace/base:<IMAGE_VERSION> and workspace/sre:<IMAGE_VERSION> from the local Docker daemon (build them
 with scripts/image-build-test.py). With --registry, trivy reads them straight from the registry instead (no local image
 or pull, so CI can prune Docker first: Trivy's daemon mode exports a second full copy of each multi-GB image to disk).
 Registry credentials come from TRIVY_USERNAME/TRIVY_PASSWORD when set (GHCR in CI), otherwise from `aws ecr`.
@@ -26,7 +26,7 @@ Examples:
   ./scripts/image-scan.py alpine:3.10
   ./scripts/image-scan.py --registry "$(terraform -chdir=infra/terraform/envs/eks-quark8s-1 output -raw ecr_registry)"
   TRIVY_USERNAME=me TRIVY_PASSWORD="$(gh auth token)" ./scripts/image-scan.py \
-    --registry ghcr.io/<owner>/quark8s --report vulns.md workspace-agents:0.4.0
+    --registry ghcr.io/<owner>/quark8s --report vulns.md workspace-sre:0.4.0
 """
 
 import argparse
@@ -54,7 +54,7 @@ def default_images() -> list[str]:
     m = re.search(r"^ARG IMAGE_VERSION=(\S+)$", CONTAINERFILE.read_text(), re.MULTILINE)
     if not m:
         sys.exit(f"ARG IMAGE_VERSION not found in {CONTAINERFILE}")
-    return [f"workspace/{t}:{m[1]}" for t in ("base", "agents")]
+    return [f"workspace/{t}:{m[1]}" for t in ("base", "sre")]
 
 
 def trivy_json(image: str, registry: str | None) -> dict:

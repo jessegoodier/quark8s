@@ -2,7 +2,7 @@
 #
 # Workspace images, two targets:
 #   base    Quark, VSCodium Web, Claude Code, Codex, Kiro CLI, Chrome and development tools.
-#   agents  base + Bob and Pi. Personas engineering and bedrock-users.
+#   sre     base + cloud CLIs for opt-in SRE workspaces.
 # Build:  docker buildx build --platform linux/amd64 --target base -f images/base/Containerfile -t workspace-base images/base
 #         linux/arm64 builds too (local kind clusters on arm64 Macs); EKS runs amd64. Downloads name their asset through
 #         scripts/arch.sh, which fails the build on any other architecture.
@@ -15,13 +15,13 @@
 ARG UBUNTU_IMAGE=ubuntu:24.04@sha256:73b999393d07f2bf65a40373778a44dc9a6d54ad7718d29247d8ff9413c4d6a8
 # Published tag of both images (semver). scripts/image-bump-versions.py raises the patch on every run; minor/major by
 # hand. ECR is immutable: a rebuilt image needs a new value, or image-push.py pins the old digest. Each stage takes it
-# in only before its last layer, so a bump rebuilds just that layer (and the agents stage).
-ARG IMAGE_VERSION=0.4.7
+# in only before its last layer, so a bump rebuilds just that layer (and the SRE stage).
+ARG IMAGE_VERSION=0.4.8
 # Quark, built from source by scripts/build-quark.sh in the quark-build stage below. QUARK_REF is a branch or tag.
 # The checkout below resolves it at build time, so a moved branch rebuilds this stage. The revision lands in
 # /opt/quark/COMMIT; it is not pinned in this file. A published image still needs a new IMAGE_VERSION (ECR tags
 # are immutable).
-ARG QUARK_REPO=https://github.com/jessegoodier/quark.git
+ARG QUARK_REPO=https://github.com/quark-systems/quark.git
 ARG QUARK_REF=main
 
 # ---- quark-build: quarkd + its web app, from QUARK_REPO at QUARK_REF ---------------------------------------------
@@ -364,6 +364,17 @@ COPY editor/defaults /opt/vscodium/extensions/quark8s-editor-defaults
 RUN --mount=type=bind,source=editor/proxy,target=/src/workspace-web \
     CGO_ENABLED=0 MISE_DATA_DIR=/opt/mise mise exec -- go build -trimpath -o /usr/local/bin/workspace-web /src/workspace-web/main.go
 
+# Bob's optional OfficeCLI downloads an unverified binary; exclude it from the image.
+ARG BOB_VERSION=2.1.0
+# Bob sends a placeholder API key that the credential provider replaces at egress.
+ENV BOB_API_KEY=placeholder
+RUN without-trust-env env OFFICECLI_SKIP_BINARY_DOWNLOAD=1 npm install -g --no-fund --no-audit \
+      --registry=https://registry.npmjs.org/ "@ibm/bob@${BOB_VERSION}" \
+ && bob=$(npm root -g)/@ibm/bob \
+ && rm -rf "$bob/node_modules/@officecli" "$bob/node_modules/.bin/officecli" \
+ && ! find "$(npm root -g)" -path '*@officecli*' -print -quit | grep -q . \
+ && npm cache clean --force
+
 # ---- /versions.txt (last layer: what is actually installed) ----------------
 ARG IMAGE_VERSION
 ARG UBUNTU_IMAGE
@@ -379,25 +390,18 @@ EXPOSE 8080 8081
 # and traps SIGTERM so workspace-gateway can sync-suspend evicted actors.
 ENTRYPOINT ["/usr/local/bin/workspace-entrypoint"]
 
-# ---- agents: Bob and Pi ----------------------------------------------------
-FROM base AS agents
-SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+# ---- SRE: opt-in cloud tooling --------------------------------------------
+FROM base AS sre
+ENV AZURE_CORE_COLLECT_TELEMETRY=no \
+    CLOUDSDK_CORE_DISABLE_USAGE_REPORTING=true \
+    CLOUDSDK_PYTHON=/usr/bin/python3
 USER 0:0
-ARG TARGETARCH
-# The image excludes Bob Shell's optional @officecli/officecli dependency because it downloads a binary
-# at install or first use, without verifying it if SHA256SUMS is missing. To add it back, fetch officecli-linux-x64 with
-# fetch-verified.sh, pinned to the version @ibm/bob depends on.
-ARG BOB_VERSION=2.1.0
+COPY sre/mise.toml /etc/mise/conf.d/sre.toml
+RUN MISE_DATA_DIR=/opt/mise without-trust-env mise install \
+ && MISE_DATA_DIR=/opt/mise without-trust-env mise reshim \
+ && rm -rf /opt/mise/downloads /root/.cache/mise
 
-# Bob sends a placeholder API key that the credential provider replaces at egress.
-ENV BOB_API_KEY=placeholder
-COPY agents-rootfs/ /
-RUN without-trust-env env OFFICECLI_SKIP_BINARY_DOWNLOAD=1 npm install -g --no-fund --no-audit \
-      --registry=https://registry.npmjs.org/ "@ibm/bob@${BOB_VERSION}" \
- && bob=$(npm root -g)/@ibm/bob \
- && rm -rf "$bob/node_modules/@officecli" "$bob/node_modules/.bin/officecli" \
- && ! find "$(npm root -g)" -path '*@officecli*' -print -quit | grep -q . \
- && npm cache clean --force
+COPY sre-rootfs/ /
 
 # Pi coding agent (`pi`): npm package, installed with --ignore-scripts. No credentials: users sign in with their own
 # account (`/login` in pi). workspace-entrypoint seeds its settings only where it is installed.

@@ -1,7 +1,7 @@
-# Workspace ActorTemplate, bedrock-users persona: workspace/agents with Claude Code routed to Amazon Bedrock through
+# Workspace ActorTemplate, bedrock-users persona: the shared workspace image with Claude Code routed to Amazon Bedrock through
 # bedrock-finops-proxy instead of the user's own account. The Bedrock rule itself is egress-policy-bedrock-users.yaml;
 # the env below only points Claude Code at the proxy. Notes on every other field: template-base.yaml.
-# scripts/image-push.py pins workspace/agents here. How personas work and who gets this one: docs/personas.md.
+# scripts/image-push.py pins workspace/base here on the next rollout. How personas work and who gets this one: docs/personas.md.
 metadata:
   atespace: u-jesse
   name: workspace-bedrock-users-v1

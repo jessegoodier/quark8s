@@ -8,8 +8,8 @@
 
 """Push the tested workspace images to ECR and pin their digests in the persona templates (k8s/workspaces/).
 
-workspace/base goes into template-base.yaml and template-bedrock-users.yaml, workspace/agents into
-template-engineering.yaml (TEMPLATES). The tag is IMAGE_VERSION from images/base/Containerfile;
+workspace/base goes into the base, engineering and Bedrock templates. workspace/sre goes into the opt-in SRE template.
+The tag is IMAGE_VERSION from images/base/Containerfile;
 build and test both first (scripts/image-build-test.py). ECR repos are immutable, so an existing tag is not pushed again; its digest is
 pinned, with a warning: a rebuild under an unchanged IMAGE_VERSION is NOT deployed (run scripts/image-bump-versions.py
 for a new tag). When a digest changes, that template's metadata.name is bumped (templates are immutable), which
@@ -37,8 +37,8 @@ WS = ROOT / "k8s/workspaces"
 TF_DIR = ROOT / "infra/terraform/envs/eks-quark8s-1"
 # ECR repo (= local image name, one per Containerfile target) -> the persona templates that run it.
 TEMPLATES = {
-    "workspace/base": ["template-base.yaml", "template-bedrock-users.yaml"],
-    "workspace/agents": ["template-engineering.yaml"],
+    "workspace/base": ["template-base.yaml", "template-bedrock-users.yaml", "template-engineering.yaml"],
+    "workspace/sre": ["template-sre.yaml"],
 }
 console = Console()
 
@@ -173,7 +173,18 @@ def main() -> None:
             digest = ecr_digest(repo, tag) or sys.exit(f"{repo}:{tag} not in ECR after push")
         for t in templates:
             f = WS / t
-            old = f.read_text()
+            if t == "template-sre.yaml" and not f.exists():
+                # Register SRE only once its image has a real digest. No persona group selects it.
+                base = (WS / "template-base.yaml").read_text()
+                old = re.sub(
+                    r"^  name: workspace-base-v\d+$", "  name: workspace-sre-v0", base, flags=re.MULTILINE
+                )
+                old = (
+                    "# Opt-in SRE persona. Create an extra workspace to use its cloud tools.\n"
+                    + old[old.index("metadata:") :]
+                )
+            else:
+                old = f.read_text()
             new = pin(old, repo, f"QUARK8S_ECR_REGISTRY/{repo}@{digest}", tag)
             if new == old:
                 console.print(f"{t} already pins {repo}:{tag} ({digest[:19]}…)")
@@ -182,6 +193,12 @@ def main() -> None:
             name = re.search(r"^  name: (\S+)$", new, re.MULTILINE)[1]
             record_template_image(name, tag)
             console.print(f"[green]pinned[/] {repo}:{tag} {digest[:19]}… in {t} as template [bold]{name}[/]")
+    kustomization = ROOT / "k8s/platform/workspace-gateway/kustomization.yaml"
+    text = kustomization.read_text()
+    sre_template = "      - ../../workspaces/template-sre.yaml"
+    if sre_template not in text:
+        bedrock_template = "      - ../../workspaces/template-bedrock-users.yaml"
+        kustomization.write_text(text.replace(bedrock_template, f"{bedrock_template}\n{sre_template}"))
     console.print("next: just ws-deploy, then scripts/workspace.py migrate")
 
 

@@ -6,17 +6,17 @@
 # ]
 # ///
 
-"""Build the workspace images as workspace/base:<IMAGE_VERSION> and workspace/agents:<IMAGE_VERSION> and smoke-test them.
+"""Build the workspace images as workspace/base:<IMAGE_VERSION> and workspace/sre:<IMAGE_VERSION> and smoke-test them.
 
 Both are targets of images/base/Containerfile: base (Claude Code, Codex and Kiro) and
-agents (base + Bob and Pi). The tag and pinned versions come from its ARGs (bump them with
+sre (base + Pi and the cloud CLIs). The tag and pinned versions come from its ARGs (bump them with
 scripts/image-bump-versions.py). Quark is whatever QUARK_REF points at when the image is built.
 
 Checks, per image:
-  1. Tool versions: quarkd, claude, codex, kiro-cli (plus bob and pi in agents) report exactly the pinned versions; node, uv,
+  1. Tool versions: quarkd, claude, codex, kiro-cli (plus Bob, and Pi in SRE) report exactly the pinned versions; node, uv,
      ruff, gh, just, mise, chrome (headless), VSCodium and chrome-devtools-mcp all run. kiro-cli on PATH is the Kiro
      API key wrapper in front of /usr/local/libexec/kiro-cli/kiro-cli.
-     Good Branch Manager is bundled. The optional agents are absent in base.
+     Good Branch Manager is bundled. The cloud CLIs and Pi are absent in base.
   2. /versions.txt: lists the image version, the image's installed agents at the pinned versions, and quarkd with
      its commit. It is printed as a markdown table and appended to $GITHUB_STEP_SUMMARY when that is set.
   3. Entrypoint: the container starts as uid 1000 and quarkd's hosted listener answers on :8080 (GET / is HTML with
@@ -24,7 +24,7 @@ Checks, per image:
      /v1/internal/activity is not served there: 404). /opt/quark/COMMIT records a full SHA and QUARK_REF. The :8081 helper
      answers /activity from quarkd's idle probe (busy/waiting booleans, lastActivity/nextScheduled integers) and no
      longer has /pairing-token (404). SIGTERM leaves the container and quarkd running and shows on /eviction (eviction
-     suspend), ~/.claude.json has the Chrome DevTools MCP server and Kiro is seeded. The agents image also seeds Bob and Pi.
+     suspend), ~/.claude.json has the Chrome DevTools MCP server and Kiro is seeded. Both images seed Bob. SRE also seeds Pi.
      Telemetry: kiro-cli reports telemetry.enabled false, Bob's policy and seeded settings say telemetry off, and
      codex doctor shows /etc/codex/config.toml's update check off.
   4. workspace-motd prints the login banner without errors (no host label: it falls back to $USER).
@@ -34,7 +34,7 @@ for local kind clusters on arm64 Macs (natively there and on arm64 CI runners). 
 
 Examples:
   ./scripts/image-build-test.py
-  ./scripts/image-build-test.py --target agents   # one image only
+  ./scripts/image-build-test.py --target sre   # one image only
   ./scripts/image-build-test.py --no-build        # test already built tags
   ./scripts/image-build-test.py --platform linux/arm64 --target base
 """
@@ -70,12 +70,15 @@ TLS_ENV = [
         "AWS_CA_BUNDLE",
     )
 ]
-TARGETS = ("base", "agents")
-AGENTS_VERSIONS_SCRIPT = """
+TARGETS = ("base", "sre")
+SRE_VERSIONS_SCRIPT = """
 echo "pi=$(pi --version)"
-echo "bob=$(bob --version)"
+echo "aws=$(aws --version)"
+echo "gcloud=$(gcloud --version | head -1)"
+echo "az=$(az version --query '"azure-cli"' -o tsv)"
 """
 VERSIONS_SCRIPT = """
+echo "bob=$(bob --version)"
 echo "quarkd=$(quarkd --version)"
 echo "claude=$(claude --version)"
 echo "codex=$(codex --version)"
@@ -93,7 +96,6 @@ echo "helm=$(helm version --short)"
 echo "terraform=$(terraform version | head -1)"
 echo "python3=$(python3 --version)"
 echo "java=$(java -version 2>&1 | head -1)"
-echo "aws=$(aws --version)"
 echo "chrome=$(chrome --headless --no-sandbox --disable-dev-shm-usage --user-data-dir=/tmp/chrome-smoke --version)"
 echo "chrome-devtools-mcp=$(chrome-devtools-mcp --version)"
 """
@@ -117,6 +119,7 @@ def pinned() -> dict[str, str]:
         "IMAGE_VERSION",
         "CLAUDE_CODE_VERSION",
         "QUARK_REF",
+        "QUARK_REPO",
         "BOB_VERSION",
         "KIRO_VERSION",
         "CODEX_VERSION",
@@ -194,7 +197,7 @@ def test_vendored_npm(image: str) -> None:
     )
 
 
-def test_versions(image: str, v: dict[str, str], agents: bool) -> None:
+def test_versions(image: str, v: dict[str, str], sre: bool) -> None:
     r = docker(
         "run",
         "--rm",
@@ -204,7 +207,7 @@ def test_versions(image: str, v: dict[str, str], agents: bool) -> None:
         "bash",
         image,
         "-ec",
-        VERSIONS_SCRIPT + (AGENTS_VERSIONS_SCRIPT if agents else ""),
+        VERSIONS_SCRIPT + (SRE_VERSIONS_SCRIPT if sre else ""),
     )
     if r.returncode != 0:
         check(False, "tool versions", r.stderr.strip()[-500:])
@@ -224,10 +227,11 @@ def test_versions(image: str, v: dict[str, str], agents: bool) -> None:
     fields = r.stdout.split()
     check(
         r.returncode == 0
-        and len(fields) >= 2
+        and len(fields) == 3
         and re.fullmatch(r"[0-9a-f]{40}", fields[0]) is not None
-        and fields[1] == v["QUARK_REF"],
-        f"/opt/quark/COMMIT is {v['QUARK_REF']}",
+        and fields[1] == v["QUARK_REF"]
+        and fields[2] == v["QUARK_REPO"],
+        f"Quark installed from {v['QUARK_REPO']} at {v['QUARK_REF']}",
         r.stdout.strip() or r.stderr.strip()[-300:],
     )
     check(
@@ -241,35 +245,35 @@ def test_versions(image: str, v: dict[str, str], agents: bool) -> None:
         "grep -q 'kiro-cli wrapper' \"$(command -v kiro-cli)\" && test -x /usr/local/libexec/kiro-cli/kiro-cli",
     )  # fmt: skip
     check(r.returncode == 0, "kiro-cli on PATH is the API key wrapper", r.stderr.strip()[-300:])
-    if agents:
-        check(v["BOB_VERSION"] in got.get("bob", ""), f"bob is {v['BOB_VERSION']}")
+    check(v["BOB_VERSION"] in got.get("bob", ""), f"bob is {v['BOB_VERSION']}")
+    if sre:
         check(v["PI_VERSION"] == got.get("pi", "").strip(), f"pi is {v['PI_VERSION']}")
     else:
         r = docker(
             "run", "--rm", f"--platform={PLATFORM}", "--entrypoint", "bash", image,
-            "-c", "command -v pi bob",
+            "-c", "command -v pi aws gcloud az",
         )  # fmt: skip
-        check(r.stdout.strip() == "", "no Pi or Bob", r.stdout.strip())
+        check(r.stdout.strip() == "", "base omits Pi and the cloud CLIs", r.stdout.strip())
     check(
         got.get("chrome", "").startswith("Google Chrome for Testing"),
         "chrome runs headless",
     )
 
 
-# /versions.txt name -> pinned ARG. agents has both sets.
+# /versions.txt name -> pinned ARG. SRE also includes Pi.
 BASE_TOOLS = {
     "@anthropic-ai/claude-code": "CLAUDE_CODE_VERSION",
     "@openai/codex": "CODEX_VERSION",
     "vscodium": "VSCODIUM_VERSION",
     "kiro-cli": "KIRO_VERSION",
-}
-AGENT_TOOLS = {
-    "@earendil-works/pi-coding-agent": "PI_VERSION",
     "@ibm/bob": "BOB_VERSION",
 }
+SRE_TOOLS = {
+    "@earendil-works/pi-coding-agent": "PI_VERSION",
+}
 
 
-def test_versions_file(image: str, v: dict[str, str], agents: bool) -> None:
+def test_versions_file(image: str, v: dict[str, str], sre: bool) -> None:
     r = docker(
         "run",
         "--rm",
@@ -288,14 +292,14 @@ def test_versions_file(image: str, v: dict[str, str], agents: bool) -> None:
         got.get("image") == v["IMAGE_VERSION"],
         f"/versions.txt image is {v['IMAGE_VERSION']}",
     )
-    for pkg, arg in (BASE_TOOLS | AGENT_TOOLS if agents else BASE_TOOLS).items():
+    for pkg, arg in (BASE_TOOLS | SRE_TOOLS if sre else BASE_TOOLS).items():
         check(
             got.get(pkg) == v[arg],
             f"/versions.txt {pkg} is {v[arg]}",
             got.get(pkg, "missing"),
         )
-    if not agents:
-        check(not got.keys() & AGENT_TOOLS.keys(), "/versions.txt omits optional agents")
+    if not sre:
+        check(not got.keys() & SRE_TOOLS.keys(), "/versions.txt omits Pi")
     table = "| tool | version |\n| :-- | :-- |\n" + "".join(f"| `{n}` | {ver} |\n" for n, ver in rows)
     console.print(table, markup=False)
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
@@ -320,12 +324,10 @@ def test_motd(image: str) -> None:
     )
 
 
-def test_telemetry_off(cid: str, agents: bool) -> None:
+def test_telemetry_off(cid: str) -> None:
     # Each tool ignores a setting it doesn't recognise, so check what it reports, not just that the file is there.
     kiro = docker("exec", cid, "kiro-cli", "settings", "telemetry.enabled").stdout
     check(kiro.startswith("false"), "kiro-cli telemetry.enabled is false", kiro.strip())
-    if not agents:
-        return
     bob = docker(
         "exec", cid, "jq", "-rs", "[.[0].EnableTelemetry, .[1].telemetry.enabled] | @tsv",
         "/etc/bob/policy.json", "/home/dev/.bob/settings/settings.json",
@@ -337,7 +339,7 @@ def test_telemetry_off(cid: str, agents: bool) -> None:
     )
 
 
-def test_entrypoint(image: str, timeout: int, agents: bool, versions: dict[str, str]) -> None:
+def test_entrypoint(image: str, timeout: int, sre: bool, versions: dict[str, str]) -> None:
     r = docker(
         "run",
         "-d",
@@ -460,7 +462,7 @@ def test_entrypoint(image: str, timeout: int, agents: bool, versions: dict[str, 
             f"running={alive} quarkd HTTP {status} eviction {body[:200]}",
         )
 
-        test_telemetry_off(cid, agents)
+        test_telemetry_off(cid)
         # doctor doesn't show analytics/feedback; this proves /etc/codex/config.toml loads (keys: codex-rs/config types.rs).
         doc = docker("exec", cid, "codex", "doctor", "--no-color").stdout
         check(
@@ -481,12 +483,12 @@ def test_entrypoint(image: str, timeout: int, agents: bool, versions: dict[str, 
         check(kiro == "quark8s", "Kiro defaults to the quark8s agent", kiro)
         agent = docker("exec", cid, "jq", "-r", ".name", "/home/dev/.kiro/agents/quark8s.json").stdout.strip()
         check(agent == "quark8s", "Kiro agent is seeded", agent)
-        if not agents:
-            absent = docker("exec", cid, "bash", "-ec", "test ! -e ~/.bob && test ! -e ~/.pi")
-            check(absent.returncode == 0, "base leaves optional agent settings unseeded")
-            return
         bob = json.loads(docker("exec", cid, "cat", "/home/dev/.bob/settings/settings.json").stdout or "{}")
         check("licenseConsent" not in bob, "Bob license consent is left to the user")
+        if not sre:
+            absent = docker("exec", cid, "bash", "-ec", "test ! -e ~/.pi")
+            check(absent.returncode == 0, "base leaves Pi settings unseeded")
+            return
         pi = docker("exec", cid, "jq", "-c", ".", "/home/dev/.pi/agent/settings.json").stdout.strip()
         check(pi == '{"cacheWarming":"off"}', "~/.pi/agent seeded: cache warming off, no provider", pi)
     finally:
@@ -539,17 +541,17 @@ def main() -> None:
                 scope = f"workspace-{PLATFORM.removeprefix('linux/')}"
                 cache = f"type=gha,version=2,scope={scope}"
                 cmd.extend(["--cache-from", f"{cache},timeout=2m"])
-                # Agents inherits base. Export both stages once, after the last build.
+                # SRE inherits base. Export both stages once, after the last build.
                 if index == len(targets) - 1:
                     cmd.extend(["--cache-to", f"{cache},mode=max,timeout=3m,ignore-error=true"])
             if docker(*cmd, str(CONTAINERFILE.parent), capture=False).returncode != 0:
                 sys.exit(f"build of {image} failed")
-        agents = target == "agents"
-        test_versions(image, v, agents)
-        test_versions_file(image, v, agents)
+        sre = target == "sre"
+        test_versions(image, v, sre)
+        test_versions_file(image, v, sre)
         test_vendored_npm(image)
         test_motd(image)
-        test_entrypoint(image, args.timeout, agents, v)
+        test_entrypoint(image, args.timeout, sre, v)
     if failures:
         console.print(f"[bold red]{len(failures)} check(s) failed[/] for {', '.join(images)}")
         sys.exit(1)

@@ -68,7 +68,7 @@ Also in the cluster: Prometheus/Grafana (`k8s/platform/monitoring`, `just monito
 | bedrock-finops-proxy       | Verifies the actor JWT, enforces daily quotas, meters spend, signs Bedrock calls            | [README](../services/bedrock-finops-proxy/README.md)       |
 | github-credential-provider | Substrate CredentialProvider: GitHub App user token and Bob key for egress injection        | [README](../services/github-credential-provider/README.md) |
 | Agent Substrate            | Actors, router, egress gateway, snapshots                                                   | [k8s/substrate](../k8s/substrate/README.md)                |
-| Workspace images           | `base` and `agents` images, personas                                                        | [images](../images/README.md)                              |
+| Workspace images           | `base` and `sre` images, personas                                                        | [images](../images/README.md)                              |
 
 ## Browser request path
 

@@ -36,6 +36,21 @@ func (p *personaSet) has(name string) bool {
 	return false
 }
 
+// allowsPrimary keeps the cloud tooling opt-in through the extra-workspace form.
+func (p *personaSet) allowsPrimary(name string) bool {
+	return name != "sre" && p.has(name)
+}
+
+func (p *personaSet) primaryNames() []string {
+	var names []string
+	for _, name := range p.names {
+		if p.allowsPrimary(name) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 func templatePath(dir, persona string) string {
 	return filepath.Join(dir, "template-"+persona+".yaml")
 }
@@ -54,6 +69,9 @@ func loadPersonas(dir, def string) (*personaSet, error) {
 		}
 	}
 	sort.Strings(p.names)
+	if def == "sre" {
+		return nil, fmt.Errorf("the %q persona is for extra workspaces", def)
+	}
 	if !p.has(def) {
 		return nil, fmt.Errorf("default persona %q has no %s", def, templatePath(dir, def))
 	}
@@ -65,7 +83,7 @@ const defaultAdminGroups = "quark8s_admins"
 
 // adminGroups is the set of SSO groups (ADMIN_GROUPS, a comma list) whose members are quark8s admins: they open the
 // admin pages (/quark8s/admin and its Groups page) and the advanced settings (Quark app pairing,
-// extra workspaces) and may pick any persona. NetworkPolicy restricts ingress to oauth2-proxy, which strips client copies
+// extra workspaces) and may choose a primary persona. NetworkPolicy restricts ingress to oauth2-proxy, which strips client copies
 // of X-Forwarded-Groups before forwarding the authenticated user's groups.
 type adminGroups map[string]bool
 
@@ -126,8 +144,8 @@ func parseTeams(list string, ps *personaSet) (teams, error) {
 			continue
 		}
 		g, p, ok := strings.Cut(pair, "=")
-		if g, p = strings.TrimSpace(g), strings.TrimSpace(p); !ok || g == "" || !ps.has(p) {
-			return nil, fmt.Errorf("PERSONA_GROUPS: %q is not group=<known persona>", pair)
+		if g, p = strings.TrimSpace(g), strings.TrimSpace(p); !ok || g == "" || !ps.allowsPrimary(p) {
+			return nil, fmt.Errorf("PERSONA_GROUPS: %q is not group=<primary persona>", pair)
 		}
 		t = append(t, struct{ group, persona string }{g, p})
 	}

@@ -1,5 +1,5 @@
-# Build and smoke-test workspace/base and workspace/agents for amd64 and arm64, each on a native runner (no QEMU), and
-# publish them to GHCR as ghcr.io/<owner>/<repo>/workspace-base and workspace-agents. Separate from ci.yml, which must stay under 5 minutes.
+# Build and smoke-test workspace/base and workspace/sre for amd64 and arm64, each on a native runner (no QEMU), and
+# publish them to GHCR as ghcr.io/<owner>/<repo>/workspace-base and workspace-sre. Separate from ci.yml, which must stay under 5 minutes.
 #   pull_request: build and test amd64 only.
 #   push to main, workflow_dispatch, or workflow_call: also push <IMAGE_VERSION>-amd64 and <IMAGE_VERSION>-arm64, then
 #     join them as the multi-arch <IMAGE_VERSION>. A tag that already exists is never pushed again, so a published
@@ -82,7 +82,7 @@ jobs:
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
           missing=""
-          for name in base agents; do
+          for name in base sre; do
             docker manifest inspect "$IMAGES/workspace-$name:$TAG" >/dev/null 2>&1 || missing="$missing $name"
           done
           echo "missing=$missing" >> "$GITHUB_OUTPUT"
@@ -155,7 +155,7 @@ jobs:
       - name: Join both architectures under one tag
         run: |
           v=$(sed -n 's/^ARG IMAGE_VERSION=//p' images/base/Containerfile)
-          for name in base agents; do
+          for name in base sre; do
             image="$IMAGES/workspace-$name:$v"
             docker buildx imagetools create -t "$image" "$image-amd64" "$image-arm64"
             docker buildx imagetools inspect "$image" | tee -a "$GITHUB_STEP_SUMMARY"
