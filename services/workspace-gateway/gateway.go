@@ -200,6 +200,13 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	// Quark has no login of its own here (SSO at the edge is the only authentication), so the only gate before Quark
+	// is the first-visit notice (notice.go). A browser that has not acknowledged it goes to settings, which shows the
+	// notice, before any workspace lookup: a registry error must not hide the notice behind an error page.
+	if r.Method == http.MethodGet && r.URL.Path == "/" && !noticeAcked(r) {
+		http.Redirect(w, r, settingsPath, http.StatusSeeOther)
+		return
+	}
 	ws, err := g.readyWorkspace(r.Context(), email, r)
 	if err != nil {
 		slog.Error("registry", "err", err)
@@ -230,12 +237,6 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		ws = x
-	}
-	// Quark has no login of its own here (SSO at the edge is the only authentication), so the only gate before Quark
-	// is the first-visit notice (notice.go): a browser that has not acknowledged it is shown it first.
-	if r.Method == http.MethodGet && r.URL.Path == "/" && !noticeAcked(r) {
-		http.Redirect(w, r, dashboardPath, http.StatusSeeOther)
-		return
 	}
 	if ok, wk := g.awake(r.Context(), ws.Ref); !ok {
 		notReady(w, r, wk)
