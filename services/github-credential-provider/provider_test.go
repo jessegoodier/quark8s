@@ -344,17 +344,31 @@ func TestAPIKeyStore(t *testing.T) {
 	}
 	b := func(v []byte) types.AttributeValue { return &types.AttributeValueMemberB{Value: v} }
 	ddb := &itemDDB{items: map[string]map[string]types.AttributeValue{
-		"USER#jesse": {"bob_ct": b(enc("bob-api-key", "jesse", "bob_secret")), "kiro_ct": b(enc("kiro-api-key", "jesse", "ksk_secret"))},
-		"USER#mallory": {"bob_ct": b(enc("bob-api-key", "jesse", "bob_secret")), // copied blob
-			"kiro_ct": b(enc("kiro-api-key", "jesse", "ksk_secret"))},
-		"USER#gh":    {"bob_ct": b(enc(tokenPurpose, "gh", "x")), "kiro_ct": b(enc(tokenPurpose, "gh", "x"))}, // wrong purpose
-		"USER#swap":  {"kiro_ct": b(enc("bob-api-key", "swap", "bob_secret"))},                                // Bob key as Kiro's
+		"USER#jesse": {
+			"bob_ct":        b(enc("bob-api-key", "jesse", "bob_secret")),
+			"kiro_ct":       b(enc("kiro-api-key", "jesse", "ksk_secret")),
+			"openrouter_ct": b(enc("openrouter-api-key", "jesse", "or_secret")),
+		},
+		"USER#mallory": {
+			"bob_ct":        b(enc("bob-api-key", "jesse", "bob_secret")), // copied blob
+			"kiro_ct":       b(enc("kiro-api-key", "jesse", "ksk_secret")),
+			"openrouter_ct": b(enc("openrouter-api-key", "jesse", "or_secret")),
+		},
+		"USER#gh": {
+			"bob_ct":        b(enc(tokenPurpose, "gh", "x")),
+			"kiro_ct":       b(enc(tokenPurpose, "gh", "x")),
+			"openrouter_ct": b(enc(tokenPurpose, "gh", "x")),
+		}, // wrong purpose
+		"USER#swap": {
+			"kiro_ct":       b(enc("bob-api-key", "swap", "bob_secret")),
+			"openrouter_ct": b(enc("kiro-api-key", "swap", "ksk_secret")),
+		}, // swapped purposes
 		"USER#onlyb": {"bob_ct": b(enc("bob-api-key", "onlyb", "bob_secret"))},
 		"USER#none":  {},
 	}}
 	st := &awsStore{ddb: ddb, table: "users", seal: &sealer{kms: k, keyID: "k"}, plain: map[string]cachedPair{}, keys: map[string]cachedPair{}}
-	for _, kind := range []apiKeyKind{bobAPIKey, kiroAPIKey} {
-		want := map[apiKeyKind]string{bobAPIKey: "bob_secret", kiroAPIKey: "ksk_secret"}[kind]
+	for _, kind := range []apiKeyKind{bobAPIKey, kiroAPIKey, openrouterAPIKey} {
+		want := map[apiKeyKind]string{bobAPIKey: "bob_secret", kiroAPIKey: "ksk_secret", openrouterAPIKey: "or_secret"}[kind]
 		for range 2 { // the second read comes from the cache
 			if got, err := st.APIKey(ctx, "jesse", kind); err != nil || got != want {
 				t.Fatalf("jesse %s: %q %v", kind.attr, got, err)
@@ -372,8 +386,14 @@ func TestAPIKeyStore(t *testing.T) {
 	if got, err := st.APIKey(ctx, "swap", kiroAPIKey); err == nil {
 		t.Errorf("Bob key served as Kiro's: %q", got)
 	}
+	if got, err := st.APIKey(ctx, "swap", openrouterAPIKey); err == nil {
+		t.Errorf("Kiro key served as OpenRouter's: %q", got)
+	}
 	if _, err := st.APIKey(ctx, "onlyb", kiroAPIKey); !errors.Is(err, errNoAPIKey) {
 		t.Errorf("Bob key only: %v", err)
+	}
+	if _, err := st.APIKey(ctx, "onlyb", openrouterAPIKey); !errors.Is(err, errNoAPIKey) {
+		t.Errorf("Bob key only (openrouter): %v", err)
 	}
 }
 

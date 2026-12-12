@@ -59,6 +59,7 @@ type workspace struct {
 	GitHubID                       int64
 	BobKeySaved                    time.Time     // when the Bob API key was saved (bob.go); zero: none
 	KiroKeySaved                   time.Time     // when the Kiro API key was saved (kiro.go); zero: none
+	OpenRouterKeySaved             time.Time     // when the OpenRouter API key was saved (openrouter.go); zero: none
 	IdleTimeout                    time.Duration // the user's idle timeout (idle.go); 0: IDLE_TIMEOUT
 	IdleSuspended                  time.Time     // last idle suspend; zero: never
 	SSOSeen                        time.Time     // last corporate SSO visit (oauth2-proxy); zero: never recorded
@@ -221,6 +222,9 @@ func (d *ddbRegistry) user(ctx context.Context, user string) (*workspace, string
 	}
 	if _, ok := u.Item["kiro_ct"]; ok {
 		ws.KiroKeySaved = time.Unix(num(u.Item, "kiro_updated"), 0)
+	}
+	if _, ok := u.Item["openrouter_ct"]; ok {
+		ws.OpenRouterKeySaved = time.Unix(num(u.Item, "openrouter_updated"), 0)
 	}
 	if ws.Status == statusUpdating && d.now().Sub(ws.Updated) > staleUpdate {
 		ws.Status = statusReady

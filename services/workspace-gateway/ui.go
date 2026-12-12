@@ -34,21 +34,34 @@ const (
 	pageEnd  = theme.End
 )
 
-// adminBar is pageBar for admin pages: the admin nav and a wider column. Mark the current link with aria-current.
-func adminBar(current string) string {
-	nav := ""
-	for _, l := range [][2]string{{dashboardPath, "Dashboard"}, {settingsPath, "Settings"}, {adminPath, "Workspaces"}, {resourcesPath, "Resources"}, {groupsPath, "Groups"}} {
+// navBar renders the shared top header and <main> wrapper so every page under /quark8s/ shows the same navigation links
+// (Dashboard and Settings for all users, plus Workspaces, Resources, and Groups for admins) with aria-current on the
+// active section.
+func navBar(current string, admin, wide bool) template.HTML {
+	links := [][2]string{{dashboardPath, "Dashboard"}, {settingsPath, "Settings"}}
+	if admin {
+		links = append(links, [2]string{adminPath, "Workspaces"}, [2]string{resourcesPath, "Resources"}, [2]string{groupsPath, "Groups"})
+	}
+	var nav strings.Builder
+	for _, l := range links {
 		cur := ""
 		if l[0] == current {
 			cur = ` aria-current="page"`
 		}
-		nav += `<a href="` + l[0] + `"` + cur + `>` + l[1] + `</a>`
+		nav.WriteString(`<a href="` + l[0] + `"` + cur + `>` + l[1] + `</a>`)
 	}
-	return `</head><body>
+	cls := "wrap"
+	if wide {
+		cls = "wrap wide"
+	}
+	return template.HTML(`</head><body>
 <header class="top"><a class="brand" href="` + dashboardPath + `">` + logoSVG + `quark8s</a>
-<nav class="topnav" aria-label="Admin">` + nav + `</nav></header>
-<main class="wrap wide">`
+<nav class="topnav" aria-label="quark8s">` + nav.String() + `</nav></header>
+<main class="` + cls + `">`)
 }
+
+// adminBar is navBar for admin pages: the full admin nav and a wider column.
+func adminBar(current string) string { return string(navBar(current, true, true)) }
 
 // shell writes a small standalone page (errors, GitHub connect results); bodyHTML must already be escaped.
 func shell(w http.ResponseWriter, code int, title, bodyHTML string) {

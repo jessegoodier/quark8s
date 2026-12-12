@@ -44,6 +44,7 @@ type changeView struct {
 
 type dashboardView struct {
 	Admin                         bool
+	Nav                           template.HTML
 	Email, Initial, Error, Notice string
 	Status                        string // the main workspace's; "" when there is none
 	Cards                         []dashboardCard
@@ -55,6 +56,7 @@ type dashboardView struct {
 
 // updateView is the review-and-confirm page.
 type updateView struct {
+	Nav     template.HTML
 	Card    dashboardCard
 	Changes []changeView
 	Error   string
@@ -119,7 +121,7 @@ const versionTip = `{{define "versionTip"}}<span class="tip-wrap"><button type="
 
 var dashboardPage = template.Must(template.New("d").Parse(changeDrawers + versionTip + pageHead + `<title>Dashboard · quark8s</title>
 {{if .Refresh}}<meta http-equiv="refresh" content="5">{{end}}
-<style>` + dashboardCSS + choiceCSS + `</style>` + pageBar + `
+<style>` + dashboardCSS + choiceCSS + `</style>{{.Nav}}
 <div class="user"><div class="avatar" aria-hidden="true">{{.Initial}}</div><div><b>{{.Email}}</b><span>Your workspaces</span></div></div>
 {{if .Error}}<div class="flash err" role="alert">{{.Error}}</div>{{end}}
 {{if .Notice}}<div class="flash ok" role="status">{{.Notice}}</div>{{end}}
@@ -166,7 +168,7 @@ var dashboardPage = template.Must(template.New("d").Parse(changeDrawers + versio
 {{end}}` + pageEnd))
 
 var updatePage = template.Must(template.New("u").Parse(changeDrawers + versionTip + pageHead + `<title>Update {{.Card.Label}} · quark8s</title>
-<style>` + dashboardCSS + `</style>` + pageBar + `
+<style>` + dashboardCSS + `</style>{{.Nav}}
 <div style="max-width:760px;margin:0 auto">
 {{if .Error}}<div class="flash err" role="alert">{{.Error}}</div>{{end}}
 <h1>Update {{if .Card.Name}}<span class="mono" style="font-size:inherit">{{.Card.Name}}</span>{{else}}your main workspace{{end}}</h1>
@@ -230,7 +232,8 @@ func (g *gateway) dashboard(w http.ResponseWriter, r *http.Request, email string
 }
 
 func (g *gateway) renderDashboard(w http.ResponseWriter, r *http.Request, email string, ws *workspace, errMsg, notice string) {
-	v := dashboardView{Admin: g.isAdmin(r), Email: email, Initial: strings.ToUpper(string([]rune(email)[:1])), Error: errMsg, Notice: notice,
+	admin := g.admin != nil && g.isAdmin(r)
+	v := dashboardView{Admin: g.isAdmin(r), Nav: navBar(dashboardPath, admin, false), Email: email, Initial: strings.ToUpper(string([]rune(email)[:1])), Error: errMsg, Notice: notice,
 		Updates: g.upgrader != nil}
 	if ws != nil {
 		v.Status = ws.Status
@@ -315,11 +318,11 @@ func (g *gateway) updateConfirm(w http.ResponseWriter, r *http.Request, email st
 		g.renderDashboard(w, r, email, owner, problem, "")
 		return
 	}
-	g.renderUpdate(w, c, "")
+	g.renderUpdate(w, r, c, "")
 }
 
-func (g *gateway) renderUpdate(w http.ResponseWriter, c dashboardCard, errMsg string) {
-	v := updateView{Card: c, Error: errMsg}
+func (g *gateway) renderUpdate(w http.ResponseWriter, r *http.Request, c dashboardCard, errMsg string) {
+	v := updateView{Nav: navBar(dashboardPath, g.admin != nil && g.isAdmin(r), false), Card: c, Error: errMsg}
 	for i, e := range c.Pending {
 		v.Changes = append(v.Changes, changeView{changeEntry: e, New: true, Open: i == 0})
 	}
@@ -342,10 +345,10 @@ func (g *gateway) startUpdate(w http.ResponseWriter, r *http.Request, email stri
 		g.renderDashboard(w, r, email, owner, "Updates are not available here; an admin updates workspaces.", "")
 		return
 	case r.PostFormValue("confirm") != "1":
-		g.renderUpdate(w, c, "Confirm that you've saved your work first.")
+		g.renderUpdate(w, r, c, "Confirm that you've saved your work first.")
 		return
 	case r.PostFormValue("to") != c.Latest:
-		g.renderUpdate(w, c, "A newer version came out while you were reviewing this one. Review it, then confirm again.")
+		g.renderUpdate(w, r, c, "A newer version came out while you were reviewing this one. Review it, then confirm again.")
 		return
 	}
 	ctx := r.Context()

@@ -1,6 +1,6 @@
 package main
 
-// Per-user API keys for agents in the workspace (Bob: bob.go, Kiro: kiro.go). Each is stored KMS-encrypted on
+// Per-user API keys for agents in the workspace (Bob: bob.go, Kiro: kiro.go, OpenRouter: openrouter.go). Each is stored KMS-encrypted on
 // USER#<id> as <attr>_ct, with <attr>_updated, and never enters the workspace: github-credential-provider decrypts it
 // for atenet-egress, which puts it into the agent's requests. The gateway only encrypts (IAM in github.tf).
 // Keep the attribute names and encryption contexts in sync with services/github-credential-provider/store.go.
@@ -24,8 +24,9 @@ type apiKeyKind struct {
 }
 
 var (
-	bobAPIKey  = apiKeyKind{attr: "bob", purpose: "bob-api-key"}
-	kiroAPIKey = apiKeyKind{attr: "kiro", purpose: "kiro-api-key"}
+	bobAPIKey        = apiKeyKind{attr: "bob", purpose: "bob-api-key"}
+	kiroAPIKey       = apiKeyKind{attr: "kiro", purpose: "kiro-api-key"}
+	openrouterAPIKey = apiKeyKind{attr: "openrouter", purpose: "openrouter-api-key"}
 )
 
 type apiKeyStore interface {

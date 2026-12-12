@@ -24,7 +24,8 @@ import (
 //	github_status      S  "ok" | "reauth_required"         github_login S, github_updated N (unix seconds)
 //	bob_ct             B  KMS ciphertext of the user's Bob API key, context {purpose: bob-api-key, user}
 //	kiro_ct            B  KMS ciphertext of the user's Kiro API key, context {purpose: kiro-api-key, user}
-//	                      (both written by services/workspace-gateway/apikeys.go; same KMS key; decrypt only here)
+//	openrouter_ct      B  KMS ciphertext of the user's OpenRouter API key, context {purpose: openrouter-api-key, user}
+//	                      (all written by services/workspace-gateway/apikeys.go; same KMS key; decrypt only here)
 const tokenPurpose = "github-user-token"
 
 // apiKeyKind names an API key's attribute and the KMS encryption-context purpose that seals it. The purpose keeps the
@@ -35,8 +36,9 @@ type apiKeyKind struct {
 }
 
 var (
-	bobAPIKey  = apiKeyKind{attr: "bob", purpose: "bob-api-key"}
-	kiroAPIKey = apiKeyKind{attr: "kiro", purpose: "kiro-api-key"}
+	bobAPIKey        = apiKeyKind{attr: "bob", purpose: "bob-api-key"}
+	kiroAPIKey       = apiKeyKind{attr: "kiro", purpose: "kiro-api-key"}
+	openrouterAPIKey = apiKeyKind{attr: "openrouter", purpose: "openrouter-api-key"}
 )
 
 var errNoAPIKey = errors.New("no api key saved")

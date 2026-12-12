@@ -32,6 +32,7 @@ type gateway struct {
 	resources     *resourceSource // nil: no Prometheus, /quark8s/admin/resources says so
 	bob           apiKeyStore     // nil: no Bob API key form (bob.go)
 	kiro          apiKeyStore     // nil: no Kiro API key form (kiro.go)
+	openrouter    apiKeyStore     // nil: no OpenRouter API key form (openrouter.go)
 	sshMode       sshMode         // SSH_ACCESS (ssh_policy.go); "" is disabled
 	sshHost       string          // what SSH clients connect to, for the settings page
 	sshPort       string

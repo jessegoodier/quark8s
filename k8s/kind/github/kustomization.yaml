@@ -18,3 +18,4 @@ configMapGenerator:
     files:
       - ../../workspaces/egress-policy.yaml
       - ../../workspaces/egress-rules-kiro-api-key.yaml
+      - ../../workspaces/egress-rules-openrouter.yaml

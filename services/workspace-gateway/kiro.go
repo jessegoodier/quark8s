@@ -25,7 +25,11 @@ var kiroKey = regexp.MustCompile(`^ksk_[\x21-\x7e]{16,508}$`)
 
 // ownerEgress is the egress options of every workspace owner has: the main one and the extras.
 func ownerEgress(owner *workspace) egressOptions {
-	return egressOptions{workspaceConfig: owner.workspaceConfig, KiroAPIKey: !owner.KiroKeySaved.IsZero()}
+	return egressOptions{
+		workspaceConfig:  owner.workspaceConfig,
+		KiroAPIKey:       !owner.KiroKeySaved.IsZero(),
+		OpenRouterAPIKey: !owner.OpenRouterKeySaved.IsZero(),
+	}
 }
 
 // applyEgress pushes owner's egress options to all of owner's workspaces. It tries each one and reports every

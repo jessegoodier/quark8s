@@ -135,13 +135,23 @@ type egressOptions struct {
 	workspaceConfig
 	// KiroAPIKey: the user saved a Kiro API key (kiro.go), so Kiro's hosts get it at egress.
 	KiroAPIKey bool
+	// OpenRouterAPIKey: the user saved an OpenRouter API key (openrouter.go), so OpenRouter's hosts get it at egress.
+	OpenRouterAPIKey bool
 }
 
 // kiroRulesFile holds the Kiro API key rules, beside egress-policy.yaml.
 const kiroRulesFile = "egress-rules-kiro-api-key.yaml"
 
+// openrouterRulesFile holds the OpenRouter API key rules, beside egress-policy.yaml.
+const openrouterRulesFile = "egress-rules-openrouter.yaml"
+
 func (p *ateProvisioner) hasKiroRules() bool {
 	_, err := os.Stat(filepath.Join(filepath.Dir(p.egressFile), kiroRulesFile))
+	return err == nil
+}
+
+func (p *ateProvisioner) hasOpenRouterRules() bool {
+	_, err := os.Stat(filepath.Join(filepath.Dir(p.egressFile), openrouterRulesFile))
 	return err == nil
 }
 
@@ -176,6 +186,13 @@ func (p *ateProvisioner) egressPolicy(ref actorRef, persona string, opts egressO
 			return nil, err
 		}
 		pol.Rules = append(pol.Rules, kiro.Rules...)
+	}
+	if opts.OpenRouterAPIKey {
+		openrouter, err := loadProto[ateapi.EgressPolicy](filepath.Join(filepath.Dir(p.egressFile), openrouterRulesFile))
+		if err != nil {
+			return nil, err
+		}
+		pol.Rules = append(pol.Rules, openrouter.Rules...)
 	}
 	pol.Metadata = &ateapi.ResourceMetadata{Atespace: ref.atespace, Name: actorEgressPolicyName}
 	return pol, nil

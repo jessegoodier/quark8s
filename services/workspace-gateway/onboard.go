@@ -38,6 +38,7 @@ const settingsSide = `
 <a href="/quark8s/settings#git"><span class="step">3</span>Git identity{{if .GitSaved}}<span class="done" role="img" aria-label="done">✓</span>{{end}}</a>
 {{if .Bob}}<a href="/quark8s/settings#bob"><span class="step">4</span>Bob{{if not .BobKeySaved.IsZero}}<span class="done" role="img" aria-label="done">✓</span>{{end}}</a>{{end}}
 {{if .Kiro}}<a href="/quark8s/settings#kiro"><span class="step">5</span>Kiro{{if not .KiroKeySaved.IsZero}}<span class="done" role="img" aria-label="done">✓</span>{{end}}</a>{{end}}
+{{if .OpenRouter}}<a href="/quark8s/settings#openrouter"><span class="step">6</span>OpenRouter{{if not .OpenRouterKeySaved.IsZero}}<span class="done" role="img" aria-label="done">✓</span>{{end}}</a>{{end}}
 {{if and .Idle (eq .Status "ready")}}<a href="/quark8s/settings#idle">Idle pause</a>{{end}}
 {{if .Advanced}}<h3>Advanced settings</h3>
 {{if .SSHNav}}<a href="/quark8s/settings/advanced#ssh">SSH</a>{{end}}
@@ -67,7 +68,7 @@ var onboardPage = template.Must(template.New("p").Parse(pageHead + `<title>Setti
 {{if .Refresh}}<meta http-equiv="refresh" content="3">{{end}}
 <style>` + wsTableCSS + `
 .pill.updating{color:var(--attention)}.pill.updating::before{animation:pulse 1.2s ease-in-out infinite}
-</style>` + pageBar + settingsSide + `
+</style>{{.Nav}}` + settingsSide + `
 <h1>Settings</h1>
 <section id="workspace">
 <h2><span class="step">1</span>Your workspace{{if .Multiple}}s{{end}}{{if eq .Status "ready"}}<span class="done" role="img" aria-label="done">✓</span>{{end}}<span class="tag">Required</span></h2>
@@ -150,6 +151,25 @@ It is not shown again.</p>
 </section>
 {{end}}
 
+{{if .OpenRouter}}
+<section id="openrouter">
+<h2><span class="step">6</span>OpenRouter API key{{if not .OpenRouterKeySaved.IsZero}}<span class="done" role="img" aria-label="done">✓</span>{{end}}<span class="tag">Optional</span></h2>
+<p class="desc">Save an OpenRouter API key (<a href="https://openrouter.ai/settings/keys" target="_blank" rel="noopener noreferrer" aria-label="openrouter.ai API keys (opens in a new tab)">openrouter.ai/settings/keys&nbsp;↗</a>)
+for Paperclip and any OpenRouter-compatible CLI or script in your workspace (such as Pi or Codex). It is stored encrypted and never enters your workspace: egress replaces the <code>Authorization: Bearer</code> header on <code>openrouter.ai</code> requests, so set any non-empty placeholder value (for example <code>sk-or-placeholder</code>) in Paperclip or <code>OPENROUTER_API_KEY</code>. It is not shown again.</p>
+{{if eq .Status "ready"}}
+<div class="box">
+{{if not .OpenRouterKeySaved.IsZero}}<p class="row"><span class="pill ready">Saved</span> <span class="muted">{{.OpenRouterKeySaved.UTC.Format "2006-01-02 15:04 UTC"}}</span></p>{{end}}
+<form method="post" action="/quark8s/openrouter#openrouter">
+<div class="field"><label for="openrouterkey">API key</label><input id="openrouterkey" name="key" type="password" required maxlength="512" autocomplete="off" placeholder="sk-or-v1-…"></div>
+<button class="btn primary">{{if .OpenRouterKeySaved.IsZero}}Save{{else}}Replace{{end}}</button></form>
+</div>
+{{if not .OpenRouterKeySaved.IsZero}}<div class="box danger-zone row"><span><b>Remove key</b><br><span class="muted small">Egress stops injecting an OpenRouter key on openrouter.ai requests.</span></span>
+<form method="post" action="/quark8s/openrouter#openrouter" style="margin-left:auto"><input type="hidden" name="remove" value="1">
+<button class="btn danger">Remove key</button></form></div>{{end}}
+{{else}}<div class="box muted">Available once your workspace is ready.</div>{{end}}
+</section>
+{{end}}
+
 {{if .Kiro}}
 <section id="kiro">
 <h2><span class="step">5</span>Kiro API key{{if not .KiroKeySaved.IsZero}}<span class="done" role="img" aria-label="done">✓</span>{{end}}<span class="tag">Optional</span></h2>
@@ -174,6 +194,25 @@ It is not shown again. If you already signed in with <code>kiro-cli login</code>
 </section>
 {{end}}
 
+{{if .OpenRouter}}
+<section id="openrouter">
+<h2><span class="step">6</span>OpenRouter API key{{if not .OpenRouterKeySaved.IsZero}}<span class="done" role="img" aria-label="done">✓</span>{{end}}<span class="tag">Optional</span></h2>
+<p class="desc">Save an OpenRouter API key (<a href="https://openrouter.ai/settings/keys" target="_blank" rel="noopener noreferrer" aria-label="openrouter.ai API keys (opens in a new tab)">openrouter.ai/settings/keys&nbsp;↗</a>)
+for Paperclip and any OpenRouter-compatible CLI or script in your workspace (such as Pi or Codex). It is stored encrypted and never enters your workspace: egress replaces the <code>Authorization: Bearer</code> header on <code>openrouter.ai</code> requests, so set any non-empty placeholder value (for example <code>sk-or-placeholder</code>) in Paperclip or <code>OPENROUTER_API_KEY</code>. It is not shown again.</p>
+{{if eq .Status "ready"}}
+<div class="box">
+{{if not .OpenRouterKeySaved.IsZero}}<p class="row"><span class="pill ready">Saved</span> <span class="muted">{{.OpenRouterKeySaved.UTC.Format "2006-01-02 15:04 UTC"}}</span></p>{{end}}
+<form method="post" action="/quark8s/openrouter#openrouter">
+<div class="field"><label for="openrouterkey">API key</label><input id="openrouterkey" name="key" type="password" required maxlength="512" autocomplete="off" placeholder="sk-or-v1-…"></div>
+<button class="btn primary">{{if .OpenRouterKeySaved.IsZero}}Save{{else}}Replace{{end}}</button></form>
+</div>
+{{if not .OpenRouterKeySaved.IsZero}}<div class="box danger-zone row"><span><b>Remove key</b><br><span class="muted small">Egress stops injecting an OpenRouter key on openrouter.ai requests.</span></span>
+<form method="post" action="/quark8s/openrouter#openrouter" style="margin-left:auto"><input type="hidden" name="remove" value="1">
+<button class="btn danger">Remove key</button></form></div>{{end}}
+{{else}}<div class="box muted">Available once your workspace is ready.</div>{{end}}
+</section>
+{{end}}
+
 {{if and .Idle (eq .Status "ready")}}
 <section id="idle">
 <h2>Idle pause</h2>
@@ -193,7 +232,7 @@ resumes it too. It wakes by itself for scheduled tasks in the active orchestrato
 // advancedPage is /quark8s/settings/advanced (admins only, isAdmin): ways into the workspace
 // from your own devices.
 var advancedPage = template.Must(template.New("a").Funcs(template.FuncMap{"inc": func(i int) int { return i + 1 }}).Parse(pageHead + `<title>Advanced settings · quark8s</title>
-<style>` + wsTableCSS + choiceCSS + `</style>` + pageBar + settingsSide + `
+<style>` + wsTableCSS + choiceCSS + `</style>{{.Nav}}` + settingsSide + `
 <h1>Advanced settings</h1>
 {{if .AppPairing}}
 <section id="apps">
@@ -261,6 +300,25 @@ Automatically pull public SSH keys from my connected GitHub account{{if .GitHubL
 </section>
 {{end}}
 
+{{if .OpenRouter}}
+<section id="openrouter">
+<h2><span class="step">6</span>OpenRouter API key{{if not .OpenRouterKeySaved.IsZero}}<span class="done" role="img" aria-label="done">✓</span>{{end}}<span class="tag">Optional</span></h2>
+<p class="desc">Save an OpenRouter API key (<a href="https://openrouter.ai/settings/keys" target="_blank" rel="noopener noreferrer" aria-label="openrouter.ai API keys (opens in a new tab)">openrouter.ai/settings/keys&nbsp;↗</a>)
+for Paperclip and any OpenRouter-compatible CLI or script in your workspace (such as Pi or Codex). It is stored encrypted and never enters your workspace: egress replaces the <code>Authorization: Bearer</code> header on <code>openrouter.ai</code> requests, so set any non-empty placeholder value (for example <code>sk-or-placeholder</code>) in Paperclip or <code>OPENROUTER_API_KEY</code>. It is not shown again.</p>
+{{if eq .Status "ready"}}
+<div class="box">
+{{if not .OpenRouterKeySaved.IsZero}}<p class="row"><span class="pill ready">Saved</span> <span class="muted">{{.OpenRouterKeySaved.UTC.Format "2006-01-02 15:04 UTC"}}</span></p>{{end}}
+<form method="post" action="/quark8s/openrouter#openrouter">
+<div class="field"><label for="openrouterkey">API key</label><input id="openrouterkey" name="key" type="password" required maxlength="512" autocomplete="off" placeholder="sk-or-v1-…"></div>
+<button class="btn primary">{{if .OpenRouterKeySaved.IsZero}}Save{{else}}Replace{{end}}</button></form>
+</div>
+{{if not .OpenRouterKeySaved.IsZero}}<div class="box danger-zone row"><span><b>Remove key</b><br><span class="muted small">Egress stops injecting an OpenRouter key on openrouter.ai requests.</span></span>
+<form method="post" action="/quark8s/openrouter#openrouter" style="margin-left:auto"><input type="hidden" name="remove" value="1">
+<button class="btn danger">Remove key</button></form></div>{{end}}
+{{else}}<div class="box muted">Available once your workspace is ready.</div>{{end}}
+</section>
+{{end}}
+
 <section id="new-workspace">
 <h2>New workspace</h2>
 <p class="desc">Extra workspaces beside your main one, e.g. one per persona to test its environment. Each shares your
@@ -320,6 +378,9 @@ type onboardView struct {
 	BobKeySaved                       time.Time // zero: no key saved
 	Kiro                              bool      // per-user Kiro API keys are on (kiro.go)
 	KiroKeySaved                      time.Time // zero: no key saved
+	OpenRouter                        bool      // per-user OpenRouter API keys are on (openrouter.go)
+	OpenRouterKeySaved                time.Time // zero: no key saved
+	Nav                               template.HTML
 
 	DesktopLink       string         // one-time pairing link for the Quark apps
 	DesktopQR         template.HTML  // DesktopLink as a QR code, for the phone app
@@ -482,6 +543,8 @@ func (g *gateway) onboard(w http.ResponseWriter, r *http.Request, email string) 
 		g.saveBobKey(w, r, email)
 	case r.URL.Path == "/quark8s/kiro" && r.Method == http.MethodPost && sameOrigin(r) && g.kiro != nil:
 		g.saveKiroKey(w, r, email)
+	case r.URL.Path == "/quark8s/openrouter" && r.Method == http.MethodPost && sameOrigin(r) && g.openrouter != nil:
+		g.saveOpenRouterKey(w, r, email)
 	case r.URL.Path == "/quark8s/idle" && r.Method == http.MethodPost && sameOrigin(r) && g.idle != nil:
 		g.saveIdleTimeout(w, r, email)
 	case r.URL.Path == "/quark8s/ssh-keys" && r.Method == http.MethodPost && sameOrigin(r) && g.sshOn():
@@ -539,6 +602,7 @@ func (g *gateway) renderView(w http.ResponseWriter, email string, ws *workspace,
 		}
 	}
 	v.Initial, v.Admin = strings.ToUpper(string([]rune(email)[:1])), g.admin != nil && sr.admin
+	v.Nav = navBar(settingsPath, v.Admin, false)
 	v.GitHub, v.GitHubInstallURL = g.github != nil, g.github.installURL()
 	if v.DesktopLink != "" {
 		v.DesktopQR = qrSVG(v.DesktopLink)
@@ -547,7 +611,7 @@ func (g *gateway) renderView(w http.ResponseWriter, email string, ws *workspace,
 		v.Persona, v.Orchestrator, v.Selectable, v.Updates = ws.Persona, ws.Orchestrator, sr.advancedPage, g.upgrader != nil
 		v.Status, v.Ref, v.Detail = ws.Status, ws.Ref.atespace+"/"+ws.Ref.name, ws.Detail
 		v.GitName, v.GitEmail, v.GitSaved = gitIdentity(ws, email)
-		v.BobKeySaved, v.KiroKeySaved, v.GitHubLogin = ws.BobKeySaved, ws.KiroKeySaved, githubLogin(ws)
+		v.BobKeySaved, v.KiroKeySaved, v.OpenRouterKeySaved, v.GitHubLogin = ws.BobKeySaved, ws.KiroKeySaved, ws.OpenRouterKeySaved, githubLogin(ws)
 		v.SSHGitHubPull, v.SSHKeysCount, v.SSHKeysSyncAt, v.SSHKeysPending = ws.SSHGitHubPull, ws.SSHKeysCount, ws.SSHKeysSyncAt, ws.SSHKeysPending
 		v.SSHManualFPs, v.SSHGitHubFPs = strings.Join(ws.SSHManualFPs, ", "), strings.Join(ws.SSHGitHubFPs, ", ")
 		if v.SSHShown && ws.Status == statusReady {
@@ -589,7 +653,7 @@ func (g *gateway) renderView(w http.ResponseWriter, email string, ws *workspace,
 	if sr.advancedPage {
 		v.PersonaRules, v.DefaultPersona = g.teams.rules(), g.personas.def
 	}
-	v.Bob, v.Kiro = g.bob != nil, g.kiro != nil
+	v.Bob, v.Kiro, v.OpenRouter = g.bob != nil, g.kiro != nil, g.openrouter != nil
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	t := onboardPage

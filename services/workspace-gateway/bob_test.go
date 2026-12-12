@@ -161,6 +161,7 @@ func TestAWSAPIKeysSeal(t *testing.T) {
 	}{
 		{bobAPIKey, "bob-api-key", "SET bob_ct = :ct, bob_updated = :now", "SET bob_updated = :now REMOVE bob_ct"},
 		{kiroAPIKey, "kiro-api-key", "SET kiro_ct = :ct, kiro_updated = :now", "SET kiro_updated = :now REMOVE kiro_ct"},
+		{openrouterAPIKey, "openrouter-api-key", "SET openrouter_ct = :ct, openrouter_updated = :now", "SET openrouter_updated = :now REMOVE openrouter_ct"},
 	} {
 		k, d := &recKMS{}, &recDDB{}
 		st := &awsAPIKeys{kind: tc.kind, ddb: d, kms: k, table: "users", keyID: "alias/k"}
