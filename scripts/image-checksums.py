@@ -137,31 +137,46 @@ ASSETS = (
     ),
     Asset("VSCODIUM_UNDICI_VERSION", NPM + "/undici/-/undici-{v}.tgz", NPM_INTEGRITY, ("any",)),
     Asset("VSCODIUM_WS_VERSION", NPM + "/ws/-/ws-{v}.tgz", NPM_INTEGRITY, ("any",)),
-    # CI only (lint job), amd64 runners.
+    # CI only (go, kubernetes, lint jobs), amd64 runners.
     Asset(
         "ACTIONLINT_VERSION",
         GH + "/rhysd/actionlint/releases/download/v{v}/actionlint_{v}_linux_{go}.tar.gz",
         GH + "/rhysd/actionlint/releases/download/v{v}/actionlint_{v}_checksums.txt",
         ("amd64",),
     ),
+    Asset(
+        "GOLANGCI_LINT_VERSION",
+        GH + "/golangci/golangci-lint/releases/download/v{v}/golangci-lint-{v}-linux-{go}.tar.gz",
+        GH + "/golangci/golangci-lint/releases/download/v{v}/golangci-lint-{v}-checksums.txt",
+        ("amd64",),
+    ),
+    Asset(
+        "KUBECONFORM_VERSION",
+        GH + "/yannh/kubeconform/releases/download/v{v}/kubeconform-linux-{go}.tar.gz",
+        GH + "/yannh/kubeconform/releases/download/v{v}/CHECKSUMS",
+        ("amd64",),
+    ),
 )
+CI_ARGS = {"ACTIONLINT_VERSION", "GOLANGCI_LINT_VERSION", "KUBECONFORM_VERSION"}
 VERSION = re.compile(r"[0-9A-Za-z.+-]+")
 SUM_LINE = re.compile(r"([0-9a-f]{64})  (https://\S+)")
 
 
 def pins() -> dict[str, str]:
-    """ARG -> version: each Containerfile ARG must have one value across stages; ACTIONLINT_VERSION from ci.yml."""
+    """ARG -> version: each Containerfile ARG must have one value across stages; CI_ARGS come from ci.yml."""
     text = CONTAINERFILE.read_text()
     out = {}
-    for arg in {a.version_arg for a in ASSETS} - {"ACTIONLINT_VERSION"}:
+    for arg in {a.version_arg for a in ASSETS} - CI_ARGS:
         values = set(re.findall(rf"^ARG {arg}=(\S+)$", text, re.MULTILINE))
         if len(values) != 1:
             sys.exit(f"expected one value for ARG {arg} in {CONTAINERFILE}, found {sorted(values) or 'none'}")
         out[arg] = values.pop()
-    m = re.findall(r"^\s+ACTIONLINT_VERSION: \"?([0-9.]+)\"?$", CI.read_text(), re.MULTILINE)
-    if len(m) != 1:
-        sys.exit(f"expected one ACTIONLINT_VERSION in {CI}")
-    out["ACTIONLINT_VERSION"] = m[0]
+    ci_text = CI.read_text()
+    for arg in sorted(CI_ARGS):
+        m = re.findall(rf'^\s+{arg}: "?([0-9.]+)"?$', ci_text, re.MULTILINE)
+        if len(m) != 1:
+            sys.exit(f"expected one {arg} in {CI}")
+        out[arg] = m[0]
     for arg, v in out.items():  # trust boundary: these go into URLs
         if not VERSION.fullmatch(v):
             sys.exit(f"unexpected version {v!r} for {arg}")

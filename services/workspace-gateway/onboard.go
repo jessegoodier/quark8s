@@ -713,7 +713,7 @@ func (g *gateway) create(w http.ResponseWriter, r *http.Request, email string) {
 		}
 	}
 	slog.Info("provisioning", "email", email, "user", ws.User, "persona", ws.Persona, "retry", !isNew)
-	go g.provision(email, ws)
+	go g.provision(email, ws) //nolint:gosec // async provisioning intentionally outlives the HTTP redirect
 	http.Redirect(w, r, dashboardPath, http.StatusSeeOther)
 }
 
@@ -774,7 +774,7 @@ func (g *gateway) pairBrowser(w http.ResponseWriter, r *http.Request, email stri
 	clearExtraCookie(w) // the main workspace is what "/" must reach
 	g.logOpen(r.Context(), ws, email, "pair", "")
 	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, dest, http.StatusSeeOther)
+	http.Redirect(w, r, dest, http.StatusSeeOther) //nolint:gosec // dest is "/" or "/pair#token=..." from openDestination, never user input
 }
 
 // pairDesktop is POST /quark8s/pair-desktop (admins, APP_WORKSPACE_HOST set). Quark has no pairing tokens yet
@@ -804,7 +804,7 @@ func (g *gateway) logOpen(ctx context.Context, ws *workspace, email, action, det
 	e := requestLog{User: ws.User, Email: email, Action: action, Result: "ok", Ref: ws.Ref, Detail: detail}
 	e.WorkerPod, e.Node = g.prov.Assignment(ctx, ws.Ref)
 	g.log(e)
-	go func() {
+	go func() { //nolint:gosec // best-effort host-label push intentionally outlives the HTTP request
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		g.pushHostLabel(ctx, ws, e.Node)

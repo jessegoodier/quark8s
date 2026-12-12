@@ -57,7 +57,7 @@ func loadAppSecret(ctx context.Context, sm *secretsmanager.Client, id, file stri
 	var body []byte
 	if file != "" {
 		var err error
-		body, err = os.ReadFile(file)
+		body, err = os.ReadFile(file) //nolint:gosec // file is operator-configured GITHUB_APP_SECRET_FILE
 		if err != nil {
 			return appSecret{}, err
 		}
@@ -82,7 +82,7 @@ func loadAppSecret(ctx context.Context, sm *secretsmanager.Client, id, file stri
 // Files are re-read per handshake: kubelet rotates them in place.
 func serverTLS(certFile, clientCAFile, callerID string) (*tls.Config, error) {
 	loadPool := func() (*x509.CertPool, error) {
-		pem, err := os.ReadFile(clientCAFile)
+		pem, err := os.ReadFile(clientCAFile) //nolint:gosec // clientCAFile is mounted podidentity trust bundle path
 		if err != nil {
 			return nil, err
 		}
@@ -93,7 +93,7 @@ func serverTLS(certFile, clientCAFile, callerID string) (*tls.Config, error) {
 		return p, nil
 	}
 	loadCert := func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
-		b, err := os.ReadFile(certFile)
+		b, err := os.ReadFile(certFile) //nolint:gosec // certFile is mounted servicedns cert bundle path
 		if err != nil {
 			return nil, err
 		}
@@ -161,7 +161,7 @@ func main() {
 	tok := newTokens(st, gh, hex.EncodeToString(owner))
 	srv := grpc.NewServer(grpc.Creds(credentials.NewTLS(tlsCfg)))
 	credprovider.RegisterCredentialProviderServer(srv, &server{tokens: tok, keys: st})
-	lis, err := net.Listen("tcp", env("LISTEN_ADDR", ":50051"))
+	lis, err := (&net.ListenConfig{}).Listen(ctx, "tcp", env("LISTEN_ADDR", ":50051"))
 	if err != nil {
 		slog.Error("listen", "err", err)
 		os.Exit(1)

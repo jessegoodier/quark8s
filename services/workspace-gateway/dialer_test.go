@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -200,7 +201,8 @@ func TestDialActorNoRetryOnForbidden(t *testing.T) {
 	fr := startFakeRouter(t, echo)
 	fr.failFirst = []int{403}
 	_, err := fr.dialer.dialActor(context.Background(), "u-jesse", "workspace", 8080)
-	if se, ok := err.(*statusError); !ok || se.code != 403 {
+	var se *statusError
+	if !errors.As(err, &se) || se.code != 403 {
 		t.Fatalf("err = %v", err)
 	}
 	if n := fr.connects.Load(); n != 1 {

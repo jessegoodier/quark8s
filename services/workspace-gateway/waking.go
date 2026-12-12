@@ -79,7 +79,7 @@ func (g *gateway) awake(ctx context.Context, ref actorRef) (bool, wake) {
 		// None yet, or the last one failed a while ago: start one. Its error stays on the page until it ends.
 		if w, ok := g.wakes[ref]; !ok || (!w.ended.IsZero() && now.Sub(w.ended) >= wakeBackoff) {
 			g.wakes[ref] = wake{started: now, err: w.err}
-			go g.resume(ref)
+			go g.resume(ref) //nolint:gosec // async workspace wake intentionally outlives the polling HTTP request
 		}
 	}
 	// SUSPENDED, or in between (RESUMING, SUSPENDING): wait for it.

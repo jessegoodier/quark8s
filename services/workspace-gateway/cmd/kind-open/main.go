@@ -106,7 +106,7 @@ func forwardedPort(line string) int {
 }
 
 func (b *bridge) forward(ctx context.Context, cluster string) error {
-	cmd := exec.CommandContext(ctx, "kubectl", "--context", cluster, "-n", "oauth2-proxy", "port-forward", "--address=127.0.0.1", "svc/dev-sso", ":8080")
+	cmd := exec.CommandContext(ctx, "kubectl", "--context", cluster, "-n", "oauth2-proxy", "port-forward", "--address=127.0.0.1", "svc/dev-sso", ":8080") //nolint:gosec // local kind helper invoking kubectl with CLI --context flag
 	cmd.Stderr = os.Stderr
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -147,7 +147,7 @@ func main() {
 	server := &http.Server{Handler: b, ReadHeaderTimeout: 15 * time.Second}
 	var listeners []net.Listener
 	for _, host := range hosts {
-		l, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(*port)))
+		l, err := (&net.ListenConfig{}).Listen(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(*port)))
 		if err != nil {
 			if host == "::1" && (errors.Is(err, syscall.EAFNOSUPPORT) || errors.Is(err, syscall.EADDRNOTAVAIL)) {
 				continue
@@ -172,5 +172,5 @@ func main() {
 		case <-time.After(2 * time.Second):
 		}
 	}
-	server.Close()
+	_ = server.Close()
 }

@@ -198,7 +198,7 @@ func (m *memRegistry) BeginUpdate(_ context.Context, user, name, detail string, 
 			}
 		}
 	}
-	if ws == nil || !(ws.Status == statusReady || (ws.Status == statusUpdating && ws.Updated.Before(staleBefore))) {
+	if ws == nil || (ws.Status != statusReady && (ws.Status != statusUpdating || !ws.Updated.Before(staleBefore))) {
 		return false, nil
 	}
 	ws.Status, ws.Detail, ws.Updated = statusUpdating, detail, time.Now()

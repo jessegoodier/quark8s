@@ -193,7 +193,7 @@ func (g *sshGateway) handle(c net.Conn, cfg *ssh.ServerConfig) {
 		_ = c.Close()
 		return
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	_ = c.SetDeadline(time.Time{})
 	user, fp := conn.Permissions.Extensions[userExt], conn.Permissions.Extensions[keyExt]
 	log := slog.With("user", user, "key", fp, "remote", c.RemoteAddr().String())
@@ -300,7 +300,7 @@ func (g *sshGateway) forward(ctx context.Context, nc ssh.NewChannel, user, fp st
 	if err != nil {
 		return
 	}
-	defer ch.Close()
+	defer func() { _ = ch.Close() }()
 	go ssh.DiscardRequests(reqs)
 	log.Info("ssh forward opened", "actor", ref.atespace+"/"+ref.name)
 	done := make(chan struct{}, 2)
@@ -438,7 +438,7 @@ func sshMain() error {
 		admins: parseAdminGroups(env("ADMIN_GROUPS", defaultAdminGroups)), staleAfter: staleAfter, now: time.Now,
 		dial: dialWorkspaceSSH(d, pairPort), hostKey: hostKey,
 		handshakes: make(chan struct{}, sshMaxHandshakes), conns: map[string]int{}}
-	ln, err := net.Listen("tcp", env("SSH_LISTEN_ADDR", ":2222"))
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", env("SSH_LISTEN_ADDR", ":2222"))
 	if err != nil {
 		return err
 	}

@@ -12,6 +12,7 @@ e89128ab7eee13d3d641b40098146ad7d4171f70bbb11a358838dc019a9dede3  https://github
 409044617b6f06517c1035e55ca38c8c856ff8b650e41bc2aa1ef82d5903a23e  https://github.com/casey/just/releases/download/1.59.0/just-1.59.0-x86_64-unknown-linux-musl.tar.gz
 1bbab1a7006c882dcfb729ea48dd592958b0a681b38da26692018f941955266d  https://github.com/cli/cli/releases/download/v2.106.1/gh_2.106.1_linux_amd64.tar.gz
 b661012cb007e5bb27ddc95946c1a4280d266f93af0c99cae7623b7480b72024  https://github.com/cli/cli/releases/download/v2.106.1/gh_2.106.1_linux_arm64.tar.gz
+9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758  https://github.com/golangci/golangci-lint/releases/download/v2.16.0/golangci-lint-2.16.0-linux-amd64.tar.gz
 b9feb492d97f0005cb26c6f3be4a7f217cd14937be6d3eae1214254e1cf2a8b6  https://github.com/jdx/mise/releases/download/v2026.12.6/mise-v2026.12.6-linux-arm64.tar.gz
 073b574ef96a105ce36b0a7cfd714f5f2030b4da6639a5189e08cf95d32377a8  https://github.com/jdx/mise/releases/download/v2026.12.6/mise-v2026.12.6-linux-x64.tar.gz
 09a25baa0e136b8633949e03117fc82cb9e50d10910f988ef17a1305539ebce4  https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_linux_amd64.tar.gz
@@ -19,6 +20,7 @@ b9feb492d97f0005cb26c6f3be4a7f217cd14937be6d3eae1214254e1cf2a8b6  https://github
 e7dc5bb8d5fd0059fbca314810fd12e5e42b65f4222514059e6cd1b8c4670015  https://github.com/pingdotgg/t3code/releases/download/v0.1.15/t3-0.1.15-linux-arm64.tar.gz
 ea80913cdfb6c823614cac110dc86b32dc7a9fb3369cedacea029ef08414e7a4  https://github.com/pingdotgg/t3code/releases/download/v0.1.15/t3-0.1.15-linux-x64.tar.gz
 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883  https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz
 9e5b85bcf94d014fa1790a3215f9d72974ad5832fa9f9b9459fa01d415fd30af  https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-arm64.tar.xz
 8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6  https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-x64.tar.xz
 3cdb295c8aa0565ff782e8e3e482a83caba67110857ac3b74aad4312407898a6  https://registry.npmjs.org/shell-quote/-/shell-quote-1.12.0.tgz

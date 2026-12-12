@@ -390,6 +390,7 @@ func updatingPage(w http.ResponseWriter, ws *workspace) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Retry-After", "5")
 	w.WriteHeader(http.StatusServiceUnavailable)
+	//nolint:gosec // step is html.EscapeString'd; pageHead, pageBar, pageEnd and duration are server-controlled
 	fmt.Fprintf(w, `%s<title>Updating · quark8s</title><meta http-equiv="refresh" content="5">%s
 <div style="max-width:640px;margin:0 auto"><h1>Your workspace is being updated</h1>
 <div class="box"><p class="row"><span class="pill creating">%s</span> <span class="muted">started %s ago</span></p>

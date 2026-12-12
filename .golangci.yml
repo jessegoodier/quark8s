@@ -1,0 +1,35 @@
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - bodyclose # unclosed HTTP response bodies leak connections
+    - copyloopvar # redundant loop-variable copies
+    - errorlint # errors.Is/As and %w instead of == and type asserts
+    - gosec # security static analysis
+    - noctx # HTTP requests must carry a context
+    - nolintlint # every //nolint must name a specific linter and explain why
+  settings:
+    errcheck:
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+        - (io.Closer).Close
+        - (net.Conn).Close
+        - (net.Listener).Close
+        - (*net/http.Server).Close
+    gosec:
+      config:
+        global:
+          nosec: true # ignore #nosec so only audited //nolint:gosec with explanation suppresses
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters:
+          - gosec
+          - noctx
+          - bodyclose

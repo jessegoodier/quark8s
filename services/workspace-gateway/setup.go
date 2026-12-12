@@ -147,6 +147,6 @@ func (g *gateway) switchOrchestrator(w http.ResponseWriter, r *http.Request, ema
 	}
 	target := *ws
 	target.Orchestrator = ui
-	go g.runUpdate(owner, &target, c.Persona, c.UIName()+" -> "+next.UIName(), true)
+	go g.runUpdate(owner, &target, c.Persona, c.UIName()+" -> "+next.UIName(), true) //nolint:gosec // async orchestrator switch intentionally outlives the HTTP redirect
 	http.Redirect(w, r, dashboardPath, http.StatusSeeOther)
 }

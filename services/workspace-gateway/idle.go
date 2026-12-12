@@ -541,7 +541,7 @@ func (d *ddbIdleStore) Workspaces(ctx context.Context) ([]idleWorkspace, error) 
 			pk := str(it, "pk")
 			ref := actorRef{str(it, "ws_atespace"), str(it, "ws_actor")}
 			extra := strings.HasPrefix(pk, "WS#")
-			if !(strings.HasPrefix(pk, "USER#") || extra) || str(it, "email") == "" || !dnsLabel.MatchString(ref.atespace) || !dnsLabel.MatchString(ref.name) {
+			if (!strings.HasPrefix(pk, "USER#") && !extra) || str(it, "email") == "" || !dnsLabel.MatchString(ref.atespace) || !dnsLabel.MatchString(ref.name) {
 				continue
 			}
 			w := idleWorkspace{Key: pk, User: strings.TrimPrefix(pk, "USER#"), Email: str(it, "email"), Ref: ref,

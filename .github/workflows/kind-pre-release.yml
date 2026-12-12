@@ -80,6 +80,25 @@ jobs:
           curl -fsS --max-time 15 -b "$tmp/cookies" "$origin/" -o "$tmp/quark"
           grep -Fq 'name="quark-hosted"' "$tmp/quark"
 
+          # Negative security checks (this user only has quark8s_users, not quark8s_admins).
+          for admin_path in /quark8s/admin /quark8s/settings/advanced; do
+            code=$(curl -sS --max-time 15 -b "$tmp/cookies" -o /dev/null -w '%{http_code}' "$origin$admin_path")
+            if [ "$code" != "403" ]; then
+              echo "::error::Non-admin GET $admin_path returned HTTP $code, expected 403"
+              exit 1
+            fi
+          done
+          code=$(curl -sS --max-time 15 -b "$tmp/cookies" -H "Origin: https://evil.example" -d 'orchestrator=quark' -o /dev/null -w '%{http_code}' "$origin/quark8s/create")
+          if [ "$code" != "403" ]; then
+            echo "::error::Cross-origin POST /quark8s/create returned HTTP $code, expected 403"
+            exit 1
+          fi
+          pss=$(kubectl --context kind-quark8s get ns agent-system -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}')
+          if [ "$pss" != "restricted" ]; then
+            echo "::error::agent-system pod-security enforce label is '$pss', expected 'restricted'"
+            exit 1
+          fi
+
       - name: Show cluster status on failure
         if: failure()
         env:

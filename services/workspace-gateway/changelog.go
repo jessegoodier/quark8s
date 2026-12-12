@@ -70,7 +70,7 @@ func loadChangelog(dir string) (*changelog, error) {
 }
 
 func readYAML(path string, v any) error {
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) //nolint:gosec // path is a fixed manifest file inside the mounted configmap dir
 	if os.IsNotExist(err) {
 		return nil
 	}

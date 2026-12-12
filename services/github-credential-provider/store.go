@@ -26,7 +26,7 @@ import (
 //	kiro_ct            B  KMS ciphertext of the user's Kiro API key, context {purpose: kiro-api-key, user}
 //	openrouter_ct      B  KMS ciphertext of the user's OpenRouter API key, context {purpose: openrouter-api-key, user}
 //	                      (all written by services/workspace-gateway/apikeys.go; same KMS key; decrypt only here)
-const tokenPurpose = "github-user-token"
+const tokenPurpose = "github-user-token" //nolint:gosec // KMS encryption-context label, not a credential
 
 // apiKeyKind names an API key's attribute and the KMS encryption-context purpose that seals it. The purpose keeps the
 // kinds apart: a ciphertext copied from one attribute to another does not decrypt. Same as workspace-gateway's.
@@ -70,7 +70,7 @@ func encContext(user string) map[string]string {
 }
 
 func (s *sealer) seal(ctx context.Context, user, access, refresh string) ([]byte, error) {
-	pt, _ := json.Marshal(sealedPair{access, refresh})
+	pt, _ := json.Marshal(sealedPair{access, refresh}) //nolint:gosec // marshaling token pair specifically to encrypt with KMS
 	out, err := s.kms.Encrypt(ctx, &kms.EncryptInput{KeyId: &s.keyID, Plaintext: pt, EncryptionContext: encContext(user)})
 	if err != nil {
 		return nil, err

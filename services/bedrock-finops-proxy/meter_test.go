@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"math"
 	"strings"
@@ -101,7 +102,7 @@ func meterFrames(t *testing.T, frames ...[]byte) *streamMeter {
 	r := bytes.NewReader(bytes.Join(frames, nil))
 	for {
 		msg, err := eventstream.NewDecoder().Decode(r, nil)
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			return m
 		}
 		if err != nil {
@@ -181,7 +182,7 @@ func TestConverseMeterUsesMetadata(t *testing.T) {
 		cframe(t, "messageStop", cvStop), cframe(t, "metadata", cvMetadata)}, nil))
 	for {
 		msg, err := eventstream.NewDecoder().Decode(r, nil)
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
