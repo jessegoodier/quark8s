@@ -21,10 +21,19 @@ kind-up email="" groups="":
     echo "kind may be slow to start and load items, please be patient"
 
 # kind-up plus the optional add-ons: Prometheus and Grafana usage dashboards for /quark8s/admin/resources and
-# `just kind-grafana` (kind-monitoring, needs helm). GitHub turns on by itself in kind-up once `just kind-github-app`
+# `just kind-grafana` (kind-monitoring, needs helm), then starts `kind-open` in the foreground until Ctrl-C (skipped
+# if something is already listening on QUARK8S_PORT). GitHub turns on by itself in kind-up once `just kind-github-app`
 # has run. Safe to re-run. Example: just kind-up-all jane@example.com
-[doc("kind-up plus every optional add-on (Prometheus and Grafana usage dashboards).")]
+[doc("kind-up plus Prometheus/Grafana usage dashboards, then serve quark8s (kind-open) until Ctrl-C.")]
 kind-up-all email="" groups="": (kind-up email groups) kind-monitoring
+    #!/usr/bin/env bash
+    set -euo pipefail
+    port="${QUARK8S_PORT:-8080}"
+    if (echo >/dev/tcp/127.0.0.1/"$port") 2>/dev/null; then
+        echo "port $port is already listening (existing kind-open?); skipping kind-open"
+    else
+        exec just kind-open
+    fi
 
 # Substrate only (no quark8s, no AWS).
 kind-up-substrate:
