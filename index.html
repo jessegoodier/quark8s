@@ -6,9 +6,11 @@
 <title>quark8s • Coding agents on Kubernetes</title>
 <meta name="description" content="Give every developer a persistent sandbox. Explore how suspending idle coding workspaces can reduce Kubernetes compute costs.">
 <link rel="icon" href="favicon.svg">
+<meta name="color-scheme" content="dark">
 <style>
+:root {color-scheme:dark;--bg:#0d1117;--panel:#161b22;--inset:#010409;--line:#30363d;--fg:#e6edf3;--muted:#a5afbd;--accent:#4493f8;--green:#3fb950}
 * {box-sizing:border-box}
-body {margin:0;background:#f7f8f4;color:#101d35;font:17px/1.55 system-ui,sans-serif}
+body {margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 header,main,footer {width:min(1140px,90%);margin:auto}
 header,nav,footer,.row,.brand {display:flex;align-items:center;justify-content:space-between;gap:20px}
 header,footer {padding:23px 0;font-size:15px;font-weight:600}
@@ -16,62 +18,64 @@ header,footer {padding:23px 0;font-size:15px;font-weight:600}
 a {color:inherit;text-underline-offset:5px}
 nav a,.brand,.button {text-decoration:none}
 a:hover {text-decoration:underline}
-section {border-top:1px solid #cad1db;padding:76px 0}
+section {border-top:1px solid var(--line);padding:76px 0}
 .hero,.details {display:grid;grid-template-columns:1.13fr 1fr;gap:7%;align-items:center}
 h1,h2,h3,p {margin:0}
 h1,h2 {line-height:1.04;letter-spacing:-.06em;text-wrap:balance}
 h1 {font-size:clamp(48px,5.6vw,80px);margin:24px 0}
 h2 {font-size:clamp(37px,4vw,56px);margin:16px 0}
 h3 {letter-spacing:-.03em;font-size:23px}
-em,.tag {color:#214ee5;font-style:normal}
+em,.tag {color:var(--accent);font-style:normal}
 .tag {font:600 12px/1.5 monospace;text-transform:uppercase;letter-spacing:.1em}
-p {color:#495971;margin:12px 0 20px}
-.hero p {font-size:19px;max-width:48ch}
-.button {display:inline-block;padding:13px 20px;border-radius:8px;background:#214ee5;color:white;margin:10px 18px 10px 0;font-weight:600}
-aside {background:#101d35;color:white;border-radius:20px;padding:clamp(20px,3vw,36px);box-shadow:0 15px 35px #112b541c}
-aside .tag,output {color:#80f5cb}
-output {font:bold 22px monospace}
-#grid {display:grid;grid-template-columns:repeat(20,1fr);gap:5px;margin:28px 0 12px}
-i {aspect-ratio:1;border-radius:3px;background:#344661}
-i.on {background:#80f5cb;box-shadow:0 0 9px #80f5cb40}
-small {font-size:14px;color:#bed0e8}
-input {width:100%;margin:22px 0 6px;accent-color:#80f5cb;cursor:pointer}
-.result {border-top:1px solid #344661;margin-top:24px;padding-top:20px;display:flex;align-items:center;gap:18px;line-height:1.25}
-strong {font-size:clamp(42px,5vw,68px);letter-spacing:-.06em}
+p {color:var(--muted);margin:12px 0 20px}
+.hero > div > p {font-size:19px;max-width:48ch}
+.button {display:inline-block;padding:13px 20px;border-radius:6px;background:#238636;color:white;margin:10px 18px 10px 0;font-weight:600}
+.button:hover {background:#2ea043;text-decoration:none}
+aside {background:var(--bg);border:1px solid var(--line);border-radius:9px;overflow:hidden}
+.row {padding:16px 20px;background:var(--panel);border-bottom:1px solid var(--line);font-weight:600}
+small,code {font:13px ui-monospace,monospace;color:var(--muted)}
+ol {list-style:none;margin:0;padding:24px}
+li {position:relative;padding:0 0 24px 30px}
+li:last-child {padding-bottom:0}
+li:not(:last-child)::before {content:"";position:absolute;left:6px;top:14px;bottom:-10px;border-left:1px solid var(--line)}
+li::after {content:"";position:absolute;left:0;top:6px;width:11px;height:11px;border-radius:50%;background:var(--green);border:1px solid #ffffff30;box-shadow:0 0 0 4px var(--panel)}
+li:nth-child(2)::after {background:#8d96a0}
+li p {font-size:15px;margin:4px 0 0}
+code {display:block;background:var(--inset);padding:14px 20px;border-top:1px solid var(--line);color:var(--green)}
 .cards {display:grid;grid-template-columns:repeat(3,1fr);gap:4%;margin-top:38px}
-article {border-top:2px solid #214ee5;padding-top:20px}
+article {border-top:2px solid var(--accent);padding-top:20px}
 .details {align-items:start}
-footer {border-top:1px solid #cad1db}
+footer {border-top:1px solid var(--line)}
 @media(max-width:850px){
 .hero,.details,.cards {grid-template-columns:1fr;gap:26px}
 section {padding:44px 0}
 nav a:not(:last-child) {display:none}
-#grid {gap:3px}
+
 }
 </style>
 </head>
 <body>
 <header>
 <a class="brand" href="./"><img src="favicon.svg" width="35" height="35" alt="">quark8s</a>
-<nav><a href="#workspaces">Workspaces</a><a href="#security">Security</a><a href="#cost">Cost model</a><a href="https://github.com/jessegoodier/quark8s">GitHub ↗</a></nav>
+<nav><a href="#workspaces">Workspaces</a><a href="#security">Security</a><a href="#cost">Idle savings</a><a href="https://github.com/jessegoodier/quark8s">GitHub ↗</a></nav>
 </header>
 <main>
 <section class="hero">
 <div>
 <span class="tag">Coding agents on Kubernetes</span>
-<h1>Keep the workspace.<br><em>Free the compute.</em></h1>
-<p>Give every developer a persistent sandbox in the browser. quark8s suspends idle workspaces so other agents can use the cluster while your files stay in place.</p>
+<h1>Always within reach.<br><em>Back in seconds.</em></h1>
+<p>Give every developer a persistent workspace without paying for dedicated compute around the clock. quark8s suspends idle sandboxes and wakes them when you return.</p>
 <a class="button" href="https://github.com/jessegoodier/quark8s#local-kind-cluster">Try it locally →</a>
-<a href="#cost">Check the math</a>
+<a href="#cost">How idle savings work</a>
 </div>
-<aside aria-label="Compute capacity calculator">
-<div class="row"><label class="tag" for="ratio">Oversubscription</label><output for="ratio" id="multiple">20:1</output></div>
-<div id="grid" aria-hidden="true"></div>
-<div class="row"><small id="slots">5 active slots</small><small>100 workspaces</small></div>
-<input type="range" min="1" max="20" value="20" id="ratio">
-<div class="row"><small>1:1 dedicated</small><small>20:1 shared</small></div>
-<div class="result" aria-live="polite"><strong id="saving">95%</strong> <span>potential savings on workspace compute</span></div>
-<small>Illustrative estimate at equal cost per slot.</small>
+<aside aria-label="Example workspace lifecycle">
+<div class="row"><span>Workspace activity</span><small>example</small></div>
+<ol>
+<li><b>Agent running</b><p>Your agent keeps working even after you close the browser.</p></li>
+<li><b>Idle · suspended</b><p>Once work stops and the idle timeout passes, the sandbox releases compute. Your files stay saved.</p></li>
+<li><b>Workspace reopened</b><p>Open the same URL to resume. With capacity available, you can be back in seconds.</p></li>
+</ol>
+<code>✓ /home/dev &nbsp; preserved across sessions</code>
 </aside>
 </section>
 <section id="workspaces">
@@ -95,30 +99,17 @@ nav a:not(:last-child) {display:none}
 </div>
 </section>
 <section class="details" id="cost">
-<div><span class="tag">The 20:1 scenario</span><h2>100 workspaces.<br>5 active at once.</h2><a href="#ratio">Adjust the ratio ↑</a></div>
+<div><span class="tag">Idle savings</span><h2>Stop reserving compute for empty desks.</h2></div>
 <div>
-<h3>What could you save?</h3>
-<p>Suppose one always-on workspace costs $40 a month in compute. Reserving 100 equal slots costs $4,000. At 20:1, five slots cost $200, saving $3,800 a month if you can remove the unused capacity.</p>
-<h3>What happens at peak demand?</h3>
-<p>A sixth simultaneous workspace needs more capacity or has to wait. Measure peak concurrency, including scheduled jobs, and leave room for bursts before choosing a ratio.</p>
-<p>The calculator divides 100 by the ratio and rounds up to whole slots. This is a planning example, not a benchmark. Node sizes and scaling affect actual savings. Storage, cluster overhead, networking and model usage are excluded.</p>
+<h3>Share capacity across the team</h3>
+<p>When one developer’s workspace suspends, another agent can use the freed CPU and memory. You can run more work on existing nodes or reduce the number of nodes you pay for.</p>
+<h3>When does the bill go down?</h3>
+<p>Compute costs fall when you can remove unused nodes or avoid adding new ones. Storage, cluster overhead and model usage still count toward your bill.</p>
+<h3>How fast is the return?</h3>
+<p>Resume time depends on available workers and the state being restored. If the cluster needs to start a new node, expect a longer wait.</p>
 </div>
 </section>
 </main>
 <footer>quark8s<a href="https://github.com/jessegoodier/quark8s#readme">Read the setup guide ↗</a></footer>
-<script>
-const slider = document.querySelector('#ratio');
-const grid = document.querySelector('#grid');
-for (let i = 0; i < 100; i++) grid.append(document.createElement('i'));
-function calculate() {
-  const count = Math.ceil(100 / slider.value);
-  document.querySelector('#multiple').value = slider.value + ':1';
-  document.querySelector('#slots').textContent = count + ' active slots';
-  document.querySelector('#saving').textContent = (100 - count) + '%';
-  Array.from(grid.children).forEach((cell, i) => cell.classList.toggle('on', i < count));
-}
-slider.addEventListener('input', calculate);
-calculate();
-</script>
 </body>
 </html>
