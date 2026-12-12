@@ -280,6 +280,9 @@ type fakeProv struct {
 	labels    []string // "atespace label github"
 	authKeys  [][]string
 	authRefs  []actorRef // AuthorizedKeys targets, in order
+	t3Token   string
+	t3Err     error
+	t3Refs    []actorRef // T3Pair targets, in order
 	deleted   []actorRef
 	deleteErr error
 }
@@ -327,6 +330,18 @@ func (f *fakeProv) AuthorizedKeys(_ context.Context, ref actorRef, keys []string
 	cp := append([]string(nil), keys...)
 	f.authKeys, f.authRefs = append(f.authKeys, cp), append(f.authRefs, ref)
 	return nil
+}
+func (f *fakeProv) T3Pair(_ context.Context, ref actorRef) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.t3Refs = append(f.t3Refs, ref)
+	if f.t3Err != nil {
+		return "", f.t3Err
+	}
+	if f.t3Token != "" {
+		return f.t3Token, nil
+	}
+	return "TESTPAIRTOKEN", nil
 }
 func (f *fakeProv) Assignment(context.Context, actorRef) (string, string) {
 	return "ate-workspaces/workspace-abc", "ip-10-42-0-1.ec2.internal"
@@ -800,10 +815,10 @@ func TestSREPersonaIsExtraOnly(t *testing.T) {
 // Bedrock is the persona's egress rules: only bedrock-users gets the bedrock-proxy rule; the real manifests all load.
 func TestProvisionBedrockByPersona(t *testing.T) {
 	ps, err := loadPersonas("../../k8s/workspaces", "base")
-	if err != nil || !reflect.DeepEqual(ps.primaryNames(), []string{"base", "bedrock-users", "engineering"}) {
+	if err != nil || !reflect.DeepEqual(ps.primaryNames(), []string{"base", "bedrock-users", "engineering", "t3"}) {
 		t.Fatalf("personas %v %v", ps, err)
 	}
-	for persona, want := range map[string]bool{"base": false, "bedrock-users": true, "engineering": false} {
+	for persona, want := range map[string]bool{"base": false, "bedrock-users": true, "engineering": false, "t3": false} {
 		fc := &fakeControl{state: ateapi.ActorState_ACTOR_STATE_SUSPENDED}
 		p := &ateProvisioner{templateDir: "../../k8s/workspaces", egressFile: "../../k8s/workspaces/egress-policy.yaml",
 			pollEvery: time.Millisecond, control: func() (ateapi.ControlClient, func(), error) { return fc, func() {}, nil }}

@@ -1,23 +1,44 @@
-// workspace-web serves the two browser applications on the workspace's existing HTTP port.
+// workspace-web serves the browser applications on the workspace's HTTP port.
+// WORKSPACE_UI selects the primary UI on "/": "quark" (default, :8082) or "t3" (:8083).
+// VSCodium Web is always served on /code/* (:8787).
 package main
 
 import (
+	"fmt"
 	"log"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 )
 
 func main() {
+	port, err := primaryPort(os.Getenv("WORKSPACE_UI"))
+	if err != nil {
+		log.Fatal(err)
+	}
 	server := &http.Server{
 		Addr:              ":8080",
-		Handler:           workspaceWeb(loopbackProxy("8082"), loopbackProxy("8787")),
+		Handler:           workspaceWeb(loopbackProxy(port), loopbackProxy("8787")),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 	log.Fatal(server.ListenAndServe())
+}
+
+// primaryPort maps WORKSPACE_UI to the loopback port that owns "/".
+// Fails closed on unknown values so a misconfigured template does not silently serve the wrong UI.
+func primaryPort(ui string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(ui)) {
+	case "", "quark":
+		return "8082", nil
+	case "t3":
+		return "8083", nil
+	default:
+		return "", fmt.Errorf("unsupported WORKSPACE_UI %q (want quark or t3)", ui)
+	}
 }
 
 func loopbackProxy(port string) *httputil.ReverseProxy {

@@ -83,9 +83,9 @@ jobs:
         with:
           path: ~/.cache/pre-commit
           key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
-      # Terraform hooks need the terraform binary; the terraform job covers them.
+      # Terraform and Go hooks need their binaries; the terraform and go jobs cover them.
       - name: Run pre-commit on all files
-        run: SKIP=terraform_fmt,terraform_validate uvx pre-commit run --all-files --show-diff-on-failure
+        run: SKIP=terraform_fmt,terraform_validate,gofmt uvx pre-commit run --all-files --show-diff-on-failure
       - name: Scan Git history for secrets
         run: uvx pre-commit run gitleaks-history --hook-stage manual --all-files
 

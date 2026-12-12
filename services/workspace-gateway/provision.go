@@ -46,6 +46,8 @@ type provisioner interface {
 	HostLabel(ctx context.Context, ref actorRef, label, github string) error
 	// AuthorizedKeys atomically replaces ~/.ssh/authorized_keys in the workspace via workspace-pairing.
 	AuthorizedKeys(ctx context.Context, ref actorRef, keys []string) error
+	// T3Pair issues a short-lived one-time T3 Code browser pairing token via workspace-pairing.
+	T3Pair(ctx context.Context, ref actorRef) (string, error)
 	Assignment(ctx context.Context, ref actorRef) (pod, node string)
 	// Delete removes the actor and its egress policy (an extra workspace, extra.go); gone already is fine.
 	Delete(ctx context.Context, ref actorRef) error
@@ -559,6 +561,47 @@ func (p *ateProvisioner) AuthorizedKeys(ctx context.Context, ref actorRef, keys 
 	}
 	body, _ := json.Marshal(map[string][]string{"keys": keys})
 	return p.post(ctx, ref, "/authorized-keys", body)
+}
+
+func (p *ateProvisioner) T3Pair(ctx context.Context, ref actorRef) (string, error) {
+	var err error
+	for i := 0; i < 3; i++ {
+		var cred string
+		if cred, err = p.t3PairOnce(ctx, ref); err == nil {
+			return cred, nil
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+	}
+	return "", err
+}
+
+func (p *ateProvisioner) t3PairOnce(ctx context.Context, ref actorRef) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+upstreamHost(ref.atespace, ref.name, p.pairPort)+"/t3-pair", nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := p.pair.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("workspace endpoint /t3-pair: HTTP %d", resp.StatusCode)
+	}
+	var out struct {
+		Credential string `json:"credential"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<10)).Decode(&out); err != nil {
+		return "", err
+	}
+	if out.Credential == "" {
+		return "", fmt.Errorf("workspace endpoint /t3-pair: empty credential")
+	}
+	return out.Credential, nil
 }
 
 // post sends body to path on the workspace endpoint, expecting 204, with cold-boot retries.

@@ -41,6 +41,30 @@ func TestEditorOriginPolicy(t *testing.T) {
 	}
 }
 
+func TestPrimaryPortPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		ui      string
+		want    string
+		wantErr bool
+	}{
+		{ui: "", want: "8082"},
+		{ui: "quark", want: "8082"},
+		{ui: "QUARK", want: "8082"},
+		{ui: "t3", want: "8083"},
+		{ui: " T3 ", want: "8083"},
+		{ui: "other", wantErr: true},
+	} {
+		got, err := primaryPort(tc.ui)
+		if (err != nil) != tc.wantErr {
+			t.Errorf("primaryPort(%q) err=%v, wantErr=%t", tc.ui, err, tc.wantErr)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("primaryPort(%q) = %q, want %q", tc.ui, got, tc.want)
+		}
+	}
+}
+
 func TestWorkspaceRoutes(t *testing.T) {
 	quark := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	editor := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })

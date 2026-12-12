@@ -667,15 +667,34 @@ func (g *gateway) provision(email string, ws *workspace) {
 
 // pairBrowser is POST /quark8s/pair: it points this browser at the main workspace and opens it. quarkd has no pairing,
 // so there is no token to fetch; SSO at the edge already authenticated the browser.
+// openDestination returns where to send the browser when opening ws: "/" for Quark, or
+// "/pair#token=<credential>" for a T3 workspace (issuing a one-time pairing token from :8081).
+func (g *gateway) openDestination(ctx context.Context, ws *workspace) (string, error) {
+	if !g.personas.usesT3(ws.Persona) {
+		return "/", nil
+	}
+	token, err := g.prov.T3Pair(ctx, ws.Ref)
+	if err != nil {
+		return "", err
+	}
+	return "/pair#token=" + url.QueryEscape(token), nil
+}
+
 func (g *gateway) pairBrowser(w http.ResponseWriter, r *http.Request, email string) {
 	ws, ok := g.readyForOpen(w, r, email)
 	if !ok {
 		return
 	}
+	dest, err := g.openDestination(r.Context(), ws)
+	if err != nil {
+		slog.Warn("t3 pair", "user", ws.User, "err", err)
+		g.render(w, email, ws, "Could not sign your browser into T3. Try again.")
+		return
+	}
 	clearExtraCookie(w) // the main workspace is what "/" must reach
 	g.logOpen(r.Context(), ws, email, "pair", "")
 	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, dest, http.StatusSeeOther)
 }
 
 // pairDesktop is POST /quark8s/pair-desktop (admins, APP_WORKSPACE_HOST set). Quark has no pairing tokens yet

@@ -81,3 +81,40 @@ func TestAdvancedPagePersonaRules(t *testing.T) {
 		t.Error("settings page shows the persona rules")
 	}
 }
+
+func TestT3PersonaDetectionAndPairing(t *testing.T) {
+	ps, err := loadPersonas("../../k8s/workspaces", defaultPersona)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ps.has("t3") || !ps.usesT3("t3") {
+		t.Fatalf("expected t3 persona with usesT3=true, got names=%v t3=%v", ps.names, ps.t3)
+	}
+	if ps.usesT3("base") || ps.usesT3("engineering") {
+		t.Fatalf("non-t3 persona reported usesT3=true: %v", ps.t3)
+	}
+
+	const email = "jane.doe@example.org"
+	reg := newMemRegistry(nil)
+	ws, _, err := reg.Claim(t.Context(), email, "t3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.SetStatus(t.Context(), ws.User, statusReady, ""); err != nil {
+		t.Fatal(err)
+	}
+	prov := &fakeProv{t3Token: "ABC123TOKEN"}
+	g := newGateway("X-Forwarded-Email", reg, prov, 8080, &routerDialer{})
+	g.personas = ps
+
+	rec := onboardReq(g, http.MethodPost, "/quark8s/pair", email, "https://t4.example")
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("pairBrowser status = %d, want 303", rec.Code)
+	}
+	if got := rec.Header().Get("Location"); got != "/pair#token=ABC123TOKEN" {
+		t.Fatalf("pairBrowser Location = %q, want /pair#token=ABC123TOKEN", got)
+	}
+	if len(prov.t3Refs) != 1 || prov.t3Refs[0] != (actorRef{atespace: "u-jane-doe", name: actorName}) {
+		t.Fatalf("T3Pair called with %v", prov.t3Refs)
+	}
+}

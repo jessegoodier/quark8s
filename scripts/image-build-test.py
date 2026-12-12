@@ -347,7 +347,7 @@ def test_telemetry_off(cid: str) -> None:
     want = {
         "telemetry": False,
         "connect": False,
-        "clients": ["local-browser"],
+        "clients": ["local-browser", "remote"],
         "previewTunnel": False,
         "worktreeLayoutCommands": False,
         "webhookTasks": False,

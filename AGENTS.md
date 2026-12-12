@@ -109,15 +109,18 @@ Every workflow runs on the self-hosted runners from github.com/jessegoodier/gh-h
 - **arm64 builds run under QEMU** on the same amd64 VM: correct but several times slower than native.
 - **Fork PRs need approval** (repo setting: all external contributors) before they run here.
 
-## Before pushing: run what CI runs
+## Before pushing or creating a PR: run what CI runs
 
-`.github/workflows/ci.yml` must stay green and under 5 minutes, with no AWS access. Locally:
+`.github/workflows/ci.yml` must stay green and under 5 minutes, with no AWS access. Before pushing or opening a PR:
 
-- `SKIP=terraform_fmt,terraform_validate uvx pre-commit run --all-files` (ruff, yaml, whitespace). Plain `ruff check .`
-  skips extensionless Python like `images/base/rootfs/usr/local/bin/workspace-pairing`; pre-commit finds it by shebang.
-- `gofmt -l`, `go vet ./...`, `go test -race -count=1 ./...` in each `services/<go module>`. A new Go service goes in
+- Run the pre-commit hooks: `SKIP=terraform_fmt,terraform_validate uvx pre-commit run --all-files` (ruff, gofmt, yaml,
+  whitespace, secret scan, and Python tests). Plain `ruff check .` skips extensionless Python like
+  `images/base/rootfs/usr/local/bin/workspace-pairing`; pre-commit finds it by shebang.
+- Run `go vet ./...` and `go test -race -count=1 ./...` in each `services/<go module>`. A new Go service goes in
   the `go` job's matrix; a new kustomization under `k8s/platform/` is picked up automatically.
-- `terraform fmt -check -recursive infra/terraform`.
+- Run `terraform fmt -check -recursive infra/terraform`.
+- Consider running `just kind-up` (and `just kind-migrate` if workspace images or templates changed) to test end to end
+  locally before opening the PR.
 
 Install the local hooks with `uvx pre-commit install`. Gitleaks scans staged changes at commit time.
 CI scans Git history. Run that scan locally with `uvx pre-commit run gitleaks-history --hook-stage manual --all-files`.

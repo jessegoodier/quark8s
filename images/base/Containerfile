@@ -344,7 +344,7 @@ RUN --mount=type=bind,source=scripts,target=/scripts \
 #   telemetry false          no product analytics and no T3 Connect relay traces (T3CODE_TELEMETRY_ENABLED=false and
 #                            DO_NOT_TRACK=1 in ENV say the same)
 #   connect false            no T3 Connect: nothing reaches the workspace through T3's cloud relay
-#   clients [local-browser]  only browsers through workspace-web; no desktop or phone app pairing (ROADMAP.md)
+#   clients [local-browser, remote]  allow remote browser pairing (`t3 auth pairing create`); connect stays off
 #   previewTunnel false      browsers can't reach the workspace's other loopback ports (quarkd's full API on :7380)
 #   worktreeLayoutCommands   a cloned repo's T3 project config can't run setup commands
 #   webhookTasks false       no inbound webhook-triggered tasks
