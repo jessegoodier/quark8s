@@ -15,6 +15,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"sigs.k8s.io/yaml"
 )
 
 const defaultPersona = "base"
@@ -23,8 +25,13 @@ const defaultPersona = "base"
 var personaName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 type personaSet struct {
-	names []string // sorted
+	names []string        // sorted
 	def   string
+	t3    map[string]bool // personas whose template sets WORKSPACE_UI=t3
+}
+
+func (p *personaSet) usesT3(name string) bool {
+	return p != nil && p.t3[name]
 }
 
 func (p *personaSet) has(name string) bool {
@@ -55,17 +62,43 @@ func templatePath(dir, persona string) string {
 	return filepath.Join(dir, "template-"+persona+".yaml")
 }
 
+// templateUsesT3 reports whether an ActorTemplate YAML sets WORKSPACE_UI=t3 on any container.
+func templateUsesT3(raw []byte) bool {
+	var doc struct {
+		Containers []struct {
+			Env []struct {
+				Name  string `json:"name"`
+				Value string `json:"value"`
+			} `json:"env"`
+		} `json:"containers"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return false
+	}
+	for _, c := range doc.Containers {
+		for _, e := range c.Env {
+			if e.Name == "WORKSPACE_UI" && strings.EqualFold(strings.TrimSpace(e.Value), "t3") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // loadPersonas lists the template-<persona>.yaml files in dir; def must be one of them.
 func loadPersonas(dir, def string) (*personaSet, error) {
 	files, err := filepath.Glob(templatePath(dir, "*"))
 	if err != nil {
 		return nil, err
 	}
-	p := &personaSet{def: def}
+	p := &personaSet{def: def, t3: map[string]bool{}}
 	for _, f := range files {
 		name := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(f), "template-"), ".yaml")
 		if personaName.MatchString(name) {
 			p.names = append(p.names, name)
+			if raw, err := os.ReadFile(f); err == nil && templateUsesT3(raw) {
+				p.t3[name] = true
+			}
 		}
 	}
 	sort.Strings(p.names)

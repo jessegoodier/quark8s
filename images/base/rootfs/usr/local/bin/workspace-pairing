@@ -5,9 +5,11 @@ POST /host-label {"label": ..., "github": ...} -> PRETTY_HOSTNAME and QUARK8S_GI
 ~/.local/state/workspace/machine-info, which /etc/machine-info links to: the shell prompt reads PRETTY_HOSTNAME (first
 line) live and workspace-motd reports QUARK8S_GITHUB, and
 POST /authorized-keys {"keys": [...]} -> atomically validate and write ~/.ssh/authorized_keys.
+POST /t3-pair -> {"credential": "..."}: issue a short-lived one-time T3 Code browser pairing token.
 GET /activity -> {"busy", "waiting", "lastActivity", "nextScheduled"}, from quarkd's loopback idle probe
-(GET http://127.0.0.1:7380/v1/internal/activity), T3's state database (read-only) and the latest SSH input or editor
-edit, for idle suspend (idle.go). Any probe failure is a 5xx here, so the gateway never suspends on a bad probe.
+(GET http://127.0.0.1:7380/v1/internal/activity, skipped when WORKSPACE_UI=t3), T3's state database (read-only) and
+the latest SSH input or editor edit, for idle suspend (idle.go). Any probe failure is a 5xx here, so the gateway
+never suspends on a bad probe.
 GET /eviction -> {"sigterm"}: when workspace-entrypoint (PID1) last got SIGTERM, unix seconds, 0: never. The gateway
 polls it and sync-suspends the actor before Substrate's 30-minute eviction window runs out (idle.go).
 GET /tcp/<port>: WebSocket bridge to a loopback port (SSH and workspace ports).
@@ -53,6 +55,10 @@ MAX_QUARKD_ACTIVITY_BYTES = 64 * 1024
 T3_STATE = os.path.join(
     os.environ.get("T3CODE_HOME") or os.path.expanduser("~/.t3"), "userdata", "statev2.sqlite"
 )
+T3_BIN = "t3"
+T3_PAIR_TTL = "5m"
+T3_PAIR_TIMEOUT = 10.0
+T3_CREDENTIAL = re.compile(r"^[A-Za-z0-9._~-]{8,256}$")
 SIGTERM_FILE = os.environ.get("SIGTERM_FILE", "/tmp/workspace-sigterm")
 
 # ---- SSH authorized_keys policy (fail-closed) --------------------------------
@@ -466,15 +472,40 @@ def merge_activity(quark: dict, t3: dict | None) -> dict:
     }
 
 
+def workspace_ui() -> str:
+    """Primary UI configured by WORKSPACE_UI: 'quark' (default) or 't3'."""
+    ui = (os.environ.get("WORKSPACE_UI") or "quark").strip().lower()
+    if ui not in ("quark", "t3"):
+        raise ValueError(f"unsupported WORKSPACE_UI: {ui!r}")
+    return ui
+
+
+def create_t3_pairing_token() -> str:
+    """Issue a short-lived one-time T3 Code browser pairing token via `t3 auth pairing create`."""
+    cmd = [T3_BIN, "auth", "pairing", "create", "--ttl", T3_PAIR_TTL, "--label", "browser", "--json"]
+    if home := os.environ.get("T3CODE_HOME"):
+        cmd.extend(["--base-dir", home])
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=T3_PAIR_TIMEOUT, check=True)
+    payload = json.loads(proc.stdout)
+    cred = payload.get("credential") if isinstance(payload, dict) else None
+    if not isinstance(cred, str) or not T3_CREDENTIAL.fullmatch(cred):
+        raise ValueError("invalid T3 pairing credential")
+    return cred
+
+
 def activity() -> dict:
-    """Merge Quark's idle probe and T3's state with SSH input and VSCodium edits."""
+    """Merge Quark's idle probe (when running) and T3's state with SSH input and VSCodium edits."""
     editor_input = 0
     if path := os.environ.get("WORKSPACE_EDITOR_ACTIVITY"):
         try:
             editor_input = int(os.stat(path).st_mtime)
         except FileNotFoundError:
             pass  # No edits yet.
-    quark = map_quarkd_activity(fetch_quarkd_activity(), max(bridge_last_input, editor_input))
+    local_input = max(bridge_last_input, editor_input)
+    if workspace_ui() == "t3":
+        base = {"busy": False, "waiting": False, "lastActivity": local_input, "nextScheduled": 0}
+        return merge_activity(base, read_t3_activity(T3_STATE))
+    quark = map_quarkd_activity(fetch_quarkd_activity(), local_input)
     return merge_activity(quark, read_t3_activity(T3_STATE))
 
 
@@ -643,6 +674,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path == "/authorized-keys":
             self.authorized_keys()
             return
+        if self.path == "/t3-pair":
+            self.t3_pair()
+            return
         self.send_error(404)
 
     def git_identity(self) -> None:
@@ -722,6 +756,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         self.send_response(204)
         self.end_headers()
+
+    def t3_pair(self) -> None:
+        try:
+            cred = create_t3_pairing_token()
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError) as e:
+            self.send_error(500, type(e).__name__)
+            return
+        body = json.dumps({"credential": cred}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
 
 class PairingServer(http.server.ThreadingHTTPServer):

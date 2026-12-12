@@ -262,8 +262,14 @@ func (g *gateway) openExtra(w http.ResponseWriter, r *http.Request, email string
 	if g.wakeFirst(w, r, x.Ref, name) {
 		return
 	}
+	dest, err := g.openDestination(ctx, x)
+	if err != nil {
+		slog.Warn("t3 pair extra", "user", x.User, "name", name, "err", err)
+		g.render(w, email, owner, "Could not sign your browser into T3. Try again.")
+		return
+	}
 	g.logOpen(ctx, x, email, "pair-extra", name)
 	http.SetCookie(w, &http.Cookie{Name: extraCookie, Value: name, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, dest, http.StatusSeeOther)
 }

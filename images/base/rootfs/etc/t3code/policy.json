@@ -5,7 +5,7 @@
     "enableProviderUpdateChecks": { "value": false, "locked": true }
   },
   "limits": {
-    "clients": ["local-browser"],
+    "clients": ["local-browser", "remote"],
     "telemetry": false,
     "connect": false,
     "webhookTasks": false,

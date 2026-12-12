@@ -16,6 +16,7 @@ configMapGenerator:
       - ../../workspaces/template-base.yaml
       - ../../workspaces/template-engineering.yaml
       - ../../workspaces/template-bedrock-users.yaml
+      - ../../workspaces/template-t3.yaml
       - ../../workspaces/egress-policy.yaml
       - ../../workspaces/egress-policy-bedrock-users.yaml
       - ../../workspaces/egress-rules-kiro-api-key.yaml

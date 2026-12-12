@@ -37,7 +37,12 @@ WS = ROOT / "k8s/workspaces"
 TF_DIR = ROOT / "infra/terraform/envs/eks-quark8s-1"
 # ECR repo (= local image name, one per Containerfile target) -> the persona templates that run it.
 TEMPLATES = {
-    "workspace/base": ["template-base.yaml", "template-bedrock-users.yaml", "template-engineering.yaml"],
+    "workspace/base": [
+        "template-base.yaml",
+        "template-bedrock-users.yaml",
+        "template-engineering.yaml",
+        "template-t3.yaml",
+    ],
     "workspace/sre": ["template-sre.yaml"],
 }
 console = Console()

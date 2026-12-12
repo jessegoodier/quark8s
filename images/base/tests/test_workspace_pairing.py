@@ -8,6 +8,7 @@ import socket
 import sqlite3
 import stat
 import struct
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -755,6 +756,69 @@ class TcpBridgeEndpointTests(unittest.TestCase):
         finally:
             echo_srv.close()
             t.join(timeout=2)
+
+
+class T3OnlyModeAndPairingTests(unittest.TestCase):
+    """WORKSPACE_UI=t3 skips quarkd on GET /activity and issues pairing tokens on POST /t3-pair."""
+
+    def setUp(self) -> None:
+        self.server = wp.PairingServer(("127.0.0.1", 0), wp.Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.t3_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.t3_dir.cleanup)
+        t3_patch = mock.patch.object(wp, "T3_STATE", str(Path(self.t3_dir.name) / "statev2.sqlite"))
+        t3_patch.start()
+        self.addCleanup(t3_patch.stop)
+
+    def request(self, method: str, path: str) -> tuple[int, dict[str, str], bytes]:
+        url = f"http://127.0.0.1:{self.server.server_address[1]}{path}"
+        req = urllib.request.Request(url, method=method, data=b"" if method == "POST" else None)
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, dict(r.headers.items()), r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, dict(e.headers.items()), e.read()
+
+    def test_activity_in_t3_mode_skips_quarkd(self) -> None:
+        with (
+            mock.patch.dict(os.environ, {"WORKSPACE_UI": "t3"}),
+            mock.patch.object(
+                wp, "fetch_quarkd_activity", side_effect=AssertionError("must not call quarkd")
+            ),
+            mock.patch.object(wp, "bridge_last_input", 77),
+        ):
+            status, _headers, body = self.request("GET", "/activity")
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            json.loads(body),
+            {"busy": False, "waiting": False, "lastActivity": 77, "nextScheduled": 0},
+        )
+
+    def test_activity_in_t3_mode_fails_closed_on_corrupt_db(self) -> None:
+        Path(wp.T3_STATE).write_text("not sqlite")
+        with mock.patch.dict(os.environ, {"WORKSPACE_UI": "t3"}):
+            status, _headers, _body = self.request("GET", "/activity")
+        self.assertEqual(status, 500)
+
+    def test_t3_pair_returns_credential(self) -> None:
+        fake = subprocess.CompletedProcess(
+            ["t3"], 0, stdout=json.dumps({"credential": "KHQEEYFYZPP9", "id": "1"}), stderr=""
+        )
+        with mock.patch.object(wp.subprocess, "run", return_value=fake):
+            status, headers, body = self.request("POST", "/t3-pair")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get("Cache-Control"), "no-store")
+        self.assertEqual(json.loads(body), {"credential": "KHQEEYFYZPP9"})
+
+    def test_t3_pair_rejects_bad_credential(self) -> None:
+        fake = subprocess.CompletedProcess(
+            ["t3"], 0, stdout=json.dumps({"credential": "bad token with spaces"}), stderr=""
+        )
+        with mock.patch.object(wp.subprocess, "run", return_value=fake):
+            status, _headers, _body = self.request("POST", "/t3-pair")
+        self.assertEqual(status, 500)
 
 
 if __name__ == "__main__":
