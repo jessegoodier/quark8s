@@ -34,11 +34,13 @@ Examples:
 """
 
 import argparse
+import json
 import os
 import re
 import subprocess
 import sys
 import tomllib
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -61,9 +63,16 @@ TOOL_ARGS = {
     "GH_VERSION": "gh",
     "MISE_VERSION": "github:jdx/mise",
     "RUST_VERSION": "rust",
+    "RUSTUP_VERSION": "rustup",
+    "CRANE_VERSION": "crane",
+    "KUSTOMIZE_VERSION": "kustomize",
+    "SOPS_VERSION": "sops",
+    "CHROME_VERSION": "chrome-for-testing",
     "CHROME_DEVTOOLS_MCP_VERSION": "npm:chrome-devtools-mcp",
     "VSCODIUM_VERSION": "github:VSCodium/vscodium",
+    "GOOD_BRANCH_MANAGER_VERSION": "github:JesseGoodier/good-branch-manager-extension",
     "T3_VERSION": "github:pingdotgg/t3code",  # stable releases only: mise skips the nightly prereleases
+    "PAPERCLIP_VERSION": "npm:@paperclipai/server",
     # Vendored npm packages patched in place (images/base/scripts/patch-npm-package.sh).
     "NPM_TAR_VERSION": "npm:tar",
     "VSCODIUM_TAR_VERSION": "npm:tar",
@@ -89,11 +98,18 @@ ARG_INSTALL_PATHS = {
     "GH_VERSION": ("usr/local/bin/gh",),
     "MISE_VERSION": ("usr/local/bin/mise",),
     "RUST_VERSION": ("opt/rustup/",),
+    "RUSTUP_VERSION": ("opt/rustup/",),
+    "CRANE_VERSION": ("usr/local/bin/crane",),
+    "KUSTOMIZE_VERSION": ("usr/local/bin/kustomize",),
+    "SOPS_VERSION": ("usr/local/bin/sops",),
+    "CHROME_VERSION": ("opt/chrome/",),
     "CHROME_DEVTOOLS_MCP_VERSION": ("usr/local/lib/node_modules/chrome-devtools-mcp/",),
     # VSCodium Web ships its own node_modules (shell-quote, tar, undici, ws, ...).
     "VSCODIUM_VERSION": ("opt/vscodium/",),
+    "GOOD_BRANCH_MANAGER_VERSION": ("opt/vscodium/extensions/good-branch-manager/",),
     # T3's archive bundles its Node runtime and node_modules.
     "T3_VERSION": ("opt/t3/",),
+    "PAPERCLIP_VERSION": ("opt/paperclip/",),
     "NPM_TAR_VERSION": ("usr/local/lib/node_modules/npm/node_modules/tar/",),
     "VSCODIUM_TAR_VERSION": ("opt/vscodium/node_modules/tar/",),
     "VSCODIUM_SHELL_QUOTE_VERSION": ("opt/vscodium/node_modules/shell-quote/",),
@@ -153,24 +169,41 @@ def cooldown(pin: Pin, urgent_paths: list[str], min_age: str) -> str:
     return NO_COOLDOWN if any(owns(pin, p) for p in urgent_paths) else min_age
 
 
+CHROME_FOR_TESTING_URL = "https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json"
+RUSTUP_RELEASE_URL = "https://static.rust-lang.org/rustup/release-stable.toml"
+
+
+def fetch_text(url: str) -> str:
+    req = urllib.request.Request(url, headers={"User-Agent": "quark8s-image-bump"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return r.read().decode()
+
+
 def latest(tool: str, current: str, min_age: str, hold: int = 0) -> str | None:
     """Newest release of tool at least min_age old, keeping the first `hold` version parts; None if mise finds none."""
-    prefix = ".".join(current.split(".")[:hold])
-    query = f"{tool}@{prefix}" if prefix else tool
-    r = subprocess.run(
-        ["mise", "latest", "--minimum-release-age", min_age, query],
-        check=False,
-        capture_output=True,
-        text=True,
-        cwd=ROOT / "scripts",  # no mise.toml here, so the repo's own pins don't steer the lookup
-    )
-    found = r.stdout.strip()
-    if r.returncode != 0 or not found:
-        console.print(f"[yellow]warning[/]: mise latest {query}: {r.stderr.strip() or 'no version'}")
-        return None
+    if tool == "chrome-for-testing":
+        # Chrome for Testing publishes only the promoted Stable channel (no release-age history).
+        found = json.loads(fetch_text(CHROME_FOR_TESTING_URL))["channels"]["Stable"]["version"]
+    elif tool == "rustup":
+        # rustup publishes its promoted stable release in release-stable.toml (not GitHub Releases).
+        found = tomllib.loads(fetch_text(RUSTUP_RELEASE_URL))["version"]
+    else:
+        prefix = ".".join(current.split(".")[:hold])
+        query = f"{tool}@{prefix}" if prefix else tool
+        r = subprocess.run(
+            ["mise", "latest", "--minimum-release-age", min_age, query],
+            check=False,
+            capture_output=True,
+            text=True,
+            cwd=ROOT / "scripts",  # no mise.toml here, so the repo's own pins don't steer the lookup
+        )
+        found = r.stdout.strip()
+        if r.returncode != 0 or not found:
+            console.print(f"[yellow]warning[/]: mise latest {query}: {r.stderr.strip() or 'no version'}")
+            return None
     # Trust boundary: this string is written into mise.toml and the Containerfile.
     if not PLAIN_VERSION.fullmatch(found):
-        sys.exit(f"unexpected version string from mise for {tool}: {found!r}")
+        sys.exit(f"unexpected version string for {tool}: {found!r}")
     return found
 
 
@@ -222,7 +255,13 @@ def selftest() -> None:
     base = ROOT / "images/base/mise.toml"
     cases = [
         # (pin, path, owns?)
-        (Pin(base, "crane", "0.22.1"), "opt/mise/installs/crane/0.22.1/krane", True),
+        (Pin(CONTAINERFILE, "CRANE_VERSION", "0.22.1"), "usr/local/bin/crane", True),
+        (Pin(CONTAINERFILE, "CHROME_VERSION", "157.0.8103.78"), "opt/chrome/chrome-linux64/chrome", True),
+        (
+            Pin(CONTAINERFILE, "PAPERCLIP_VERSION", "2026.1207.0"),
+            "opt/paperclip/node_modules/tar/package.json",
+            True,
+        ),
         (
             Pin(base, "github:dolthub/dolt", "2.8.2"),
             "opt/mise/installs/github-dolthub-dolt/2.8.2/bin/dolt",
@@ -234,7 +273,7 @@ def selftest() -> None:
             "/opt/mise/installs/aws-cli/2.43.5/aws/dist/setuptools",
             True,
         ),
-        (Pin(base, "crane", "0.22.1"), "Python", False),  # a language group, not a path: nobody owns it
+        (Pin(base, "helm", "4.3.3"), "Python", False),  # a language group, not a path: nobody owns it
         (Pin(CONTAINERFILE, "VSCODIUM_VERSION", "1"), "opt/vscodium/node_modules/tar/package.json", True),
         (
             Pin(CONTAINERFILE, "NODE_VERSION", "24"),
