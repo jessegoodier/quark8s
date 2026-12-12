@@ -13,7 +13,7 @@ variable "bedrock_monthly_budget_usd" {
   default     = null
 
   validation {
-    condition     = var.bedrock_monthly_budget_usd == null || var.bedrock_monthly_budget_usd > 0
+    condition     = var.bedrock_monthly_budget_usd == null ? true : var.bedrock_monthly_budget_usd > 0
     error_message = "bedrock_monthly_budget_usd must be null or greater than 0."
   }
 }
