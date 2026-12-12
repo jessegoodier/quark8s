@@ -22,9 +22,9 @@ ea80913cdfb6c823614cac110dc86b32dc7a9fb3369cedacea029ef08414e7a4  https://github
 8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6  https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-x64.tar.xz
 3cdb295c8aa0565ff782e8e3e482a83caba67110857ac3b74aad4312407898a6  https://registry.npmjs.org/shell-quote/-/shell-quote-1.12.0.tgz
 c6720e7bb10839d1bc01261741b12ec0e5f46d16f15f5e5691ce6bae561d85f6  https://registry.npmjs.org/tar/-/tar-7.5.24.tgz
-faf3e43e6d02de3f034fc6078edbda8f4ddc91e2e9809ec1a4cf14db65132f4e  https://registry.npmjs.org/tar/-/tar-8.1.5.tgz
+d6fe4df96294b0de190eb5361708a8fa55ad3a7e301dc9e7f91414d33fbcdc7a  https://registry.npmjs.org/tar/-/tar-8.1.7.tgz
 9819815615cee4bb63cdab40ae6cc46b5956970c001ba6b27670338de42c1979  https://registry.npmjs.org/undici/-/undici-8.14.1.tgz
-86236e8c3cc4fd2d136d413670efb5b105ebddfbda975f1143b8b0429d584ade  https://registry.npmjs.org/ws/-/ws-8.23.1.tgz
+7140edf243cddb2cfa0a7754277d01cf9420c86530a5ecf427a76ef3fb50ab88  https://registry.npmjs.org/ws/-/ws-8.23.2.tgz
 9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282  https://static.rust-lang.org/rustup/archive/1.29.3/aarch64-unknown-linux-gnu/rustup-init
 b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55  https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init
 f354d666822a11d8fe99e923c44be77dd226fab2750c5b5947e6318818bf10f1  https://storage.googleapis.com/chrome-for-testing-public/157.0.8103.78/linux-arm64/chrome-linux-arm64.zip
