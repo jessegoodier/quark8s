@@ -301,11 +301,10 @@ ARG KUSTOMIZE_VERSION=5.8.3
 ARG SOPS_VERSION=3.13.3
 RUN --mount=type=cache,id=go-mod-cache,target=/tmp/gomodcache \
     --mount=type=cache,id=go-build-cache-${TARGETARCH},target=/tmp/gobuildcache \
-    CGO_ENABLED=0 GOMODCACHE=/tmp/gomodcache GOCACHE=/tmp/gobuildcache GOBIN=/usr/local/bin \
-    MISE_DATA_DIR=/opt/mise without-trust-env mise exec -- bash -euo pipefail -c \
-      'go install -trimpath "github.com/google/go-containerregistry/cmd/crane@v${CRANE_VERSION}" \
-       && go install -trimpath "sigs.k8s.io/kustomize/kustomize/v5@v${KUSTOMIZE_VERSION}" \
-       && go install -trimpath "github.com/getsops/sops/v3/cmd/sops@v${SOPS_VERSION}"'
+    export CGO_ENABLED=0 GOMODCACHE=/tmp/gomodcache GOCACHE=/tmp/gobuildcache GOBIN=/usr/local/bin MISE_DATA_DIR=/opt/mise \
+ && without-trust-env mise exec -- go install -trimpath "github.com/google/go-containerregistry/cmd/crane@v${CRANE_VERSION}" \
+ && without-trust-env mise exec -- go install -trimpath "sigs.k8s.io/kustomize/kustomize/v5@v${KUSTOMIZE_VERSION}" \
+ && without-trust-env mise exec -- go install -trimpath "github.com/getsops/sops/v3/cmd/sops@v${SOPS_VERSION}"
 
 # Rust: toolchain in /opt/rustup (read-only at runtime), proxies (cargo, rustc, ...) in /opt/cargo/bin. CARGO_HOME is
 # in the durable home so registries, `cargo install` binaries and caches persist.
