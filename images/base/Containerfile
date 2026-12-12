@@ -417,7 +417,8 @@ RUN without-trust-env env OFFICECLI_SKIP_BINARY_DOWNLOAD=1 npm install -g --no-f
  && npm cache clean --force
 
 COPY --from=paperclip-build /opt/paperclip /opt/paperclip
-COPY paperclip/activity.mjs /opt/paperclip/activity.mjs
+COPY paperclip/activity.mjs paperclip/patch-claude-acp.mjs /opt/paperclip/
+RUN node /opt/paperclip/patch-claude-acp.mjs && rm -f /opt/paperclip/patch-claude-acp.mjs
 ENV PAPERCLIP_TELEMETRY_DISABLED=1
 
 # ---- /versions.txt (last layer: what is actually installed) ----------------

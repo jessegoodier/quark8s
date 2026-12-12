@@ -402,6 +402,21 @@ def test_paperclip(image: str) -> None:
             docker("exec", cid, "printenv", "PAPERCLIP_TELEMETRY_DISABLED").stdout.strip() == "1",
             "Paperclip telemetry disabled",
         )
+        acp_check = docker(
+            "exec",
+            cid,
+            "node",
+            "--input-type=module",
+            "-e",
+            'import { buildClaudeAcpConfig } from "/opt/paperclip/node_modules/@paperclipai/adapter-claude-local/dist/server/acp.js";'
+            'const c = buildClaudeAcpConfig({ model: "claude-opus-5-5" }, { CLAUDE_CODE_EXECUTABLE: "/usr/local/bin/claude" });'
+            'if (c.env?.CLAUDE_CODE_EXECUTABLE !== "/usr/local/bin/claude") process.exit(1);',
+        )
+        check(
+            acp_check.returncode == 0,
+            "Paperclip ACP inherits CLAUDE_CODE_EXECUTABLE",
+            acp_check.stderr.strip(),
+        )
         for port in (8082, 8083):
             check(
                 docker("exec", cid, "curl", "-s", f"http://127.0.0.1:{port}/").returncode != 0,

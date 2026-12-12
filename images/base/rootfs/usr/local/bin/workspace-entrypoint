@@ -139,6 +139,7 @@ elif [ "$ui" = paperclip ]; then
     mv "$tmp" "$key"
   fi
   HOST=127.0.0.1 PORT=8084 SERVE_UI=true PAPERCLIP_DEPLOYMENT_MODE=local_trusted \
+    CLAUDE_CODE_EXECUTABLE="${CLAUDE_CODE_EXECUTABLE:-/usr/local/bin/claude}" \
     PAPERCLIP_AGENT_JWT_SECRET="$(cat "$key")" PAPERCLIP_MIGRATION_AUTO_APPLY=true \
     node /opt/paperclip/node_modules/@paperclipai/server/dist/index.js &
   main_pid=$!
