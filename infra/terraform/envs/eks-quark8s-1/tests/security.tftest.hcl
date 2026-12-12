@@ -55,8 +55,6 @@ mock_provider "aws" {
   }
 }
 
-mock_provider "random" {}
-
 override_module {
   target = module.eks
   outputs = {
@@ -92,7 +90,11 @@ override_module {
 }
 
 variables {
-  dns_zone_id = "Z123456789"
+  dns_zone_id      = "Z123456789"
+  github_owner     = "example-org"
+  github_owner_id  = "12345678"
+  github_repo_name = "quark8s"
+  github_repo_id   = "87654321"
 }
 
 run "default_security_invariants" {
