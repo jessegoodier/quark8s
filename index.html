@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>quark8s • Coding agents on Kubernetes</title>
+<meta name="description" content="Give every developer a persistent sandbox. Explore how suspending idle coding workspaces can reduce Kubernetes compute costs.">
+<link rel="icon" href="favicon.svg">
+<style>
+* {box-sizing:border-box}
+body {margin:0;background:#f7f8f4;color:#101d35;font:17px/1.55 system-ui,sans-serif}
+header,main,footer {width:min(1140px,90%);margin:auto}
+header,nav,footer,.row,.brand {display:flex;align-items:center;justify-content:space-between;gap:20px}
+header,footer {padding:23px 0;font-size:15px;font-weight:600}
+.brand {font-size:24px;letter-spacing:-1px;gap:9px}
+a {color:inherit;text-underline-offset:5px}
+nav a,.brand,.button {text-decoration:none}
+a:hover {text-decoration:underline}
+section {border-top:1px solid #cad1db;padding:76px 0}
+.hero,.details {display:grid;grid-template-columns:1.13fr 1fr;gap:7%;align-items:center}
+h1,h2,h3,p {margin:0}
+h1,h2 {line-height:1.04;letter-spacing:-.06em;text-wrap:balance}
+h1 {font-size:clamp(48px,5.6vw,80px);margin:24px 0}
+h2 {font-size:clamp(37px,4vw,56px);margin:16px 0}
+h3 {letter-spacing:-.03em;font-size:23px}
+em,.tag {color:#214ee5;font-style:normal}
+.tag {font:600 12px/1.5 monospace;text-transform:uppercase;letter-spacing:.1em}
+p {color:#495971;margin:12px 0 20px}
+.hero p {font-size:19px;max-width:48ch}
+.button {display:inline-block;padding:13px 20px;border-radius:8px;background:#214ee5;color:white;margin:10px 18px 10px 0;font-weight:600}
+aside {background:#101d35;color:white;border-radius:20px;padding:clamp(20px,3vw,36px);box-shadow:0 15px 35px #112b541c}
+aside .tag,output {color:#80f5cb}
+output {font:bold 22px monospace}
+#grid {display:grid;grid-template-columns:repeat(20,1fr);gap:5px;margin:28px 0 12px}
+i {aspect-ratio:1;border-radius:3px;background:#344661}
+i.on {background:#80f5cb;box-shadow:0 0 9px #80f5cb40}
+small {font-size:14px;color:#bed0e8}
+input {width:100%;margin:22px 0 6px;accent-color:#80f5cb;cursor:pointer}
+.result {border-top:1px solid #344661;margin-top:24px;padding-top:20px;display:flex;align-items:center;gap:18px;line-height:1.25}
+strong {font-size:clamp(42px,5vw,68px);letter-spacing:-.06em}
+.cards {display:grid;grid-template-columns:repeat(3,1fr);gap:4%;margin-top:38px}
+article {border-top:2px solid #214ee5;padding-top:20px}
+.details {align-items:start}
+footer {border-top:1px solid #cad1db}
+@media(max-width:850px){
+.hero,.details,.cards {grid-template-columns:1fr;gap:26px}
+section {padding:44px 0}
+nav a:not(:last-child) {display:none}
+#grid {gap:3px}
+}
+</style>
+</head>
+<body>
+<header>
+<a class="brand" href="./"><img src="favicon.svg" width="35" height="35" alt="">quark8s</a>
+<nav><a href="#workspaces">Workspaces</a><a href="#security">Security</a><a href="#cost">Cost model</a><a href="https://github.com/jessegoodier/quark8s">GitHub ↗</a></nav>
+</header>
+<main>
+<section class="hero">
+<div>
+<span class="tag">Coding agents on Kubernetes</span>
+<h1>Keep the workspace.<br><em>Free the compute.</em></h1>
+<p>Give every developer a persistent sandbox in the browser. quark8s suspends idle workspaces so other agents can use the cluster while your files stay in place.</p>
+<a class="button" href="https://github.com/jessegoodier/quark8s#local-kind-cluster">Try it locally →</a>
+<a href="#cost">Check the math</a>
+</div>
+<aside aria-label="Compute capacity calculator">
+<div class="row"><label class="tag" for="ratio">Oversubscription</label><output for="ratio" id="multiple">20:1</output></div>
+<div id="grid" aria-hidden="true"></div>
+<div class="row"><small id="slots">5 active slots</small><small>100 workspaces</small></div>
+<input type="range" min="1" max="20" value="20" id="ratio">
+<div class="row"><small>1:1 dedicated</small><small>20:1 shared</small></div>
+<div class="result" aria-live="polite"><strong id="saving">95%</strong> <span>potential savings on workspace compute</span></div>
+<small>Illustrative estimate at equal cost per slot.</small>
+</aside>
+</section>
+<section id="workspaces">
+<span class="tag">Workspace flexibility</span>
+<h2>Choose how your agents work.</h2>
+<p>Switch orchestrators from the dashboard and keep your files. Switching stops running tasks. Each app keeps its own history and schedules.</p>
+<div class="cards">
+<article><h3>Quark</h3><p>Organize projects and coordinate agents across tasks.</p></article>
+<article><h3>T3 Code</h3><p>Start a coding conversation with or without a project.</p></article>
+<article><h3>Paperclip</h3><p>Assign issues to a team of agents and schedule recurring jobs.</p></article>
+</div>
+<a href="https://github.com/jessegoodier/quark8s/blob/main/docs/deployment-options.md">Compare local kind and AWS deployments →</a>
+</section>
+<section class="details" id="security">
+<div><span class="tag">Security on managed EKS</span><h2>Shared infrastructure, separate sandboxes.</h2>
+<a href="https://github.com/jessegoodier/quark8s/blob/main/docs/architecture.md">Explore the architecture →</a></div>
+<div>
+<h3>Identity and access</h3><p>Corporate SSO identifies each user. Teams determine installed tools, while a separate group grant controls Bedrock access.</p>
+<h3>Runtime isolation</h3><p>Each workspace runs inside gVisor. Kubernetes network policies deny traffic by default and allow specific service connections.</p>
+<h3>Credential handling</h3><p>The egress gateway injects GitHub tokens outside the sandbox. The Bedrock proxy checks quotas and records usage against tagged inference profiles.</p>
+</div>
+</section>
+<section class="details" id="cost">
+<div><span class="tag">The 20:1 scenario</span><h2>100 workspaces.<br>5 active at once.</h2><a href="#ratio">Adjust the ratio ↑</a></div>
+<div>
+<h3>What could you save?</h3>
+<p>Suppose one always-on workspace costs $40 a month in compute. Reserving 100 equal slots costs $4,000. At 20:1, five slots cost $200, saving $3,800 a month if you can remove the unused capacity.</p>
+<h3>What happens at peak demand?</h3>
+<p>A sixth simultaneous workspace needs more capacity or has to wait. Measure peak concurrency, including scheduled jobs, and leave room for bursts before choosing a ratio.</p>
+<p>The calculator divides 100 by the ratio and rounds up to whole slots. This is a planning example, not a benchmark. Node sizes and scaling affect actual savings. Storage, cluster overhead, networking and model usage are excluded.</p>
+</div>
+</section>
+</main>
+<footer>quark8s<a href="https://github.com/jessegoodier/quark8s#readme">Read the setup guide ↗</a></footer>
+<script>
+const slider = document.querySelector('#ratio');
+const grid = document.querySelector('#grid');
+for (let i = 0; i < 100; i++) grid.append(document.createElement('i'));
+function calculate() {
+  const count = Math.ceil(100 / slider.value);
+  document.querySelector('#multiple').value = slider.value + ':1';
+  document.querySelector('#slots').textContent = count + ' active slots';
+  document.querySelector('#saving').textContent = (100 - count) + '%';
+  Array.from(grid.children).forEach((cell, i) => cell.classList.toggle('on', i < count));
+}
+slider.addEventListener('input', calculate);
+calculate();
+</script>
+</body>
+</html>
