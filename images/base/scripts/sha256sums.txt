@@ -1,6 +1,7 @@
 # sha256 of every file the workspace image build (and CI) downloads by URL: "<sha256>  <url>".
 # images/base/scripts/fetch-verified.sh checks downloads against these lines; scripts/image-checksums.py writes them
 # (cross-checked with upstream's checksum file where there is one). Do not edit by hand.
+3c26b0c035c876b15f198993ce9075da71e2f132ab266d27a2bfbfd1f2c33c82  https://github.com/JesseGoodier/good-branch-manager-extension/releases/download/v0.3.13/good-branch-manager-0.3.13.vsix
 5ad0ccbda2010e99dbb8306fbabfcfd91c80a56ad579ad7903f6635b95d0615f  https://github.com/VSCodium/vscodium/releases/download/1.143.17232/vscodium-reh-web-linux-arm64-1.143.17232.tar.gz
 0d1e00fa4e3564617aba798a88395d9a5fb507d771d711e0454bb1065a030f7c  https://github.com/VSCodium/vscodium/releases/download/1.143.17232/vscodium-reh-web-linux-x64-1.143.17232.tar.gz
 e89128ab7eee13d3d641b40098146ad7d4171f70bbb11a358838dc019a9dede3  https://github.com/astral-sh/ruff/releases/download/0.17.7/ruff-aarch64-unknown-linux-gnu.tar.gz
@@ -27,5 +28,5 @@ d6fe4df96294b0de190eb5361708a8fa55ad3a7e301dc9e7f91414d33fbcdc7a  https://regist
 7140edf243cddb2cfa0a7754277d01cf9420c86530a5ecf427a76ef3fb50ab88  https://registry.npmjs.org/ws/-/ws-8.23.2.tgz
 9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282  https://static.rust-lang.org/rustup/archive/1.29.3/aarch64-unknown-linux-gnu/rustup-init
 b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55  https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init
-f354d666822a11d8fe99e923c44be77dd226fab2750c5b5947e6318818bf10f1  https://storage.googleapis.com/chrome-for-testing-public/157.0.8103.78/linux-arm64/chrome-linux-arm64.zip
-9223832977a13db3646201b1341c1f9cf08afa3ceae92540116d7b0c062364fb  https://storage.googleapis.com/chrome-for-testing-public/157.0.8103.78/linux64/chrome-linux64.zip
+fe56e982b4c76a71884a0ebc624ad8c0e47a8b64675bca90e588036adfac3fe9  https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.59/linux-arm64/chrome-linux-arm64.zip
+90a50ae501264dcba9ebacf3986475a8ca4fc42c455d06e431da85bea4cca423  https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.59/linux64/chrome-linux64.zip

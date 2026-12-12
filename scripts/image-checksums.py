@@ -122,6 +122,13 @@ ASSETS = (
         "https://storage.googleapis.com/chrome-for-testing-public/{v}/{cft}/chrome-{cft}.zip",
         None,
     ),
+    Asset(
+        "GOOD_BRANCH_MANAGER_VERSION",
+        GH
+        + "/JesseGoodier/good-branch-manager-extension/releases/download/v{v}/good-branch-manager-{v}.vsix",
+        None,
+        ("any",),
+    ),
     # Vendored npm packages replaced in the image (scripts/patch-npm-package.sh).
     Asset("NPM_TAR_VERSION", NPM + "/tar/-/tar-{v}.tgz", NPM_INTEGRITY, ("any",)),
     Asset("VSCODIUM_TAR_VERSION", NPM + "/tar/-/tar-{v}.tgz", NPM_INTEGRITY, ("any",)),
