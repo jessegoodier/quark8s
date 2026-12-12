@@ -79,7 +79,7 @@ func (d *routerDialer) dialActor(ctx context.Context, atespace, actor string, po
 		if errors.As(err, &se) && !reverted && d.revert != nil && strings.Contains(se.msg, "ACTOR_STATE_CRASHED") {
 			reverted = true
 			if rerr := d.revert(ctx, atespace, actor); rerr != nil {
-				return nil, fmt.Errorf("%w (revert: %v)", err, rerr)
+				return nil, fmt.Errorf("%w (revert: %w)", err, rerr)
 			}
 			slog.Warn("reverted crashed actor to its last snapshot", "actor", atespace+"/"+actor)
 			continue
@@ -130,6 +130,7 @@ func (d *routerDialer) connectOnce(ctx context.Context, atespace, actor string, 
 	}
 	if resp.StatusCode/100 != 2 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		_ = resp.Body.Close()
 		_ = conn.Close()
 		return nil, &statusError{code: resp.StatusCode, msg: strings.TrimSpace(string(body))}
 	}

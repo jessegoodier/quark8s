@@ -390,14 +390,14 @@ func newGitHubKeyFetcher(apiURL string, client *http.Client) githubKeyFetcher {
 			return nil, errors.New("GitHub account is not connected")
 		}
 		u := base + "/users/" + url.PathEscape(login) + "/keys"
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil) //nolint:gosec // base is fixed GitHub API config and login is path-escaped
 		if err != nil {
 			return nil, err
 		}
 		req.Header.Set("Accept", "application/vnd.github+json")
 		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 		req.Header.Set("User-Agent", "quark8s-workspace-gateway")
-		resp, err := client.Do(req)
+		resp, err := client.Do(req) //nolint:gosec // req targets fixed GitHub API endpoint constructed above
 		if err != nil {
 			return nil, err
 		}

@@ -156,6 +156,8 @@ resource "aws_iam_role" "bedrock_invoker" {
   name                 = "${var.cluster_name}-bedrock-invoker"
   assume_role_policy   = data.aws_iam_policy_document.bedrock_invoker_trust.json
   max_session_duration = 3600
+  # Allow destroy to succeed even if the AWS Budgets hard-stop action attached bedrock_stop out of band.
+  force_detach_policies = true
 }
 
 data "aws_iam_policy_document" "bedrock_invoker" {

@@ -18,6 +18,7 @@ import (
 	"html"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -64,7 +65,7 @@ func newGitHubConnect(clientID, clientSecret, slug string, publicURLs []string, 
 	// Derived from the client secret: every replica gets the same key without another secret to manage.
 	m := hmac.New(sha256.New, []byte(clientSecret))
 	m.Write([]byte("workspace-gateway github oauth state v1"))
-	return &githubConnect{
+	return &githubConnect{ //nolint:gosec // public GitHub OAuth endpoint URLs, not credentials
 		clientID: clientID, clientSecret: clientSecret, slug: slug, publicURLs: publicURLs,
 		authorizeURL: "https://github.com/login/oauth/authorize", tokenURL: "https://github.com/login/oauth/access_token",
 		apiURL: "https://api.github.com", stateKey: m.Sum(nil), store: st,
@@ -114,7 +115,11 @@ func (g *githubConnect) installURL() string {
 // SSO user who started the flow, within stateTTL. GitHub's code is single-use, so no server-side state is kept.
 func (g *githubConnect) newState(email string) string {
 	p := make([]byte, 24)
-	binary.BigEndian.PutUint64(p, uint64(g.now().Add(stateTTL).Unix()))
+	exp := g.now().Add(stateTTL).Unix()
+	if exp < 0 {
+		exp = 0
+	}
+	binary.BigEndian.PutUint64(p, uint64(exp))
 	_, _ = rand.Read(p[8:])
 	return base64.RawURLEncoding.EncodeToString(p) + "." + base64.RawURLEncoding.EncodeToString(g.mac(email, p))
 }
@@ -134,7 +139,8 @@ func (g *githubConnect) checkState(email, state string) error {
 	if !ok || err1 != nil || err2 != nil || len(p) != 24 || !hmac.Equal(m, g.mac(email, p)) {
 		return errors.New("state does not match this user")
 	}
-	if g.now().Unix() > int64(binary.BigEndian.Uint64(p)) {
+	exp := binary.BigEndian.Uint64(p)
+	if exp > math.MaxInt64 || g.now().Unix() > int64(exp) {
 		return errors.New("state expired")
 	}
 	return nil
@@ -350,7 +356,7 @@ func (g *githubConnect) api(ctx context.Context, tok, path string, out any) (sam
 
 // Users table item USER#<id>. Keep in sync with services/github-credential-provider/store.go (reads and refreshes).
 // UpdateItem only: the item also holds bedrock-finops-proxy settings.
-const tokenPurpose = "github-user-token"
+const tokenPurpose = "github-user-token" //nolint:gosec // KMS encryption-context label, not a credential
 
 type kmsAPI interface {
 	Encrypt(context.Context, *kms.EncryptInput, ...func(*kms.Options)) (*kms.EncryptOutput, error)

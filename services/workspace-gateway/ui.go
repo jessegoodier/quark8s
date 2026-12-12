@@ -54,6 +54,7 @@ func navBar(current string, admin, wide bool) template.HTML {
 	if wide {
 		cls = "wrap wide"
 	}
+	//nolint:gosec // static nav paths, labels, logoSVG and cls constants only
 	return template.HTML(`</head><body>
 <header class="top"><a class="brand" href="` + dashboardPath + `">` + logoSVG + `quark8s</a>
 <nav class="topnav" aria-label="quark8s">` + nav.String() + `</nav></header>
@@ -92,5 +93,5 @@ func qrSVG(s string) template.HTML {
 		}
 	}
 	b.WriteString(`"/></svg>`)
-	return template.HTML(b.String()) // only digits and fixed markup: s never reaches the output as text
+	return template.HTML(b.String()) //nolint:gosec // only digits and fixed SVG path markup; s never reaches output as text
 }

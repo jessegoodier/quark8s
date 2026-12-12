@@ -362,7 +362,7 @@ func (g *gateway) startUpdate(w http.ResponseWriter, r *http.Request, email stri
 		return
 	}
 	slog.Info("updating workspace", "email", email, "user", ws.User, "name", ws.Name, "from", c.Template, "to", c.Latest)
-	go g.runUpdate(owner, ws, c.Persona, c.Template+" -> "+c.Latest, false)
+	go g.runUpdate(owner, ws, c.Persona, c.Template+" -> "+c.Latest, false) //nolint:gosec // async update intentionally outlives the HTTP redirect
 	http.Redirect(w, r, dashboardPath, http.StatusSeeOther)
 }
 

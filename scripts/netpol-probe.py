@@ -49,6 +49,7 @@ SECURITY = {
     "runAsNonRoot": True,
     "allowPrivilegeEscalation": False,
     "capabilities": {"drop": ["ALL"]},
+    "seccompProfile": {"type": "RuntimeDefault"},
 }
 console = Console(width=None if sys.stdout.isatty() else 200)
 

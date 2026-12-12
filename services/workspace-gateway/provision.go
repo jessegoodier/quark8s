@@ -108,7 +108,7 @@ func loadProto[T any, P interface {
 	*T
 	proto.Message
 }](path string) (P, error) {
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) //nolint:gosec // path is a workspace manifest inside the mounted configmap dir
 	if err != nil {
 		return nil, err
 	}
@@ -644,7 +644,7 @@ func (p *ateProvisioner) postOnce(ctx context.Context, ref actorRef, path string
 	if err != nil {
 		return err
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusNoContent {
 		return fmt.Errorf("workspace endpoint %s: HTTP %d", path, resp.StatusCode)
 	}

@@ -37,7 +37,7 @@ func setupGitHub(cfg aws.Config, secretID, secretFile string) (*githubConnect, e
 	var body []byte
 	if secretFile != "" {
 		var err error
-		body, err = os.ReadFile(secretFile)
+		body, err = os.ReadFile(secretFile) //nolint:gosec // secretFile is operator-configured GITHUB_APP_SECRET_FILE
 		if err != nil {
 			return nil, err
 		}

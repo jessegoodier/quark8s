@@ -320,7 +320,7 @@ func TestSSHGateway(t *testing.T) {
 		key  ssh.Signer
 	}{{"jane", other}, {"bob", mine}, {"", mine}, {"USER#jane", mine}} {
 		if cl, err := connect(c.user, c.key); err == nil {
-			cl.Close()
+			_ = cl.Close()
 			t.Errorf("%q let in with the wrong key or name", c.user)
 		}
 	}
@@ -328,7 +328,7 @@ func TestSSHGateway(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer cl.Close()
+	defer func() { _ = cl.Close() }()
 	if _, err := cl.NewSession(); err == nil || !strings.Contains(err.Error(), "jump host") {
 		t.Errorf("shell on the jump host: %v", err)
 	}
@@ -364,7 +364,7 @@ func TestSSHGateway(t *testing.T) {
 	set(func() { reg.owner.Groups = "quark8s_users" })
 	check("admin membership revoked", main, "admins only")
 	if denied, err := connect("jane", mine); err == nil {
-		denied.Close()
+		_ = denied.Close()
 		t.Error("non-admin authenticated")
 	}
 	set(func() { reg.owner.Groups = "quark8s_users," + defaultAdminGroups })

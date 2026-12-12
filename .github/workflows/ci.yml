@@ -58,6 +58,15 @@ jobs:
           [ -z "$unformatted" ] || { echo "::error::gofmt needed: $unformatted"; exit 1; }
       - name: Run go vet
         run: go vet ./...
+      - name: Run golangci-lint (gosec, bodyclose, errorlint, noctx)
+        env:
+          GOLANGCI_LINT_VERSION: "2.16.0"
+        run: |
+          v=$GOLANGCI_LINT_VERSION
+          ../../images/base/scripts/fetch-verified.sh \
+            "https://github.com/golangci/golangci-lint/releases/download/v$v/golangci-lint-$v-linux-amd64.tar.gz" "$RUNNER_TEMP/golangci-lint.tgz"
+          tar -xzf "$RUNNER_TEMP/golangci-lint.tgz" -C "$RUNNER_TEMP" --strip-components=1 "golangci-lint-$v-linux-amd64/golangci-lint"
+          "$RUNNER_TEMP/golangci-lint" run --config ../../.golangci.yml ./...
       - name: Run tests with the race detector
         run: go test -race -count=1 ./...
       - name: Test workspace web routing and origin policy
@@ -113,11 +122,12 @@ jobs:
           key: terraform-providers-${{ hashFiles('infra/terraform/**/.terraform.lock.hcl') }}
       - name: Check terraform fmt
         run: terraform fmt -check -recursive -diff infra/terraform
-      - name: Validate the eks-quark8s-1 environment
+      - name: Validate and test the eks-quark8s-1 environment
         run: |
           mkdir -p "$TF_PLUGIN_CACHE_DIR"
           terraform -chdir=infra/terraform/envs/eks-quark8s-1 init -backend=false -input=false
           terraform -chdir=infra/terraform/envs/eks-quark8s-1 validate
+          terraform -chdir=infra/terraform/envs/eks-quark8s-1 test
       - name: Validate and test the eks-quark8s-min-1 environment
         run: |
           terraform -chdir=infra/terraform/envs/eks-quark8s-min-1 init -backend=false -input=false
@@ -134,22 +144,32 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+      - name: Install kubeconform for strict manifest schema validation
+        env:
+          KUBECONFORM_VERSION: "0.8.0"
+        run: |
+          v=$KUBECONFORM_VERSION
+          images/base/scripts/fetch-verified.sh \
+            "https://github.com/yannh/kubeconform/releases/download/v$v/kubeconform-linux-amd64.tar.gz" "$RUNNER_TEMP/kubeconform.tgz"
+          tar -xzf "$RUNNER_TEMP/kubeconform.tgz" -C "$RUNNER_TEMP" kubeconform
       # workspace-gateway pulls templates from ../../workspaces, as `just gateway-deploy` does.
       # k8s/substrate/overlay is copied into the upstream checkout by install_substrate.py, so it can't render alone.
-      - name: Render every platform kustomization
+      - name: Render and validate every platform kustomization
         run: |
           for dir in k8s/platform/*/; do
             [ -f "$dir/kustomization.yaml" ] || continue
             echo "::group::$dir"
-            kubectl kustomize --load-restrictor LoadRestrictionsNone "$dir" >/dev/null
+            kubectl kustomize --load-restrictor LoadRestrictionsNone "$dir" \
+              | "$RUNNER_TEMP/kubeconform" -strict -ignore-missing-schemas -summary
             echo "::endgroup::"
           done
       # The local kind overlays (scripts/kind.py) patch the platform manifests, so a platform change can break them.
-      - name: Render the kind overlays
+      - name: Render and validate the kind overlays
         run: |
           for dir in k8s/kind/base k8s/kind/github k8s/kind/ssh; do
             echo "::group::$dir"
-            kubectl kustomize --load-restrictor LoadRestrictionsNone "$dir" >/dev/null
+            kubectl kustomize --load-restrictor LoadRestrictionsNone "$dir" \
+              | "$RUNNER_TEMP/kubeconform" -strict -ignore-missing-schemas -summary
             echo "::endgroup::"
           done
 

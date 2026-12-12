@@ -35,7 +35,7 @@ type oidcVerifier struct{ v *oidc.IDTokenVerifier }
 func newOIDCVerifier(issuer, audience, caFile string) (*oidcVerifier, error) {
 	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
 	if caFile != "" {
-		pem, err := os.ReadFile(caFile)
+		pem, err := os.ReadFile(caFile) //nolint:gosec // caFile is a startup config path (mounted ClusterTrustBundle)
 		if err != nil {
 			return nil, err
 		}

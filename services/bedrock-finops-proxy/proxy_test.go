@@ -271,7 +271,7 @@ func TestStreamRelayedAndMetered(t *testing.T) {
 	n := 0
 	for {
 		msg, err := eventstream.NewDecoder().Decode(r, nil)
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {

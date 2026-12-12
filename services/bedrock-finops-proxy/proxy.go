@@ -260,7 +260,8 @@ func (p *proxy) handleModel(w http.ResponseWriter, r *http.Request) {
 // Only Content-Type and Accept are forwarded: the actor's Authorization JWT and any X-Amzn-Bedrock-* knobs
 // (guardrails, service tier) never reach Bedrock.
 func (p *proxy) send(ctx context.Context, user, profile, op string, in http.Header, body []byte) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+	// p.upstream is fixed Bedrock runtime config; profile is looked up from allowlisted MODEL_PROFILES and path-escaped.
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, //nolint:gosec // upstream host and profile ARN are allowlisted config
 		p.upstream+"/model/"+url.PathEscape(profile)+"/"+op, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -275,7 +276,7 @@ func (p *proxy) send(ctx context.Context, user, profile, op string, in http.Head
 	if err := p.signer.SignHTTP(ctx, creds, req, hex.EncodeToString(sum[:]), "bedrock", p.region, time.Now()); err != nil {
 		return nil, err
 	}
-	return p.client.Do(req)
+	return p.client.Do(req) //nolint:gosec // req targets fixed Bedrock runtime endpoint constructed above
 }
 
 // unpricedOption names a request option the pricing table does not cover, or returns "". InvokeModel takes the
