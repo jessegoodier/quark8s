@@ -28,10 +28,10 @@ func TestDeployedPersonaGroups(t *testing.T) {
 		t.Fatal(err)
 	}
 	for groups, want := range map[string]string{
-		"quark8s_profile_bedrock_users":                             "bedrock-users",
+		"quark8s_profile_bedrock_users":                             "base",
 		"quark8s_profile_engineering":                               "engineering",
-		"quark8s_profile_engineering,quark8s_profile_bedrock_users": "bedrock-users", // the first rule wins
-		"quark8s_admins":                                            "base",          // admin rights (ADMIN_GROUPS), not a persona
+		"quark8s_profile_engineering,quark8s_profile_bedrock_users": "engineering", // independent of Bedrock
+		"quark8s_admins":                                            "base",        // admin rights (ADMIN_GROUPS), not a persona
 		"quark8s_admins,quark8s_profile_engineering":                "engineering",
 		"quark8s_users":                                             "base",
 		"quark8s_claude":                                            "base", // unmapped group falls back to default
@@ -59,14 +59,14 @@ func TestDeployedPersonaGroups(t *testing.T) {
 func TestAdvancedPagePersonaRules(t *testing.T) {
 	const email = "jane.doe@example.org"
 	g := newGateway("X-Forwarded-Email", newMemRegistry(map[string]string{email: "jane-doe"}), &fakeProv{}, 8080, &routerDialer{})
-	g.personas = &personaSet{names: []string{"base", "bedrock-users", "engineering"}, def: "base"}
+	g.personas = &personaSet{names: []string{"base", "data", "engineering"}, def: "base"}
 	var err error
-	if g.teams, err = parseTeams("quark8s_profile_bedrock_users=bedrock-users,quark8s_profile_engineering=engineering", g.personas); err != nil {
+	if g.teams, err = parseTeams("data_team=data,quark8s_profile_engineering=engineering", g.personas); err != nil {
 		t.Fatal(err)
 	}
 	b := onboardReq(g, http.MethodGet, advancedPath, email, "").Body.String()
 	want := []string{`id="personas"`,
-		`<td>1</td><td class="mono">quark8s_profile_bedrock_users</td><td class="nw">bedrock-users</td>`,
+		`<td>1</td><td class="mono">data_team</td><td class="nw">data</td>`,
 		`<td>2</td><td class="mono">quark8s_profile_engineering</td><td class="nw">engineering</td>`,
 		`<td class="muted">else</td><td class="muted">anyone else</td><td class="nw">base</td>`}
 	at := 0
@@ -82,21 +82,17 @@ func TestAdvancedPagePersonaRules(t *testing.T) {
 	}
 }
 
-func TestT3PersonaDetectionAndPairing(t *testing.T) {
+func TestT3Pairing(t *testing.T) {
 	ps, err := loadPersonas("../../k8s/workspaces", defaultPersona)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !ps.has("t3") || !ps.usesT3("t3") {
-		t.Fatalf("expected t3 persona with usesT3=true, got names=%v t3=%v", ps.names, ps.t3)
+	if ps.has("t3") || ps.has("bedrock-users") {
+		t.Fatal(ps.names)
 	}
-	if ps.usesT3("base") || ps.usesT3("engineering") {
-		t.Fatalf("non-t3 persona reported usesT3=true: %v", ps.t3)
-	}
-
 	const email = "jane.doe@example.org"
 	reg := newMemRegistry(nil)
-	ws, _, err := reg.Claim(t.Context(), email, "t3")
+	ws, _, err := reg.Claim(t.Context(), email, "base", workspaceConfig{Orchestrator: "t3"})
 	if err != nil {
 		t.Fatal(err)
 	}

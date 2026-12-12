@@ -62,7 +62,7 @@ jobs:
           curl -fsS --max-time 15 --retry 20 --retry-connrefused --retry-delay 2 "$settings" -o "$tmp/notice"
           grep -Fq 'I understand, continue' "$tmp/notice"
           curl -fsS --max-time 15 -c "$tmp/cookies" -H "Origin: $origin" -d '' "$origin/quark8s/notice" -o /dev/null
-          curl -fsS --max-time 15 -b "$tmp/cookies" -H "Origin: $origin" -d '' "$origin/quark8s/create" -o /dev/null
+          curl -fsS --max-time 15 -b "$tmp/cookies" -H "Origin: $origin" -d 'orchestrator=quark' "$origin/quark8s/create" -o /dev/null
           for _ in $(seq 60); do
             curl -fsS --max-time 15 -b "$tmp/cookies" "$settings" -o "$tmp/settings"
             if grep -Fq 'Creating your workspace failed' "$tmp/settings"; then

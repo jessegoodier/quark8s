@@ -30,6 +30,7 @@ tmp=$(mktemp)
   ver node node --version
   ver quarkd quarkd --version
   ver vscodium /opt/vscodium/bin/codium-server --version
+  ver paperclip node -p 'require("/opt/paperclip/node_modules/@paperclipai/server/package.json").version'
   ver t3 t3 --version
   # /opt/quark/COMMIT is "<sha> <ref> <repo>": the source quarkd was built from.
   printf 'quarkd-commit %s\n' "$(awk '{ print $1 }' /opt/quark/COMMIT 2>/dev/null | grep . || echo unknown)"

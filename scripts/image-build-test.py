@@ -360,15 +360,107 @@ def test_telemetry_off(cid: str) -> None:
         "t3 policy enforces telemetry, Connect, pairing, preview tunnel and update limits",
         (r.stdout + r.stderr).strip()[-400:],
     )
+    check(
+        docker("exec", cid, "curl", "-s", "http://127.0.0.1:8083/").returncode != 0, "Quark runs without T3"
+    )
+    t3cfg = docker("exec", cid, "cat", "/home/dev/.t3/userdata/settings.json").stdout
+    try:
+        on = {k: v.get("enabled") for k, v in json.loads(t3cfg or "{}").get("providerInstances", {}).items()}
+    except json.JSONDecodeError, AttributeError:
+        on = {}
+    check(on.get("kiro") is True and on.get("bob") is True, "T3 has Kiro and Bob enabled", t3cfg[:300])
+
+
+def test_paperclip(image: str) -> None:
+    r = docker("run", "-d", f"--platform={PLATFORM}", *TLS_ENV, "-e", "WORKSPACE_UI=paperclip", image)
+    if r.returncode:
+        check(False, "Paperclip starts", r.stderr.strip())
+        return
+    cid = r.stdout.strip()
+    try:
+        deadline = time.monotonic() + 180
+        url = "http://127.0.0.1:8080"
+        while time.monotonic() < deadline:
+            health = docker("exec", cid, "curl", "-fsS", "-H", "Host: workspace.example", url + "/api/health")
+            if (
+                '"status":"ok"' in health.stdout
+                and docker("exec", cid, "curl", "-fsS", url + "/quark8s/ready").returncode == 0
+            ):
+                break
+            time.sleep(2)
+        else:
+            check(False, "Paperclip starts", docker("logs", "--tail", "10", cid).stdout[-400:])
+            return
+        check("local_trusted" in health.stdout, "Paperclip serves the private board through workspace-web")
+        check("html" in docker("exec", cid, "curl", "-fsS", url).stdout, "Paperclip includes its UI")
+        check(
+            docker("exec", cid, "printenv", "PAPERCLIP_TELEMETRY_DISABLED").stdout.strip() == "1",
+            "Paperclip telemetry disabled",
+        )
+        for port in (8082, 8083):
+            check(
+                docker("exec", cid, "curl", "-s", f"http://127.0.0.1:{port}/").returncode != 0,
+                f"Paperclip runs without a listener on {port}",
+            )
+
+        # Create a real scheduled routine through the board API in this disposable container.
+        # The agent never calls a model. Test both the origin check and the pinned DB schema.
+        fixture = """
+async function post(path, data) {
+  const res = await fetch("http://127.0.0.1:8080/api/" + path, {
+    method: "POST", headers: {"Content-Type":"application/json", Origin:"http://127.0.0.1:8080"},
+    body: JSON.stringify(data)
+  });
+  if (!res.ok) throw Error(path + ": " + res.status + " " + await res.text());
+  return res.json();
+}
+const company = await post("companies", {name:"Schedule test"});
+const base = "companies/" + company.id;
+const agent = await post(base + "/agents", {
+  name:"Test", role:"ceo", adapterType:"process", adapterConfig:{command:"/bin/true"},
+  runtimeConfig:{heartbeat:{enabled:false}}
+});
+const routine = await post(base + "/routines", {title:"Wake test", assigneeAgentId:agent.id});
+const hour = (new Date().getUTCHours() + 2) % 24;
+const result = await post("routines/" + routine.id + "/triggers", {
+  kind:"schedule", cronExpression:"0 " + hour + " * * *", timezone:"UTC"
+});
+console.log(Date.parse(result.trigger.nextRunAt) / 1000);
+"""
+        r = docker("exec", cid, "node", "--input-type=module", "-e", fixture)
+        act = docker("exec", cid, "curl", "-fsS", "http://127.0.0.1:8081/activity")
+        try:
+            state = json.loads(act.stdout)
+            ok = state["busy"] is False and state["nextScheduled"] == int(r.stdout) > time.time()
+        except ValueError, TypeError, KeyError:
+            ok = False
+        check(ok, "Paperclip routine sets the wake deadline", (r.stderr + act.stdout + act.stderr)[-400:])
+    finally:
+        docker("rm", "-f", cid)
+
+
+def test_t3(image: str) -> None:
+    r = docker("run", "-d", f"--platform={PLATFORM}", *TLS_ENV, "-e", "WORKSPACE_UI=t3", image)
+    if r.returncode:
+        check(False, "T3 starts", r.stderr.strip())
+        return
+    cid = r.stdout.strip()
+    try:
+        check_t3(cid)
+    finally:
+        docker("rm", "-f", cid)
+
+
+def check_t3(cid: str) -> None:
     # t3 serve answers 503 while it migrates its database on first start.
     deadline, t3 = time.monotonic() + 60, ""
     while '"policy"' not in t3 and time.monotonic() < deadline:
-        t3 = docker("exec", cid, "curl", "-fsS", "http://127.0.0.1:8083/api/auth/session").stdout
+        t3 = docker("exec", cid, "curl", "-fsS", "http://127.0.0.1:8080/api/auth/session").stdout
         if '"policy"' not in t3:
             time.sleep(2)
     check(
         '"policy":"loopback-browser"' in t3,
-        "t3 serve answers on loopback :8083 as a loopback-browser server",
+        "t3 serve answers through workspace-web as a loopback-browser server",
         t3[:300],
     )
     # The gateway's idle suspend reads T3's internal schema through /activity; a T3 bump that changes it fails here.
@@ -380,12 +472,9 @@ def test_telemetry_off(cid: str) -> None:
     except json.JSONDecodeError:
         ok = False
     check(ok, "/activity on :8081 reads T3's state database", (act.stdout + act.stderr).strip()[-300:])
-    t3cfg = docker("exec", cid, "cat", "/home/dev/.t3/userdata/settings.json").stdout
-    try:
-        on = {k: v.get("enabled") for k, v in json.loads(t3cfg or "{}").get("providerInstances", {}).items()}
-    except json.JSONDecodeError, AttributeError:
-        on = {}
-    check(on.get("kiro") is True and on.get("bob") is True, "T3 has Kiro and Bob enabled", t3cfg[:300])
+    check(
+        docker("exec", cid, "curl", "-s", "http://127.0.0.1:8082/").returncode != 0, "T3 runs without Quark"
+    )
 
 
 def test_entrypoint(image: str, timeout: int, sre: bool, versions: dict[str, str]) -> None:
@@ -520,7 +609,7 @@ def test_entrypoint(image: str, timeout: int, sre: bool, versions: dict[str, str
         )
         cfg = docker("exec", cid, "cat", "/home/dev/.claude.json").stdout
         check('"chrome-devtools"' in cfg, "~/.claude.json seeded with chrome-devtools MCP")
-        # Only the bedrock-users persona's template may point Claude Code at Bedrock; elsewhere users sign in themselves.
+        # Only the Bedrock entitlement may point Claude Code at Bedrock; elsewhere users sign in themselves.
         env = docker("exec", cid, "env").stdout
         check(
             not re.search(r"^(CLAUDE_CODE_USE_BEDROCK|ANTHROPIC_|OPENAI_)", env, re.MULTILINE),
@@ -605,6 +694,8 @@ def main() -> None:
         test_versions_file(image, v, sre)
         test_vendored_npm(image)
         test_motd(image)
+        test_t3(image)
+        test_paperclip(image)
         test_entrypoint(image, args.timeout, sre, v)
     if failures:
         console.print(f"[bold red]{len(failures)} check(s) failed[/] for {', '.join(images)}")

@@ -8,7 +8,7 @@
 
 """Push the tested workspace images to ECR and pin their digests in the persona templates (k8s/workspaces/).
 
-workspace/base goes into the base, engineering and Bedrock templates. workspace/sre goes into the opt-in SRE template.
+workspace/base goes into the base and engineering templates. workspace/sre goes into the opt-in SRE template.
 The tag is IMAGE_VERSION from images/base/Containerfile;
 build and test both first (scripts/image-build-test.py). ECR repos are immutable, so an existing tag is not pushed again; its digest is
 pinned, with a warning: a rebuild under an unchanged IMAGE_VERSION is NOT deployed (run scripts/image-bump-versions.py
@@ -39,9 +39,7 @@ TF_DIR = ROOT / "infra/terraform/envs/eks-quark8s-1"
 TEMPLATES = {
     "workspace/base": [
         "template-base.yaml",
-        "template-bedrock-users.yaml",
         "template-engineering.yaml",
-        "template-t3.yaml",
     ],
     "workspace/sre": ["template-sre.yaml"],
 }
@@ -202,8 +200,8 @@ def main() -> None:
     text = kustomization.read_text()
     sre_template = "      - ../../workspaces/template-sre.yaml"
     if sre_template not in text:
-        bedrock_template = "      - ../../workspaces/template-bedrock-users.yaml"
-        kustomization.write_text(text.replace(bedrock_template, f"{bedrock_template}\n{sre_template}"))
+        base_template = "      - ../../workspaces/template-base.yaml"
+        kustomization.write_text(text.replace(base_template, f"{base_template}\n{sre_template}"))
     console.print("next: just ws-deploy, then scripts/workspace.py migrate")
 
 

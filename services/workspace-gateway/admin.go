@@ -412,7 +412,7 @@ func (a *adminSource) readActors(ctx context.Context, users []adminUser) error {
 		if w := act.GetStatus().GetWorkerAssignment(); w != nil {
 			u.Pod, u.Node = w.GetWorkerNamespace()+"/"+w.GetWorkerPod(), w.GetNodeName()
 		}
-		if m := personaOf.FindStringSubmatch(u.Template); m != nil {
+		if m := personaOf.FindStringSubmatch(sourceTemplate(u.Template)); m != nil {
 			u.Persona = m[1]
 		}
 		t, seen := current[u.Persona]
@@ -421,7 +421,7 @@ func (a *adminSource) readActors(ctx context.Context, users []adminUser) error {
 			current[u.Persona] = t
 		}
 		if t != nil {
-			u.CurrentTemplate = t.GetMetadata().GetName()
+			u.CurrentTemplate = strings.TrimSuffix(u.Template, sourceTemplate(u.Template)) + t.GetMetadata().GetName()
 			if cs := t.GetContainers(); len(cs) > 0 {
 				u.CurrentImage = cs[0].GetImage()
 			}

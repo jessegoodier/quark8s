@@ -39,7 +39,7 @@ func workspacesFixture(t *testing.T) (*gateway, *memRegistry) {
 	g := newGateway("X-Forwarded-Email", reg, &fakeProv{}, 8080, &routerDialer{})
 	owner, _ := reg.Lookup(context.Background(), "jane@example.org")
 	for _, name := range []string{"kc-eng", "wip"} {
-		if _, err := reg.ClaimExtra(context.Background(), owner, name, "engineering"); err != nil {
+		if _, err := reg.ClaimExtra(context.Background(), owner, name, "engineering", workspaceConfig{Orchestrator: "quark"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -235,7 +235,7 @@ func TestSwitchPageWakesFirst(t *testing.T) {
 	close(f.release)
 	<-f.done
 	<-f.done
-	if w := page(switchPath + "?name=kc-eng"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `<button class="btn primary">Open kc-eng</button>`) {
+	if w := page(switchPath + "?name=kc-eng"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `<button class="btn primary">Open Quark · kc-eng</button>`) {
 		t.Errorf("after the resume: %d %s", w.Code, w.Body)
 	}
 	if w := post("/quark8s/workspaces/open", "kc-eng"); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/" {

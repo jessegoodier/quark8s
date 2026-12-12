@@ -1,6 +1,6 @@
 # workspace-gateway
 
-The HTTP and WebSocket reverse proxy between oauth2-proxy and each user's Quark actor.
+The HTTP and WebSocket reverse proxy between oauth2-proxy and each user's workspace actor.
 
 ```
 browser ─▶ Envoy Gateway `edge` ─▶ oauth2-proxy (SSO) ─▶ workspace-gateway:8080 ─CONNECT-TLS─▶ atenet-router:8444 ─▶ actor :8080 (quarkd serve --hosted-listen :8080)
@@ -9,7 +9,7 @@ browser ─▶ Envoy Gateway `edge` ─▶ oauth2-proxy (SSO) ─▶ workspace-g
 * **Identity.** It trusts exactly one header, `EMAIL_HEADER` (default `X-Forwarded-Email`), which oauth2-proxy sets
   and overwrites (`--pass-user-headers`, on by default). The NetworkPolicy admits only pods labelled
   `app.kubernetes.io/name=oauth2-proxy` in namespace `oauth2-proxy`. With no header it returns 401. A user without a ready
-  workspace is redirected to `/quark8s/settings`. Quark serves `/settings/*`. The probes use `/quark8s/healthz`.
+  workspace is redirected to `/quark8s/settings`. The selected orchestrator owns `/settings/*`. The probes use `/quark8s/healthz`.
 * **ID token check** (`idtoken.go`). The header alone could be forged by anything that reaches :8080, so oauth2-proxy
   also forwards the user's OIDC ID token (`pass_authorization_header`: `Authorization: Bearer <id_token>`). The gateway
   verifies its signature against the issuer's JWKS (found by OIDC discovery on first use, then cached; `OIDC_ISSUER_URL`),
@@ -51,8 +51,8 @@ browser ─▶ Envoy Gateway `edge` ─▶ oauth2-proxy (SSO) ─▶ workspace-g
     `WS#<id>#<name>` too), and SSH keys and git identity are pushed to each running one. `<name>` is unique across
     users (`NAME#<name>`; it will be a hostname) and counts toward `WORKSPACE_CAP`. Delete removes the actor and its
     egress policy and marks the record deleted (the gateway has no DeleteItem), freeing the name and the slot. Way in: the
-    browser, with **Open in this browser** (`POST /quark8s/workspaces/open`): it sets cookie `t4_ws=<name>` and pairs
-    Quark there, and the gateway then proxies the whole host to that workspace (looked up under the signed-in user's own
+    browser, with **Open in this browser** (`POST /quark8s/workspaces/open`): it sets cookie `t4_ws=<name>` and opens
+    the selected orchestrator there, and the gateway then proxies the whole host to that workspace (looked up under the signed-in user's own
     id, admins only; anything else clears the cookie) until **Back to main workspace** (`name=""`, or the settings
     page's pair button). Quark can't run under a sub path, so it's one workspace per browser at a time. The cookie is
     stripped before Quark. `/quark8s/admin` lists them, the Groups page has an extra workspaces column, and
@@ -61,33 +61,18 @@ browser ─▶ Envoy Gateway `edge` ─▶ oauth2-proxy (SSO) ─▶ workspace-g
     done. Provisioning goes through ate-api as the gateway's own ServiceAccount (projected token, audience
     `api.ate-system.svc`): atespace, the persona's template (below; the base image can be overridden by
     `WORKSPACE_IMAGE`), the actor, the egress policy (`egress-policy.yaml` plus the rules of
-    `egress-policy-<persona>.yaml` when that exists, and `egress-rules-kiro-api-key.yaml` when the user saved a Kiro
-    key; an existing policy is replaced), then resume until RUNNING.
-  * **Personas** (`persona.go`). A persona is `k8s/workspaces/template-<persona>.yaml`; `WORKSPACE_TEMPLATE_DIR`
-    (`/etc/workspace-gateway`) is scanned at start, `DEFAULT_PERSONA` (`base`) must be one of them. How to assign and add them: [docs/personas.md](../../docs/personas.md). Today:
-
-    | Persona | Image | Tools | Bedrock |
-    | :-- | :-- | :-- | :-- |
-    | `base` (default) | `workspace/base` | Quark, Claude Code, Codex, Kiro, Chrome | no: users sign in themselves |
-    | `engineering` | `workspace/base` | same tools as `base` | no: users sign in themselves |
-    | `bedrock-users` | `workspace/base` | same tools as `base` | yes (`egress-policy-bedrock-users.yaml`) |
-    | `sre` | `workspace/sre` | Pi and the AWS, Google Cloud and Azure CLIs | no |
-
-    **Who gets which:** `PERSONA_GROUPS` (`group=persona,…`) maps OIDC group claims, from oauth2-proxy's
-    `X-Forwarded-Groups`, to personas; the first listed group the user is in wins, no match gets `DEFAULT_PERSONA`.
-    Today: `quark8s_profile_bedrock_users` → `bedrock-users`, then `quark8s_profile_engineering` → `engineering`, else
-    `base` (`k8s/platform/workspace-gateway/deployment.yaml`). Admins see the rules, in
-    order, under Persona rules on `/quark8s/settings/advanced`.
-    A group must also be in oauth2-proxy's `allowed_groups` (`k8s/platform/oauth2-proxy/values.yaml`) or its members
-    can't sign in. Admins (members of an `ADMIN_GROUPS` group, comma list, default `quark8s_admins`; no header or no
-    match: not an admin) also get a persona select ("team default" preselected); a forged `persona` from a non-admin is refused. The
-    persona is stored as `persona` on `USER#<id>` (missing = `base`) and kept on a retry. This only picks the
-    template for a **new** workspace: moving an existing one is `scripts/workspace.py migrate --assign OLD=NEW` (all
-    actors on OLD), not built into the gateway. Bedrock access is the persona's egress rule, not its env: without the
-    rule the proxy never sees an actor JWT.
+    `egress-rules-bedrock.yaml` for granted workspaces and `egress-rules-kiro-api-key.yaml` for saved Kiro keys),
+    then resume until RUNNING.
+  * **Setup** at `/quark8s/setup` requires an explicit `orchestrator` selection (`quark`, `t3` or `paperclip`).
+    The gateway stores it alongside the tool persona and the independent `BEDROCK_GROUPS` grant on each
+    workspace record. Only admins can override the group-assigned persona or create extras.
+    See [tools and access](../../docs/personas.md).
+  * **Switch** via `POST /quark8s/settings/orchestrator` uses the same ownership, group, version and
+    update checks as a dashboard upgrade. A successful switch keeps the home and publishes the new
+    orchestrator with ready status, clearing the previous app’s wake time. Use `scripts/workspace.py migrate --assign OLD=NEW` to change tools.
   * `CreateAtespace` needs a Substrate **global owner**, which comes from `ate-access-policy.yaml`
     (`just gateway-ate-owner`; revoke it with `gateway-ate-owner-revoke`).
-  * `POST /quark8s/pair` clears the extra-workspace cookie, logs the open, and redirects to `/`. quarkd in hosted mode has
+  * `POST /quark8s/pair` clears the extra-workspace cookie, logs the open, and redirects to `/` for Quark and Paperclip or `/pair#token=…` for T3. quarkd in hosted mode has
     no login, session cookie or pairing token: SSO at the edge plus this gateway are the only authentication. quarkd
     rejects requests whose `Origin` host:port differs from `Host`, so the reverse proxy keeps the original `Host`.
   * `POST /quark8s/git` saves the user's git identity (`git_name`/`git_email` on `USER#<id>`) and sets it in the
@@ -139,16 +124,16 @@ browser ─▶ Envoy Gateway `edge` ─▶ oauth2-proxy (SSO) ─▶ workspace-g
   `IDLE_TIMEOUT_MAX`; `idle_timeout_min` on `USER#<id>`). Quiet means:
   * no Bedrock request in flight and none for the timeout (bedrock-finops-proxy's `actor:activity:<atespace>/<actor>`
     in the realtime table; an `in_flight` older than 1 h is a crashed proxy pod);
-  * no Quark run in progress and no Quark event for the timeout, from `GET /activity` on the workspace endpoint (port 8081,
-    `workspace-pairing`, read-only on Quark's `statev2.sqlite`). A run waiting on the user (approval, question) counts as
-    idle: the snapshot keeps the prompt. A run in progress with no event for 6 h is stuck and counts as idle too.
-    Agents Quark doesn't run (Claude Code in a terminal) only show up through Bedrock;
+  * no active work or recent events, SSH input or editor edits from `GET /activity` on port 8081.
+    The probe uses quarkd's loopback API, T3's read-only SQLite state or a read-only PostgreSQL transaction
+    for Paperclip. Paperclip checks routines, issue monitors, retries and agent heartbeat eligibility.
+    Queued and running work, overdue timers or uncertain timer state keep Paperclip awake.
   * the actor has been up for the timeout since the controller first saw it RUNNING (`idle_awake_since`). Substrate has
     no resume time, and a resumed actor would otherwise look idle at once. It also gives every workspace a full
     timeout after the first deploy.
 
   Open tabs don't keep a workspace up: Quark reconnects, the router resumes the actor and the clock restarts. A probe that
-  fails (image 0.3.0 and older have no `/activity`) never suspends. Before suspending, the next enabled Quark scheduled
+  fails (image 0.3.0 and older have no `/activity`) never suspends. Before suspending, the next enabled scheduled
   task goes into `idle_wake_at`, and the controller resumes the actor 2 min before it (it skips the suspend when one is
   due within 5 min; a wake that fails, e.g. pool full, retries for an hour). `creating`, `failed` and `updating`
   workspaces are left alone. Suspends and wakes go to the request log (`idle-suspend`, `scheduled-wake`, shown on

@@ -6,7 +6,7 @@ quark8s is in early development. Local kind clusters are tested end to end; the 
 
 - **Workspaces:** Quark and coding agents in the browser, in gVisor sandboxes with a persistent `/home/dev`
 - **Deployment:** local kind cluster (with optional GitHub App, SSH gateway, and Prometheus)
-- **Onboarding:** self-service workspaces, group-based personas, and admin usage/resource dashboards
+- **Onboarding:** self-service Quark, T3 Code or Paperclip setup, orchestrator switching, group-based tools and independent Bedrock access, and admin usage/resource dashboards
 - **Credentials:** GitHub tokens and Bob and Kiro API keys injected at the egress layer; never stored inside the sandbox
 - **Cost control:** idle and eviction suspend to object storage with automatic resume on next request
 
@@ -28,10 +28,10 @@ quark8s is in early development. Local kind clusters are tested end to end; the 
 - **Workspace disk quotas and CA trust:** enforce disk usage limits on `/home/dev` (`durableDir`) and import the Substrate egress MITM CA into Chrome (NSS) and Java trust stores
 - **Security hardening:** WAF and rate limits, mTLS across all internal hops, automatic CA bundle reload in `bedrock-finops-proxy`, and least-privilege gateway permissions
 - **Observability and alerting:** OTLP/ADOT metrics and traces for Substrate, plus Alertmanager routing for cluster and workspace alerts
+- **Tool personas:** expand opt-in Pi, AWS CLI and Google Cloud CLI bundles independently of orchestrators.
 - **Role-specific workspaces:** build, test, and wire the `frontend-dev`, `backend-dev`, and `sre-ops` images into CI, persona templates, and local kind
 - **Fleet scaling:** batched workspace migrations (avoiding `staleUpdate` timeouts), shared per-persona templates, LRU credential caching in `bedrock-finops-proxy`, optional Valkey/ElastiCache realtime store, and non-streaming Bedrock `Converse` support
 - **Unattended run limits:** cap wall-clock duration and spend per unattended run
-- **T3 Code in the browser:** route `t3.<host>` to the workspace's T3 (already in the image, on loopback), add **Open Quark** and **Open T3** links to the dashboard, and sign the browser in with one click: the gateway gets a short-lived token from the workspace (`t3 auth pairing create`) and redirects to T3's `/pair`, and a browser without a T3 session is sent to that button instead of T3's own sign-in page
 - **T3 policy load check:** have the image smoke test run `t3 policy show` in the running workspace to prove `t3 serve` loaded `/etc/t3code/policy.json`, not just that the file is valid
 
 ## Later

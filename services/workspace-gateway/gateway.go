@@ -22,32 +22,33 @@ type actorRef struct{ atespace, name string }
 func normalizeEmail(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 
 type gateway struct {
-	emailHeader  string // set by oauth2-proxy; NetworkPolicy admits only oauth2-proxy pods
-	reg          registry
-	prov         provisioner
-	actorPort    int
-	proxy        *httputil.ReverseProxy
-	github       *githubConnect  // nil: GitHub onboarding is disabled
-	admin        *adminSource    // nil: no /quark8s/admin
-	resources    *resourceSource // nil: no Prometheus, /quark8s/admin/resources says so
-	bob          apiKeyStore     // nil: no Bob API key form (bob.go)
-	kiro         apiKeyStore     // nil: no Kiro API key form (kiro.go)
-	sshMode      sshMode         // SSH_ACCESS (ssh_policy.go); "" is disabled
-	sshHost      string          // what SSH clients connect to, for the settings page
-	sshPort      string
-	sshPolicy    sshPolicyStore
-	sshKeys      sshKeyStore      // nil: no SSH authorized_keys form (ssh_keys.go)
-	fetchGHKeys  githubKeyFetcher // fetches /users/<login>/keys when GitHub auto-pull is enabled
-	actorRunning func(context.Context, actorRef) (bool, error)
-	appHost      string        // APP_WORKSPACE_HOST: where the Quark apps reach the workspace; "": no app pairing
-	personas     *personaSet   // what an admin may pick when creating a workspace (persona.go)
-	teams        teams         // SSO group -> persona for new workspaces (persona.go); none: personas.def
-	groupsHeader string        // set by oauth2-proxy, like emailHeader
-	admins       adminGroups   // SSO groups of the admins (persona.go)
-	multi        adminGroups   // MULTI_WORKSPACE_GROUPS: may have extra workspaces without being an admin (persona.go)
-	idle         *idleConfig   // nil: idle suspend off (IDLE_TIMEOUT=0), no settings section
-	waker        actorWaker    // nil: proxy without checking the actor's state first (waking.go)
-	idToken      *idTokenCheck // nil: don't verify oauth2-proxy's ID token (idtoken.go)
+	emailHeader   string // set by oauth2-proxy; NetworkPolicy admits only oauth2-proxy pods
+	reg           registry
+	prov          provisioner
+	actorPort     int
+	proxy         *httputil.ReverseProxy
+	github        *githubConnect  // nil: GitHub onboarding is disabled
+	admin         *adminSource    // nil: no /quark8s/admin
+	resources     *resourceSource // nil: no Prometheus, /quark8s/admin/resources says so
+	bob           apiKeyStore     // nil: no Bob API key form (bob.go)
+	kiro          apiKeyStore     // nil: no Kiro API key form (kiro.go)
+	sshMode       sshMode         // SSH_ACCESS (ssh_policy.go); "" is disabled
+	sshHost       string          // what SSH clients connect to, for the settings page
+	sshPort       string
+	sshPolicy     sshPolicyStore
+	sshKeys       sshKeyStore      // nil: no SSH authorized_keys form (ssh_keys.go)
+	fetchGHKeys   githubKeyFetcher // fetches /users/<login>/keys when GitHub auto-pull is enabled
+	actorRunning  func(context.Context, actorRef) (bool, error)
+	appHost       string        // APP_WORKSPACE_HOST: where the Quark apps reach the workspace; "": no app pairing
+	personas      *personaSet   // what an admin may pick when creating a workspace (persona.go)
+	bedrockGroups adminGroups   // only these SSO groups may provision Bedrock access
+	teams         teams         // SSO group -> persona for new workspaces (persona.go); none: personas.def
+	groupsHeader  string        // set by oauth2-proxy, like emailHeader
+	admins        adminGroups   // SSO groups of the admins (persona.go)
+	multi         adminGroups   // MULTI_WORKSPACE_GROUPS: may have extra workspaces without being an admin (persona.go)
+	idle          *idleConfig   // nil: idle suspend off (IDLE_TIMEOUT=0), no settings section
+	waker         actorWaker    // nil: proxy without checking the actor's state first (waking.go)
+	idToken       *idTokenCheck // nil: don't verify oauth2-proxy's ID token (idtoken.go)
 	// The settings page's Version column (workspaces.go): the running actor's template name, and the directory of the
 	// template-<persona>.yaml files that say what each persona pins now. nil, "": no versions.
 	liveTemplate func(context.Context, actorRef) (string, error)

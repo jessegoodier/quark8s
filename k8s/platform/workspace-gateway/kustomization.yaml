@@ -15,10 +15,9 @@ configMapGenerator:
     files:
       - ../../workspaces/template-base.yaml
       - ../../workspaces/template-engineering.yaml
-      - ../../workspaces/template-bedrock-users.yaml
-      - ../../workspaces/template-t3.yaml
+      - ../../workspaces/bedrock-env.yaml
       - ../../workspaces/egress-policy.yaml
-      - ../../workspaces/egress-policy-bedrock-users.yaml
+      - ../../workspaces/egress-rules-bedrock.yaml
       - ../../workspaces/egress-rules-kiro-api-key.yaml
       # The dashboard's "what's new" (services/workspace-gateway/changelog.go).
       - ../../workspaces/changelog.yaml

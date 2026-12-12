@@ -176,6 +176,7 @@ func main() {
 		slog.Error("personas", "err", err)
 		os.Exit(2)
 	}
+	g.bedrockGroups = parseAdminGroups(os.Getenv("BEDROCK_GROUPS"))
 	if g.teams, err = parseTeams(os.Getenv("PERSONA_GROUPS"), g.personas); err != nil {
 		slog.Error("personas", "err", err)
 		os.Exit(2)

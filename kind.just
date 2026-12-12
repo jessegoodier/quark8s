@@ -29,9 +29,9 @@ kind-up-all email="" groups="": (kind-up email groups) kind-monitoring
 kind-up-substrate:
     scripts/kind.py {{kind_size}} up --substrate-only
 
-# Serve quark8s at http://localhost:<QUARK8S_PORT, or 8080> (port-forward to dev-sso) until Ctrl-C. QUARK8S_LISTEN=all (.env)
+# Serve quark8s at http://localhost:<QUARK8S_PORT, or 8080> (local proxy to dev-sso) until Ctrl-C. QUARK8S_LISTEN=all (.env)
 # listens on every address.
-[doc("Serve quark8s on localhost (or every address, with QUARK8S_LISTEN=all), until Ctrl-C.")]
+[doc("Serve quark8s with a startup screen across cluster restarts, until Ctrl-C.")]
 kind-open:
     scripts/kind.py open
 

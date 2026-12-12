@@ -1,5 +1,5 @@
 # workspace-gateway on kind: the managed deployment (k8s/platform/workspace-gateway/deployment.yaml) with AWS pointed at
-# moto, one replica, no bedrock-users persona (no bedrock-finops-proxy) and no GitHub App
+# moto, one replica, no Bedrock (no bedrock-finops-proxy) and no GitHub App
 # (k8s/kind/github adds it back). Router, ate-api, idle suspend, personas and admin groups are unchanged.
 apiVersion: apps/v1
 kind: Deployment
@@ -28,6 +28,8 @@ spec:
               value: "false"
             - name: PUBLIC_URL # the port-forward (scripts/kind.py open); kind.py replaces it with the GitHub App's addresses
               value: http://localhost:8080
+            - name: BEDROCK_GROUPS
+              $patch: delete
             - name: GITHUB_APP_SECRET_ID
               $patch: delete
             # Tables and key scripts/kind.py creates in moto.

@@ -468,12 +468,9 @@ def gateway_manifests(tfo, github, images):
     enabled = tfo["bedrock_enabled"]
     personas = {"base": "base", "engineering": "base", "sre": "sre"}
     groups = ["quark8s_profile_engineering=engineering"]
-    if enabled:
-        personas["bedrock-users"] = "base"
-        groups.insert(0, "quark8s_profile_bedrock_users=bedrock-users")
     config = next(d for d in docs if d["kind"] == "ConfigMap")["data"]
     if not enabled:
-        for key in ("template-bedrock-users.yaml", "egress-policy-bedrock-users.yaml"):
+        for key in ("bedrock-env.yaml", "egress-rules-bedrock.yaml"):
             del config[key]
     if not github:
         config["egress-policy.yaml"] = (K8S / "kind/base/egress-policy-passthrough.yaml").read_text()
@@ -509,6 +506,7 @@ def gateway_manifests(tfo, github, images):
         LEDGER_TABLE="ledger" if enabled else None,
         REALTIME_TABLE="realtime" if enabled else None,
         PERSONA_GROUPS=",".join(groups),
+        BEDROCK_GROUPS="quark8s_profile_bedrock_users" if enabled else None,
         PROMETHEUS_URL=None,
         WORKSPACE_CAP=str(tfo["worker_desired_size"] * 19),
     )

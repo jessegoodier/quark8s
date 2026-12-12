@@ -1,5 +1,5 @@
 // workspace-web serves the browser applications on the workspace's HTTP port.
-// WORKSPACE_UI selects the primary UI on "/": "quark" (default, :8082) or "t3" (:8083).
+// WORKSPACE_UI selects the primary UI on "/": "quark" (default, :8082), "t3" (:8083) or "paperclip" (:8084).
 // VSCodium Web is always served on /code/* (:8787).
 package main
 
@@ -21,7 +21,7 @@ func main() {
 	}
 	server := &http.Server{
 		Addr:              ":8080",
-		Handler:           workspaceWeb(loopbackProxy(port), loopbackProxy("8787")),
+		Handler:           workspaceWeb(primaryProxy(port), loopbackProxy("8787")),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
@@ -34,11 +34,73 @@ func primaryPort(ui string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(ui)) {
 	case "", "quark":
 		return "8082", nil
+	case "paperclip":
+		return "8084", nil
 	case "t3":
 		return "8083", nil
 	default:
-		return "", fmt.Errorf("unsupported WORKSPACE_UI %q (want quark or t3)", ui)
+		return "", fmt.Errorf("unsupported WORKSPACE_UI %q (want quark, t3 or paperclip)", ui)
 	}
+}
+
+// Paperclip trusts its loopback caller. Validate the browser origin before
+// presenting the local Host and Origin to its board API and WebSockets.
+func primaryProxy(port string) http.Handler {
+	proxy := loopbackProxy(port)
+	if port != "8084" {
+		return proxy
+	}
+	rewrite := proxy.Rewrite
+	proxy.Rewrite = func(r *httputil.ProxyRequest) {
+		rewrite(r)
+		r.Out.Host = r.Out.URL.Host
+		if r.In.Header.Get("Origin") != "" {
+			r.Out.Header.Set("Origin", "http://"+r.Out.Host)
+		}
+	}
+	return paperclipHandler(proxy, waitForPaperclip("http://127.0.0.1:8084/api/health"))
+}
+
+// Substrate cancels individual checks quickly. Let a single local health check
+// finish even if its caller has gone away. Paperclip is the entrypoint's main
+// child, so a server exit also terminates this workspace and its readiness.
+func waitForPaperclip(url string) <-chan struct{} {
+	ready := make(chan struct{})
+	go func() {
+		client := &http.Client{Timeout: 8 * time.Second}
+		for {
+			resp, err := client.Get(url)
+			if err == nil {
+				resp.Body.Close()
+				if resp.StatusCode == http.StatusOK {
+					close(ready)
+					return
+				}
+			}
+			time.Sleep(time.Second)
+		}
+	}()
+	return ready
+}
+
+func paperclipHandler(proxy http.Handler, ready <-chan struct{}) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !allowsEditorOrigin(r) {
+			http.Error(w, "Paperclip requests must come from the workspace origin.", http.StatusForbidden)
+			return
+		}
+		if r.URL.Path == "/quark8s/ready" && r.Method == http.MethodGet {
+			w.Header().Set("Cache-Control", "no-store")
+			select {
+			case <-ready:
+				w.WriteHeader(http.StatusOK)
+			default:
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	})
 }
 
 func loopbackProxy(port string) *httputil.ReverseProxy {

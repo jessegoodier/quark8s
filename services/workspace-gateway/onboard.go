@@ -72,10 +72,7 @@ var onboardPage = template.Must(template.New("p").Parse(pageHead + `<title>Setti
 <section id="workspace">
 <h2><span class="step">1</span>Your workspace{{if .Multiple}}s{{end}}{{if eq .Status "ready"}}<span class="done" role="img" aria-label="done">✓</span>{{end}}<span class="tag">Required</span></h2>
 {{if eq .Status ""}}
-<p class="desc">You don't have a workspace yet. It's a persistent Linux environment with Quark and coding agents.</p>
-<div class="box"><form method="post" action="/quark8s/create">
-{{if .Personas}}<div class="field"><label for="persona">Persona</label><select id="persona" name="persona"><option value="" selected>team default</option>{{range .Personas}}<option>{{.}}</option>{{end}}</select></div>
-{{end}}<button class="btn primary">Create my workspace</button></form></div>
+<p class="desc">You don't have a workspace yet.</p><a class="btn primary" href="/quark8s/setup">Create my workspace</a>
 {{else if eq .Status "creating"}}
 <div class="box"><p class="row"><span class="pill creating">Creating</span> <span class="mono">{{.Ref}}</span></p>
 <p class="muted" role="status">This takes about a minute; the page refreshes by itself. Connect GitHub meanwhile.</p></div>
@@ -85,7 +82,7 @@ var onboardPage = template.Must(template.New("p").Parse(pageHead + `<title>Setti
 {{else if eq .Status "failed"}}
 <div class="box"><p class="row"><span class="pill failed">Failed</span> <span class="mono">{{.Ref}}</span></p>
 <p>Creating your workspace failed.</p>
-<form method="post" action="/quark8s/create"><button class="btn primary">Try again</button></form></div>
+<form method="post" action="/quark8s/create"><input type="hidden" name="orchestrator" value="{{or .Orchestrator "quark"}}"><button class="btn primary">Try again</button></form></div>
 {{else}}
 <div class="box">
 <table class="ws">
@@ -93,10 +90,10 @@ var onboardPage = template.Must(template.New("p").Parse(pageHead + `<title>Setti
 <tbody>
 {{range .Workspaces}}<tr>
 <td><b class="nw">{{.Label}}</b>{{if .Current}}<span class="tag nw">this browser</span>{{end}}<br><span class="mono muted">{{.Ref}}</span></td>
-<td class="nw">{{.Persona}}</td>
+<td>{{.Persona}}<br><b>{{.UIName}}</b>{{if and $.Updates .Latest (eq .Status "ready")}}` + switchForm + `{{end}}</td>
 <td class="nw"><span class="mono">{{or .Version "-"}}</span>{{if .Update}}<br><a class="small" href="{{.UpdateLink}}">update available</a>{{end}}</td>
 <td class="nw"><span class="pill {{.Status}}">{{.StatusLabel}}</span>{{if .Detail}}<br><span class="muted small">{{.Detail}}</span>{{end}}</td>
-<td class="act nw">{{if eq .Status "ready"}}<a class="btn primary" href="{{.Open}}" target="_blank" rel="noopener" aria-label="Open {{.Label}} (opens in a new tab)">Open <span aria-hidden="true">↗</span></a>{{end}}
+<td class="act nw">{{if eq .Status "ready"}}<a class="btn primary" href="{{.Open}}" target="_blank" rel="noopener" aria-label="Open {{.Label}} (opens in a new tab)">Open {{.UIName}} <span aria-hidden="true">↗</span></a>{{end}}
 {{if .Name}}<form class="inline" method="post" action="/quark8s/workspaces/delete#workspace"><input type="hidden" name="name" value="{{.Name}}">
 <button class="btn danger" onclick="return confirm('Delete {{.Name}} and all its files?')">Delete</button></form>{{end}}</td>
 </tr>
@@ -180,9 +177,9 @@ It is not shown again. If you already signed in with <code>kiro-cli login</code>
 {{if and .Idle (eq .Status "ready")}}
 <section id="idle">
 <h2>Idle pause</h2>
-<p class="desc">Your workspace pauses after this long without agent activity (Quark runs, model requests). A run waiting
+<p class="desc">Your workspace pauses after this long without agent activity. A run waiting
 for your approval or answer counts as idle. Opening it resumes it in a few seconds, as you left it; an open tab
-resumes it too. It wakes by itself for Quark scheduled tasks.</p>
+resumes it too. It wakes by itself for scheduled tasks in the active orchestrator.</p>
 <div class="box"><form method="post" action="/quark8s/idle#idle">
 <div class="field"><label for="idletimeout">Pause after</label><select id="idletimeout" name="timeout">
 {{range .IdleChoices}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></div>
@@ -196,7 +193,7 @@ resumes it too. It wakes by itself for Quark scheduled tasks.</p>
 // advancedPage is /quark8s/settings/advanced (admins only, isAdmin): ways into the workspace
 // from your own devices.
 var advancedPage = template.Must(template.New("a").Funcs(template.FuncMap{"inc": func(i int) int { return i + 1 }}).Parse(pageHead + `<title>Advanced settings · quark8s</title>
-<style>` + wsTableCSS + `</style>` + pageBar + settingsSide + `
+<style>` + wsTableCSS + choiceCSS + `</style>` + pageBar + settingsSide + `
 <h1>Advanced settings</h1>
 {{if .AppPairing}}
 <section id="apps">
@@ -273,8 +270,8 @@ unique across everyone, as they become hostnames.</p>
 <form method="post" action="/quark8s/workspaces#new-workspace">
 <div class="field"><label for="wsname">Name</label><input id="wsname" name="name" class="mono" required maxlength="30"
 pattern="[a-z][a-z0-9\-]{0,28}[a-z0-9]" placeholder="team-eng"></div>
-<div class="field"><label for="wspersona">Persona</label><select id="wspersona" name="persona">{{range .AllPersonas}}<option>{{.}}</option>{{end}}</select></div>
-<button class="btn primary">Create workspace</button></form>
+` + choices + `<div class="kit"><div class="field"><label for="wspersona">Persona</label><select id="wspersona" name="persona">{{range .AllPersonas}}<option value="{{.}}">{{.}}</option>{{end}}</select></div>` + toolList + `</div>
+` + createButton + `</form>
 <p class="muted small">Creating takes about a minute. It shows up in <a href="/quark8s/settings#workspace">Your workspaces</a>,
 where you open or delete it.</p>
 </div>
@@ -313,47 +310,49 @@ func (g *gateway) sshOn() bool {
 }
 
 type onboardView struct {
+	Persona, Orchestrator             string
+	Selectable, Updates               bool
 	Email, Status, Ref, Error, Notice string
 	Detail                            string // the update step while Status is updating
 	GitName, GitEmail                 string
 	GitSaved                          bool
-	Bob                               bool           // per-user Bob API keys are on (bob.go)
-	BobKeySaved                       time.Time      // zero: no key saved
-	Kiro                              bool           // per-user Kiro API keys are on (kiro.go)
-	KiroKeySaved                      time.Time      // zero: no key saved
-	Personas                          []string       // what this user may pick (admins, when there is more than one); else none
-	DesktopLink                       string         // one-time pairing link for the Quark apps
-	DesktopQR                         template.HTML  // DesktopLink as a QR code, for the phone app
-	GitHub                            bool           // GitHub connect is on (GITHUB_APP_SECRET_ID is set)
-	GitHubInstallURL                  string         // "" when off or the app's slug is unknown
-	GitHubLogin                       string         // "" when not connected
-	Initial                           string         // avatar letter
-	Admin                             bool           // may open /quark8s/admin
-	Advanced                          bool           // may open /quark8s/settings/advanced (an admin)
-	Workspaces                        []workspaceRow // the settings page, once the main workspace is ready (workspaces.go)
-	Multiple                          bool           // more than one workspace: "Your workspaces"
-	Refresh                           bool           // reload every few seconds: a workspace is being created or updated
-	AllPersonas                       []string       // what an extra workspace may be created from
-	PersonaRules                      []personaRule  // the advanced page: PERSONA_GROUPS, in order
-	DefaultPersona                    string         // the advanced page: no rule matched
-	CurrentExtra                      string         // the extra workspace this browser is switched to (extraCookie), "" = main
-	Idle                              bool           // idle suspend is on (IDLE_TIMEOUT > 0)
-	IdleChoices                       []idleOption
-	IdlePaused                        time.Time // last idle suspend; zero: never
-	AppPairing                        bool      // APP_WORKSPACE_HOST is set
-	SSHNav                            bool
-	SSHShown                          bool
-	SSHMode                           sshMode
-	SSHDenied                         string   // why this user may not use SSH; "" when they may
-	SSHConfig                         string   // their ~/.ssh/config block; "" before they have a workspace
-	SSHNames                          []string // the hosts they can ssh to, without .quark8s
-	SSHGitHubPull                     bool
-	SSHManualKeysText                 string
-	SSHManualFPs                      string
-	SSHGitHubFPs                      string
-	SSHKeysCount                      int
-	SSHKeysSyncAt                     time.Time
-	SSHKeysPending                    bool
+	Bob                               bool      // per-user Bob API keys are on (bob.go)
+	BobKeySaved                       time.Time // zero: no key saved
+	Kiro                              bool      // per-user Kiro API keys are on (kiro.go)
+	KiroKeySaved                      time.Time // zero: no key saved
+
+	DesktopLink       string         // one-time pairing link for the Quark apps
+	DesktopQR         template.HTML  // DesktopLink as a QR code, for the phone app
+	GitHub            bool           // GitHub connect is on (GITHUB_APP_SECRET_ID is set)
+	GitHubInstallURL  string         // "" when off or the app's slug is unknown
+	GitHubLogin       string         // "" when not connected
+	Initial           string         // avatar letter
+	Admin             bool           // may open /quark8s/admin
+	Advanced          bool           // may open /quark8s/settings/advanced (an admin)
+	Workspaces        []workspaceRow // the settings page, once the main workspace is ready (workspaces.go)
+	Multiple          bool           // more than one workspace: "Your workspaces"
+	Refresh           bool           // reload every few seconds: a workspace is being created or updated
+	AllPersonas       []string       // what an extra workspace may be created from
+	PersonaRules      []personaRule  // the advanced page: PERSONA_GROUPS, in order
+	DefaultPersona    string         // the advanced page: no rule matched
+	CurrentExtra      string         // the extra workspace this browser is switched to (extraCookie), "" = main
+	Idle              bool           // idle suspend is on (IDLE_TIMEOUT > 0)
+	IdleChoices       []idleOption
+	IdlePaused        time.Time // last idle suspend; zero: never
+	AppPairing        bool      // APP_WORKSPACE_HOST is set
+	SSHNav            bool
+	SSHShown          bool
+	SSHMode           sshMode
+	SSHDenied         string   // why this user may not use SSH; "" when they may
+	SSHConfig         string   // their ~/.ssh/config block; "" before they have a workspace
+	SSHNames          []string // the hosts they can ssh to, without .quark8s
+	SSHGitHubPull     bool
+	SSHManualKeysText string
+	SSHManualFPs      string
+	SSHGitHubFPs      string
+	SSHKeysCount      int
+	SSHKeysSyncAt     time.Time
+	SSHKeysPending    bool
 }
 
 // personaRule is one PERSONA_GROUPS pair, shown on the advanced page.
@@ -435,7 +434,7 @@ func (g *gateway) onboard(w http.ResponseWriter, r *http.Request, email string) 
 	w = settingsResponse{w, admin, extras, advancedRoutes[r.URL.Path], current,
 		storedGroups(groupList(r.Header.Values(g.groupsHeader)), g.admins)}
 	switch {
-	case (r.URL.Path == settingsPath || r.URL.Path == dashboardPath) && r.Method == http.MethodGet && !noticeAcked(r):
+	case (r.URL.Path == setupPath || r.URL.Path == settingsPath || r.URL.Path == dashboardPath) && r.Method == http.MethodGet && !noticeAcked(r):
 		showFirstVisitNotice(w)
 	case r.URL.Path == "/quark8s/notice" && r.Method == http.MethodPost && sameOrigin(r):
 		g.ackNotice(w, r, email)
@@ -447,6 +446,22 @@ func (g *gateway) onboard(w http.ResponseWriter, r *http.Request, email string) 
 			g.noteVisitor(ws, email, r)
 		}
 		g.render(w, email, ws, errText(err, "Looking up your workspace failed. Reload to try again."))
+	case strings.HasPrefix(r.URL.Path, "/quark8s/static/") && r.Method == http.MethodGet:
+		productFiles.ServeHTTP(w, r)
+	case r.URL.Path == setupPath && r.Method == http.MethodGet:
+		ws, err := g.reg.Lookup(r.Context(), email)
+		if err != nil {
+			page(w, http.StatusServiceUnavailable, "Could not look up your workspace.")
+			return
+		}
+		if ws != nil {
+			http.Redirect(w, r, dashboardPath, http.StatusSeeOther)
+			return
+		}
+		g.noteVisitor(nil, email, r)
+		g.renderSetup(w, r, email, "")
+	case r.URL.Path == orchestratorPath && r.Method == http.MethodPost && sameOrigin(r):
+		g.switchOrchestrator(w, r, email)
 	case r.URL.Path == switchPath && r.Method == http.MethodGet:
 		g.switchWorkspace(w, r, email)
 	case r.URL.Path == dashboardPath && r.Method == http.MethodGet:
@@ -511,7 +526,7 @@ func (g *gateway) renderNotice(w http.ResponseWriter, email string, ws *workspac
 func (g *gateway) renderView(w http.ResponseWriter, email string, ws *workspace, v onboardView) {
 	sr, _ := w.(settingsResponse)
 	v.Email, v.Advanced, v.CurrentExtra = email, sr.admin, sr.currentExtra
-	v.AppPairing, v.SSHMode = g.appHost != "", g.sshMode
+	v.AppPairing, v.SSHMode = g.appHost != "" && (ws == nil || ws.Orchestrator == "" || ws.Orchestrator == "quark"), g.sshMode
 	v.SSHNav = g.sshOn() && sr.admin
 	if v.SSHShown = v.SSHNav && sr.advancedPage; v.SSHShown {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -528,12 +543,8 @@ func (g *gateway) renderView(w http.ResponseWriter, email string, ws *workspace,
 	if v.DesktopLink != "" {
 		v.DesktopQR = qrSVG(v.DesktopLink)
 	}
-	if sr.admin {
-		if names := g.personas.primaryNames(); len(names) > 1 {
-			v.Personas = names
-		}
-	}
 	if ws != nil {
+		v.Persona, v.Orchestrator, v.Selectable, v.Updates = ws.Persona, ws.Orchestrator, sr.advancedPage, g.upgrader != nil
 		v.Status, v.Ref, v.Detail = ws.Status, ws.Ref.atespace+"/"+ws.Ref.name, ws.Detail
 		v.GitName, v.GitEmail, v.GitSaved = gitIdentity(ws, email)
 		v.BobKeySaved, v.KiroKeySaved, v.GitHubLogin = ws.BobKeySaved, ws.KiroKeySaved, githubLogin(ws)
@@ -595,18 +606,23 @@ func (g *gateway) create(w http.ResponseWriter, r *http.Request, email string) {
 		switch {
 		case !g.isAdmin(r):
 			slog.Warn("persona refused", "email", email, "persona", p)
-			g.render(w, email, nil, "Only admins can choose a persona.")
+			g.renderSetup(w, r, email, "Only admins can choose a persona.")
 			return
 		case !g.personas.has(p):
-			g.render(w, email, nil, "Unknown persona.")
+			g.renderSetup(w, r, email, "Unknown persona.")
 			return
 		case !g.personas.allowsPrimary(p):
-			g.render(w, email, nil, "This persona is only available for extra workspaces.")
+			g.renderSetup(w, r, email, "This persona is only available for extra workspaces.")
 			return
 		}
 		persona = p
 	}
-	ws, isNew, err := g.reg.Claim(ctx, email, persona)
+	cfg, ok := g.creationConfig(r)
+	if !ok {
+		g.renderSetup(w, r, email, "Choose Quark, T3 Code or Paperclip.")
+		return
+	}
+	ws, isNew, err := g.reg.Claim(ctx, email, persona, cfg)
 	g.noteGroups(ws, r)
 	switch {
 	case errors.Is(err, errFull):
@@ -628,13 +644,13 @@ func (g *gateway) create(w http.ResponseWriter, r *http.Request, email string) {
 			}
 		}
 		if !retry { // ready, or another request is already provisioning it
-			http.Redirect(w, r, settingsPath, http.StatusSeeOther)
+			http.Redirect(w, r, dashboardPath, http.StatusSeeOther)
 			return
 		}
 	}
 	slog.Info("provisioning", "email", email, "user", ws.User, "persona", ws.Persona, "retry", !isNew)
 	go g.provision(email, ws)
-	http.Redirect(w, r, settingsPath, http.StatusSeeOther)
+	http.Redirect(w, r, dashboardPath, http.StatusSeeOther)
 }
 
 // provision runs detached from the request: the browser polls /quark8s/settings meanwhile.
@@ -670,7 +686,7 @@ func (g *gateway) provision(email string, ws *workspace) {
 // openDestination returns where to send the browser when opening ws: "/" for Quark, or
 // "/pair#token=<credential>" for a T3 workspace (issuing a one-time pairing token from :8081).
 func (g *gateway) openDestination(ctx context.Context, ws *workspace) (string, error) {
-	if !g.personas.usesT3(ws.Persona) {
+	if ws.Orchestrator != "t3" {
 		return "/", nil
 	}
 	token, err := g.prov.T3Pair(ctx, ws.Ref)

@@ -72,7 +72,12 @@ func (g *gateway) createExtra(w http.ResponseWriter, r *http.Request, email stri
 		g.render(w, email, owner, "Unknown persona.")
 		return
 	}
-	x, err := g.reg.ClaimExtra(ctx, owner, name, persona)
+	cfg, ok := g.creationConfig(r)
+	if !ok {
+		g.render(w, email, owner, "Choose Quark, T3 Code or Paperclip.")
+		return
+	}
+	x, err := g.reg.ClaimExtra(ctx, owner, name, persona, cfg)
 	switch {
 	case errors.Is(err, errNameTaken):
 		g.render(w, email, owner, "The name "+name+" is taken. Names are shared by everyone: they become hostnames.")
@@ -94,7 +99,9 @@ func (g *gateway) provisionExtra(owner, x *workspace) {
 	ctx, cancel := context.WithTimeout(context.Background(), provisionTimeout)
 	defer cancel()
 	e := requestLog{User: x.User, Email: owner.Email, Action: "create-extra", Result: statusReady, Ref: x.Ref, Detail: x.Persona}
-	err := g.prov.Provision(ctx, x.Ref, x.Persona, ownerEgress(owner))
+	opts := ownerEgress(owner)
+	opts.workspaceConfig = x.workspaceConfig
+	err := g.prov.Provision(ctx, x.Ref, x.Persona, opts)
 	if err != nil {
 		slog.Error("provision extra", "user", x.User, "name", x.Name, "err", err)
 		e.Result, e.Detail = statusFailed, err.Error()

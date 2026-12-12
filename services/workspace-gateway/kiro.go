@@ -25,7 +25,7 @@ var kiroKey = regexp.MustCompile(`^ksk_[\x21-\x7e]{16,508}$`)
 
 // ownerEgress is the egress options of every workspace owner has: the main one and the extras.
 func ownerEgress(owner *workspace) egressOptions {
-	return egressOptions{KiroAPIKey: !owner.KiroKeySaved.IsZero()}
+	return egressOptions{workspaceConfig: owner.workspaceConfig, KiroAPIKey: !owner.KiroKeySaved.IsZero()}
 }
 
 // applyEgress pushes owner's egress options to all of owner's workspaces. It tries each one and reports every
@@ -34,6 +34,7 @@ func (g *gateway) applyEgress(ctx context.Context, owner *workspace, opts egress
 	all := append([]*workspace{owner}, g.extras(ctx, owner)...)
 	var errs []error
 	for _, ws := range all {
+		opts.workspaceConfig = ws.workspaceConfig
 		if err := g.prov.EgressPolicy(ctx, ws.Ref, ws.Persona, opts); err != nil {
 			slog.Error("egress policy", "user", owner.User, "ref", ws.Ref.atespace+"/"+ws.Ref.name, "err", err)
 			errs = append(errs, err)

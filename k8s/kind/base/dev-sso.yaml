@@ -6,7 +6,7 @@
 #
 # It runs in namespace oauth2-proxy with label app.kubernetes.io/name=oauth2-proxy so the gateway's real
 # NetworkPolicy (k8s/platform/workspace-gateway/networkpolicy.yaml) admits it unchanged. The browser reaches it
-# through `kubectl port-forward` (scripts/kind.py open) at http://localhost:8080; nothing else can reach it unless
+# through kind-open's local HTTP proxy and a loopback kubectl port-forward. Only localhost can reach the proxy unless
 # QUARK8S_LISTEN=all makes that listen on every address, or a proxy such as tailscale serve points at it.
 # Peers (networkpolicy.yaml): egress to workspace-gateway:8080 only.
 apiVersion: v1

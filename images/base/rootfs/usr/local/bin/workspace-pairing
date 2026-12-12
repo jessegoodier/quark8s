@@ -7,7 +7,7 @@ line) live and workspace-motd reports QUARK8S_GITHUB, and
 POST /authorized-keys {"keys": [...]} -> atomically validate and write ~/.ssh/authorized_keys.
 POST /t3-pair -> {"credential": "..."}: issue a short-lived one-time T3 Code browser pairing token.
 GET /activity -> {"busy", "waiting", "lastActivity", "nextScheduled"}, from quarkd's loopback idle probe
-(GET http://127.0.0.1:7380/v1/internal/activity, skipped when WORKSPACE_UI=t3), T3's state database (read-only) and
+or a read-only query of the selected T3 or Paperclip database, combined with
 the latest SSH input or editor edit, for idle suspend (idle.go). Any probe failure is a 5xx here, so the gateway
 never suspends on a bad probe.
 GET /eviction -> {"sigterm"}: when workspace-entrypoint (PID1) last got SIGTERM, unix seconds, 0: never. The gateway
@@ -473,9 +473,9 @@ def merge_activity(quark: dict, t3: dict | None) -> dict:
 
 
 def workspace_ui() -> str:
-    """Primary UI configured by WORKSPACE_UI: 'quark' (default) or 't3'."""
+    """Primary UI configured by WORKSPACE_UI: 'quark' (default), 't3' or 'paperclip'."""
     ui = (os.environ.get("WORKSPACE_UI") or "quark").strip().lower()
-    if ui not in ("quark", "t3"):
+    if ui not in ("quark", "t3", "paperclip"):
         raise ValueError(f"unsupported WORKSPACE_UI: {ui!r}")
     return ui
 
@@ -493,8 +493,21 @@ def create_t3_pairing_token() -> str:
     return cred
 
 
+def read_paperclip_activity() -> dict:
+    result = subprocess.run(
+        ["node", "/opt/paperclip/activity.mjs"], capture_output=True, check=True, timeout=12
+    )
+    data = json.loads(result.stdout)
+    if not isinstance(data, dict) or type(data.get("busy")) is not bool or data.get("waiting") is not False:
+        raise ValueError("invalid Paperclip activity")
+    for field in ("lastActivity", "nextScheduled"):
+        if type(data.get(field)) is not int or data[field] < 0:
+            raise ValueError("invalid Paperclip timestamp")
+    return data
+
+
 def activity() -> dict:
-    """Merge Quark's idle probe (when running) and T3's state with SSH input and VSCodium edits."""
+    """Merge the selected orchestrator's activity with SSH input and VSCodium edits."""
     editor_input = 0
     if path := os.environ.get("WORKSPACE_EDITOR_ACTIVITY"):
         try:
@@ -502,11 +515,14 @@ def activity() -> dict:
         except FileNotFoundError:
             pass  # No edits yet.
     local_input = max(bridge_last_input, editor_input)
+    if workspace_ui() == "paperclip":
+        state = read_paperclip_activity()
+        state["lastActivity"] = max(local_input, state["lastActivity"])
+        return state
     if workspace_ui() == "t3":
         base = {"busy": False, "waiting": False, "lastActivity": local_input, "nextScheduled": 0}
         return merge_activity(base, read_t3_activity(T3_STATE))
-    quark = map_quarkd_activity(fetch_quarkd_activity(), local_input)
-    return merge_activity(quark, read_t3_activity(T3_STATE))
+    return map_quarkd_activity(fetch_quarkd_activity(), local_input)
 
 
 def eviction() -> dict:
@@ -531,7 +547,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         try:
             body = json.dumps(endpoints[self.path]()).encode()
-        except (OSError, http.client.HTTPException, sqlite3.Error, ValueError, TypeError) as e:
+        except (
+            OSError,
+            http.client.HTTPException,
+            sqlite3.Error,
+            subprocess.SubprocessError,
+            ValueError,
+            TypeError,
+        ) as e:
             self.send_error(500, type(e).__name__)
             return
         self.send_response(200)
