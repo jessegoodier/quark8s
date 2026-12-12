@@ -13,6 +13,12 @@
 # title and add anything a user would notice before merging. The gateway refuses to load a malformed file and shows
 # versions without notes instead.
 
+- version: 0.4.11
+  date: "2026-12-12"
+  title: Agent and tool updates
+  changes:
+    - gradle 9.9.3 → 9.9.4 (backend-dev).
+
 - version: 0.4.10
   date: "2026-12-12"
   title: Agent and tool updates
