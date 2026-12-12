@@ -1,4 +1,4 @@
-# Workspace ActorTemplate, base persona: the default (DEFAULT_PERSONA), Quark, Claude Code, Codex; no Bedrock.
+# Workspace ActorTemplate, base persona: the default (DEFAULT_PERSONA), common tools for all orchestrators.
 # Protojson form for `kubectl ate create actor-template -f` (a Substrate API record, not a CRD).
 # Templates are immutable: to change the image or env, bump metadata.name (scripts/image-push.py does it for the
 # image); `scripts/workspace.py migrate` then suspends each actor, repoints it with `kubectl ate update actor
@@ -21,8 +21,7 @@ containers:
 - name: workspace
   # Pinned by scripts/image-push.py; the trailing comment is the image tag.
   image: QUARK8S_ECR_REGISTRY/workspace/base@sha256:46548be8ffd66b8cdfc62bcb6fbe29dad5a557890d095abbcc0e5b6f41389704  # workspace/base:0.3.10
-  # Image ENTRYPOINT: workspace-entrypoint -> workspace-web on :8080 (Quark and VSCodium)
-  # No Bedrock: this persona's egress policy has no bedrock-proxy rule (egress-policy.yaml); see template-bedrock-users.yaml.
+  # Image ENTRYPOINT: workspace-entrypoint -> workspace-web on :8080 (selected orchestrator and VSCodium)
   wakeupProbe:
     httpGet:
       path: /

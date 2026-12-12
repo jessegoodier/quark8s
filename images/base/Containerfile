@@ -61,7 +61,7 @@ RUN --mount=type=bind,source=scripts,target=/scripts \
     --mount=type=cache,id=quark-npm,target=/root/.npm \
     CARGO_TARGET_DIR=/cache/target /scripts/build-quark.sh /src/quark "${QUARK_REF}" /opt/quark
 
-FROM ${UBUNTU_IMAGE} AS base
+FROM ${UBUNTU_IMAGE} AS workspace-tools
 # Set by BuildKit from --platform (amd64 or arm64); scripts/arch.sh maps it to each upstream's asset names.
 ARG TARGETARCH
 
@@ -199,6 +199,18 @@ RUN userdel -r ubuntu \
  && install -d -o dev -g dev -m 0755 /home/dev \
  && install -d -m 0755 /opt/mise
 
+# Install published packages only. Restore the platform-specific PostgreSQL
+# symlinks explicitly so install hooks cannot download additional runtimes.
+FROM workspace-tools AS paperclip-build
+ARG PAPERCLIP_VERSION=2026.1207.0
+RUN --mount=type=cache,id=paperclip-npm,target=/root/.npm \
+    npm install --prefix /opt/paperclip --ignore-scripts --no-fund --no-audit \
+      --registry=https://registry.npmjs.org/ "@paperclipai/server@${PAPERCLIP_VERSION}" postgres@3.4.9 drizzle-orm@0.45.2 \
+ && cd "/opt/paperclip/node_modules/@embedded-postgres/linux-$(node -p process.arch)" \
+ && node scripts/hydrate-symlinks.js
+
+FROM workspace-tools AS base
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 COPY rootfs/ /
 RUN git lfs install --system --skip-repo \
  && echo '. /etc/profile.d/10-workspace.sh' | tee -a /etc/bash.bashrc /etc/zsh/zshrc >/dev/null \
@@ -302,7 +314,7 @@ ENV RUSTUP_HOME=/opt/rustup \
 # ---- Claude Code, Codex ------------------------------------------------------
 # Late, so bumping them (often) doesn't rebuild the toolchains above. No credentials: each user signs in with their own
 # account (`claude`, `codex login --device-auth`) and the tokens stay in /home/dev; the open tls_passthrough rule
-# carries their traffic. The bedrock-users persona's template points Claude Code at Bedrock instead.
+# carries their traffic. Workspaces with the Bedrock SSO grant get bedrock-env.yaml, which points Claude Code at Bedrock instead.
 # Claude Code via the official npm package (the supported npm install path; the
 # package pulls a native binary through an optional platform dependency).
 ARG CLAUDE_CODE_VERSION=2.1.346
@@ -403,6 +415,11 @@ RUN without-trust-env env OFFICECLI_SKIP_BINARY_DOWNLOAD=1 npm install -g --no-f
  && rm -rf "$bob/node_modules/@officecli" "$bob/node_modules/.bin/officecli" \
  && ! find "$(npm root -g)" -path '*@officecli*' -print -quit | grep -q . \
  && npm cache clean --force
+
+COPY --from=paperclip-build /opt/paperclip /opt/paperclip
+COPY paperclip/activity.mjs paperclip/patch-claude-acp.mjs /opt/paperclip/
+RUN node /opt/paperclip/patch-claude-acp.mjs && rm -f /opt/paperclip/patch-claude-acp.mjs
+ENV PAPERCLIP_TELEMETRY_DISABLED=1
 
 # ---- /versions.txt (last layer: what is actually installed) ----------------
 ARG IMAGE_VERSION

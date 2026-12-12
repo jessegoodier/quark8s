@@ -561,7 +561,7 @@ class QuarkdActivityEndpointTests(unittest.TestCase):
                 self.fake_status, self.fake_body = status, body
                 self.assertGreaterEqual(self.get("/activity")[0], 500)
 
-    def test_t3_state_is_merged_into_activity(self) -> None:
+    def test_inactive_t3_state_ignored(self) -> None:
         self.fake_body = b'{"version":1,"busy":false,"waiting":false,"last_activity":"2026-11-21T19:00:00Z"}'
         make_t3_state(
             wp.T3_STATE, run="running", event="2026-11-21T19:08:54Z", next_run="2026-11-21T20:00:00Z"
@@ -570,16 +570,16 @@ class QuarkdActivityEndpointTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(
             json.loads(body),
-            {"busy": True, "waiting": False, "lastActivity": 1795288134, "nextScheduled": 1795291200},
+            {"busy": False, "waiting": False, "lastActivity": 1795287600, "nextScheduled": 0},
         )
 
-    def test_unreadable_t3_state_is_5xx(self) -> None:
+    def test_inactive_corrupt_t3_state_ignored(self) -> None:
         self.fake_body = b'{"version":1,"busy":false,"waiting":false}'
         con = sqlite3.connect(wp.T3_STATE)
         con.execute("CREATE TABLE unrelated (x)")  # a T3 schema change: the probe's tables are gone
         con.commit()
         con.close()
-        self.assertGreaterEqual(self.get("/activity")[0], 500)
+        self.assertEqual(self.get("/activity")[0], 200)
 
     def test_connection_refused_is_5xx(self) -> None:
         self.fake.shutdown()
@@ -780,6 +780,26 @@ class T3OnlyModeAndPairingTests(unittest.TestCase):
                 return r.status, dict(r.headers.items()), r.read()
         except urllib.error.HTTPError as e:
             return e.code, dict(e.headers.items()), e.read()
+
+    def test_paperclip_deadline_and_local_input(self) -> None:
+        state = {"busy": False, "waiting": False, "lastActivity": 20, "nextScheduled": 999}
+        with (
+            mock.patch.dict(os.environ, {"WORKSPACE_UI": "paperclip"}),
+            mock.patch.object(wp, "bridge_last_input", 77),
+            mock.patch.object(wp.subprocess, "run", return_value=mock.Mock(stdout=json.dumps(state))),
+        ):
+            status, _, body = self.request("GET", "/activity")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {**state, "lastActivity": 77})
+
+    def test_paperclip_probe_fails_closed(self) -> None:
+        with (
+            mock.patch.dict(os.environ, {"WORKSPACE_UI": "paperclip"}),
+            mock.patch.object(wp.subprocess, "run", return_value=mock.Mock(stdout="{}")) as run,
+        ):
+            self.assertEqual(self.request("GET", "/activity")[0], 500)
+            run.side_effect = subprocess.TimeoutExpired("node", 12)
+            self.assertEqual(self.request("GET", "/activity")[0], 500)
 
     def test_activity_in_t3_mode_skips_quarkd(self) -> None:
         with (

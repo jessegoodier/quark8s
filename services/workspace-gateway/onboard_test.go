@@ -64,7 +64,7 @@ func (m *memRegistry) Lookup(_ context.Context, email string) (*workspace, error
 	return nil, nil
 }
 
-func (m *memRegistry) ClaimExtra(_ context.Context, owner *workspace, name, persona string) (*workspace, error) {
+func (m *memRegistry) ClaimExtra(_ context.Context, owner *workspace, name, persona string, cfg workspaceConfig) (*workspace, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.names == nil {
@@ -83,7 +83,7 @@ func (m *memRegistry) ClaimExtra(_ context.Context, owner *workspace, name, pers
 		return nil, errFull
 	}
 	ws := &workspace{User: owner.User, Email: owner.Email, Name: name, Ref: actorRef{owner.Ref.atespace, name},
-		Status: statusCreating, Persona: persona, Updated: time.Now()}
+		Status: statusCreating, Persona: persona, workspaceConfig: cfg, Updated: time.Now()}
 	m.names[name], m.extras[owner.User+"#"+name] = owner.User, ws
 	for _, o := range m.ws {
 		if o.User == owner.User {
@@ -145,7 +145,7 @@ func (m *memRegistry) LookupUser(_ context.Context, user string) (*workspace, er
 	return nil, nil
 }
 
-func (m *memRegistry) Claim(_ context.Context, email, persona string) (*workspace, bool, error) {
+func (m *memRegistry) Claim(_ context.Context, email, persona string, cfg workspaceConfig) (*workspace, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if ws, ok := m.ws[email]; ok {
@@ -156,7 +156,7 @@ func (m *memRegistry) Claim(_ context.Context, email, persona string) (*workspac
 		return nil, false, errFull
 	}
 	id := userIDs(email)[0]
-	ws := &workspace{User: id, Ref: actorRef{"u-" + id, actorName}, Status: statusCreating, Persona: persona, Updated: time.Now()}
+	ws := &workspace{User: id, Ref: actorRef{"u-" + id, actorName}, Status: statusCreating, Persona: persona, workspaceConfig: cfg, Updated: time.Now()}
 	m.ws[email] = ws
 	c := *ws
 	return &c, true, nil
@@ -371,6 +371,10 @@ func onboardReq(g http.Handler, method, path, email, origin string) *httptest.Re
 
 func onboardReqGroups(g http.Handler, method, path, email, origin, groups string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, path, nil)
+	if path == "/quark8s/create" {
+		r = httptest.NewRequest(method, path, strings.NewReader("orchestrator=quark"))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
 	r.Host = "t4.example"
 	r.Header.Set("X-Forwarded-Email", email)
 	r.AddCookie(&http.Cookie{Name: noticeCookie, Value: noticeVersion}) // notice_test.go covers the notice itself
@@ -544,12 +548,13 @@ func TestDDBRegistryClaim(t *testing.T) {
 		return nil
 	}}
 	d := &ddbRegistry{ddb: f, users: "users", reqs: "reqs", limit: 10, now: now, requestLogDays: 90}
-	ws, isNew, err := d.Claim(context.Background(), "a.b@example.org", "backend-dev")
+	ws, isNew, err := d.Claim(context.Background(), "a.b@example.org", "backend-dev", workspaceConfig{Orchestrator: "t3", Bedrock: true})
 	if err != nil || !isNew || ws.User != "a-b-2" || ws.Ref != (actorRef{"u-a-b-2", "workspace"}) || len(f.tx) != 2 {
 		t.Fatalf("claim = %+v %v %v (%d tx)", ws, isNew, err, len(f.tx))
 	}
 	items := f.tx[1].TransactItems
-	if str(items[1].Update.ExpressionAttributeValues, ":p") != "backend-dev" {
+	vals := items[1].Update.ExpressionAttributeValues
+	if str(vals, ":ui") != "t3" || !boolAttr(vals, ":br") || str(vals, ":p") != "backend-dev" {
 		t.Fatalf("persona not stored: %+v", items[1].Update.ExpressionAttributeValues)
 	}
 	if str(items[0].Put.Item, "pk") != "EMAIL#a.b@example.org" || str(items[0].Put.Item, "user") != "a-b-2" ||
@@ -560,7 +565,7 @@ func TestDDBRegistryClaim(t *testing.T) {
 
 	f = &fakeRegDDB{cancel: func(int) []types.CancellationReason { return reasons("None", "None", "ConditionalCheckFailed") }}
 	d.ddb = f
-	if _, _, err := d.Claim(context.Background(), "c@example.org", "base"); !errors.Is(err, errFull) {
+	if _, _, err := d.Claim(context.Background(), "c@example.org", "base", workspaceConfig{Orchestrator: "quark"}); !errors.Is(err, errFull) {
 		t.Fatalf("full: %v", err)
 	}
 
@@ -571,7 +576,7 @@ func TestDDBRegistryClaim(t *testing.T) {
 				"git_name": s("C"), "git_email": s("c@example.com"), "github_login": s("octo"), "github_id": n(42), "ws_updated": n(1_900_000_000)},
 		}}
 	d.ddb = f
-	if ws, isNew, err := d.Claim(context.Background(), "c@example.org", "base"); err != nil || isNew || ws.Status != statusReady || ws.Ref.atespace != "u-c" ||
+	if ws, isNew, err := d.Claim(context.Background(), "c@example.org", "base", workspaceConfig{Orchestrator: "quark"}); err != nil || isNew || ws.Status != statusReady || ws.Ref.atespace != "u-c" ||
 		ws.GitName != "C" || ws.GitEmail != "c@example.com" || ws.GitHubLogin != "octo" || ws.GitHubID != 42 || ws.Updated.Unix() != 1_900_000_000 {
 		t.Fatalf("existing: %+v %v %v", ws, isNew, err)
 	}
@@ -812,29 +817,60 @@ func TestSREPersonaIsExtraOnly(t *testing.T) {
 	}
 }
 
-// Bedrock is the persona's egress rules: only bedrock-users gets the bedrock-proxy rule; the real manifests all load.
-func TestProvisionBedrockByPersona(t *testing.T) {
-	ps, err := loadPersonas("../../k8s/workspaces", "base")
-	if err != nil || !reflect.DeepEqual(ps.primaryNames(), []string{"base", "bedrock-users", "engineering", "t3"}) {
-		t.Fatalf("personas %v %v", ps, err)
+func TestProvisionVariants(t *testing.T) {
+	// Like kind, synthesize the SRE template before its first ECR pin.
+	dir := t.TempDir()
+	for _, name := range []string{"template-base.yaml", "template-engineering.yaml", "bedrock-env.yaml"} {
+		data, err := os.ReadFile("../../k8s/workspaces/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dir+"/"+name, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if name == "template-base.yaml" {
+			sre := strings.NewReplacer("workspace-base-v", "workspace-sre-v", "workspace/base@", "workspace/sre@").Replace(string(data))
+			if err := os.WriteFile(dir+"/template-sre.yaml", []byte(sre), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
-	for persona, want := range map[string]bool{"base": false, "bedrock-users": true, "engineering": false, "t3": false} {
-		fc := &fakeControl{state: ateapi.ActorState_ACTOR_STATE_SUSPENDED}
-		p := &ateProvisioner{templateDir: "../../k8s/workspaces", egressFile: "../../k8s/workspaces/egress-policy.yaml",
-			pollEvery: time.Millisecond, control: func() (ateapi.ControlClient, func(), error) { return fc, func() {}, nil }}
-		if err := p.Provision(context.Background(), actorRef{"u-jane", "workspace"}, persona, egressOptions{}); err != nil {
-			t.Fatalf("%s: %v", persona, err)
-		}
-		bedrock := false
-		for _, r := range fc.pol.GetRules() {
-			bedrock = bedrock || slices.Contains(r.GetHttp().GetHostnames(), "bedrock-proxy.agent-system.svc.cluster.local")
-		}
-		env := false
-		for _, e := range fc.tmpl.GetContainers()[0].GetEnv() {
-			env = env || e.GetName() == "CLAUDE_CODE_USE_BEDROCK"
-		}
-		if bedrock != want || env != want || len(fc.pol.GetRules()) < 4 {
-			t.Errorf("%s: bedrock rule %v, env %v, %d rules", persona, bedrock, env, len(fc.pol.GetRules()))
+	for _, persona := range []string{"base", "engineering", "sre"} {
+		for _, ui := range []string{"quark", "t3", "paperclip"} {
+			for _, want := range []bool{true, false} {
+				fc := &fakeControl{state: ateapi.ActorState_ACTOR_STATE_SUSPENDED}
+				p := &ateProvisioner{templateDir: dir, egressFile: "../../k8s/workspaces/egress-policy.yaml",
+					pollEvery: time.Millisecond, control: func() (ateapi.ControlClient, func(), error) { return fc, func() {}, nil }}
+				cfg := workspaceConfig{Orchestrator: ui, Bedrock: want}
+				if err := p.Provision(t.Context(), actorRef{"u-jane", "workspace"}, persona, egressOptions{workspaceConfig: cfg}); err != nil {
+					t.Fatal(err)
+				}
+				if !strings.HasPrefix(fc.tmpl.Metadata.Name, cfg.prefix()+"workspace-"+persona+"-v") {
+					t.Fatal(fc.tmpl.Metadata.Name)
+				}
+				bedrock := false
+				for _, r := range fc.pol.GetRules() {
+					bedrock = bedrock || slices.Contains(r.GetHttp().GetHostnames(), "bedrock-proxy.agent-system.svc.cluster.local")
+				}
+				env := false
+				active := "quark"
+				for _, e := range fc.tmpl.GetContainers()[0].GetEnv() {
+					if e.Name == "WORKSPACE_UI" {
+						active = e.Value
+					}
+					env = env || e.GetName() == "CLAUDE_CODE_USE_BEDROCK"
+				}
+				path := fc.tmpl.Containers[0].GetWakeupProbe().GetHttpGet().GetPath()
+				if (path == "/quark8s/ready") != (ui == "paperclip") {
+					t.Fatalf("%s wakeup probe: %q", ui, path)
+				}
+				if active != ui {
+					t.Fatalf("got %s, want %s", active, ui)
+				}
+				if bedrock != want || env != want || len(fc.pol.GetRules()) < 4 {
+					t.Errorf("%s: bedrock rule %v, env %v, %d rules", persona, bedrock, env, len(fc.pol.GetRules()))
+				}
+			}
 		}
 	}
 }
@@ -913,7 +949,7 @@ func TestNoteGroups(t *testing.T) {
 func TestPersonaChoice(t *testing.T) {
 	const email, origin = "jane.doe@example.org", "https://t4.example"
 	post := func(g http.Handler, email, persona string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(http.MethodPost, "/quark8s/create", strings.NewReader(url.Values{"persona": {persona}}.Encode()))
+		r := httptest.NewRequest(http.MethodPost, "/quark8s/create", strings.NewReader(url.Values{"orchestrator": {"quark"}, "persona": {persona}}.Encode()))
 		r.Host = "t4.example"
 		r.Header.Set("X-Forwarded-Email", email)
 		r.Header.Set("X-Forwarded-Groups", "everyone,quark8s_admins")
@@ -933,9 +969,9 @@ func TestPersonaChoice(t *testing.T) {
 
 	// An admin (quark8s_admins is in ADMIN_GROUPS): the form offers the personas and the pick is used.
 	g, reg, prov := newG("quark8s_admins")
-	if w := onboardReq(g, http.MethodGet, "/quark8s/settings", email, ""); !strings.Contains(w.Body.String(), `<option>backend-dev</option>`) ||
-		!strings.Contains(w.Body.String(), `<option value="" selected>team default</option>`) ||
-		strings.Contains(w.Body.String(), `<option>sre</option>`) {
+	if w := onboardReq(g, http.MethodGet, setupPath, email, ""); !strings.Contains(w.Body.String(), `value="backend-dev"`) ||
+		!strings.Contains(w.Body.String(), `<option value="base" selected>base</option>`) ||
+		strings.Contains(w.Body.String(), `value="sre"`) {
 		t.Fatalf("no persona select: %s", w.Body)
 	}
 	if w := post(g, email, "backend-dev"); w.Code != http.StatusSeeOther {
@@ -958,7 +994,7 @@ func TestPersonaChoice(t *testing.T) {
 
 	// Not an admin: no select, a forged pick is refused, and the default is used.
 	g, reg, prov = newG("other_admins")
-	if w := onboardReq(g, http.MethodGet, "/quark8s/settings", email, ""); strings.Contains(w.Body.String(), "<select") {
+	if w := onboardReq(g, http.MethodGet, setupPath, email, ""); strings.Contains(w.Body.String(), "<select") {
 		t.Fatalf("select for a non-admin: %s", w.Body)
 	}
 	if w := post(g, email, "backend-dev"); !strings.Contains(w.Body.String(), "Only admins") || len(reg.ws) != 0 {
@@ -979,7 +1015,7 @@ func TestPersonaChoice(t *testing.T) {
 	for _, form := range []string{"", "backend-dev"} {
 		g, reg, prov = newG("other_admins")
 		g.teams = teams{{"be_team", "backend-dev"}}
-		r := httptest.NewRequest(http.MethodPost, "/quark8s/create", strings.NewReader(url.Values{"persona": {form}}.Encode()))
+		r := httptest.NewRequest(http.MethodPost, "/quark8s/create", strings.NewReader(url.Values{"orchestrator": {"quark"}, "persona": {form}}.Encode()))
 		r.Host = "t4.example"
 		r.Header.Set("X-Forwarded-Email", email)
 		r.Header.Set("X-Forwarded-Groups", "everyone,be_team")
@@ -1307,12 +1343,12 @@ func TestDDBRegistryExtra(t *testing.T) {
 	none := func(int) []types.CancellationReason { return nil }
 	f := &fakeRegDDB{cancel: none}
 	d := &ddbRegistry{ddb: f, users: "users", reqs: "reqs", limit: 10, now: now}
-	x, err := d.ClaimExtra(context.Background(), owner, "kc", "engineering")
+	x, err := d.ClaimExtra(context.Background(), owner, "kc", "engineering", workspaceConfig{Orchestrator: "t3", Bedrock: true})
 	if err != nil || x.Ref != (actorRef{"u-jane", "kc"}) || x.Status != statusCreating || len(f.tx) != 1 {
 		t.Fatalf("claim extra %+v %v", x, err)
 	}
 	items := f.tx[0].TransactItems
-	if str(items[0].Update.Key, "pk") != "NAME#kc" || str(items[1].Put.Item, "pk") != "WS#jane#kc" || str(items[1].Put.Item, "ws_atespace") != "u-jane" ||
+	if readConfig(items[1].Put.Item) != x.workspaceConfig || str(items[0].Update.Key, "pk") != "NAME#kc" || str(items[1].Put.Item, "pk") != "WS#jane#kc" || str(items[1].Put.Item, "ws_atespace") != "u-jane" ||
 		str(items[1].Put.Item, "persona") != "engineering" || str(items[2].Update.Key, "pk") != "USER#jane" ||
 		str(items[3].Update.Key, "pk") != "META#workspaces" {
 		t.Fatalf("claim transaction %+v", items)
@@ -1321,7 +1357,7 @@ func TestDDBRegistryExtra(t *testing.T) {
 		r := []string{"None", "None", "None", "None"}
 		r[reason] = "ConditionalCheckFailed"
 		d.ddb = &fakeRegDDB{cancel: func(int) []types.CancellationReason { return reasons(r...) }}
-		if _, err := d.ClaimExtra(context.Background(), owner, "kc", "base"); !errors.Is(err, want) {
+		if _, err := d.ClaimExtra(context.Background(), owner, "kc", "base", workspaceConfig{Orchestrator: "quark"}); !errors.Is(err, want) {
 			t.Errorf("cancelled at %d: %v, want %v", reason, err, want)
 		}
 	}
@@ -1374,7 +1410,7 @@ func TestExtraWorkspaces(t *testing.T) {
 		g.ServeHTTP(w, r)
 		return w
 	}
-	create := url.Values{"name": {"kc-eng"}, "persona": {"engineering"}}
+	create := url.Values{"orchestrator": {"quark"}, "name": {"kc-eng"}, "persona": {"engineering"}}
 	if w := post(email, "/quark8s/workspaces", "quark8s_users", create); w.Code != http.StatusForbidden {
 		t.Fatalf("non-admin create: %d", w.Code)
 	}
@@ -1495,4 +1531,18 @@ func testSwitchToExtra(t *testing.T, g *gateway, post func(email, path, groups s
 	if w := post(email, "/quark8s/workspaces/open", "quark8s_users", url.Values{"name": {"kc-eng"}}); w.Code != http.StatusForbidden {
 		t.Errorf("non-admin open: %d", w.Code)
 	}
+}
+
+func (m *memRegistry) FinishUpdate(_ context.Context, user, name, ui string, _ bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, records := range []map[string]*workspace{m.ws, m.extras} {
+		for _, ws := range records {
+			if ws.User == user && ws.Name == name && ws.Status == statusUpdating {
+				ws.Orchestrator, ws.Status, ws.Detail = ui, statusReady, ""
+				return nil
+			}
+		}
+	}
+	return errors.New("not updating")
 }

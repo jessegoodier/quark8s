@@ -33,12 +33,12 @@ up      1. macOS: starts the Colima profile if it isn't running.
              App's OAuth client (~/.config/quark8s/github-app.json, from `just kind-github-app`);
            * dev-sso, which stands in for oauth2-proxy and signs every request in as one fixed identity
              (--email, --groups; kept across re-runs);
-           * the WorkerPool, and every persona in k8s/workspaces (docs/personas.md) but bedrock-users, on
+           * the WorkerPool, and every persona in k8s/workspaces (docs/personas.md), on
              workspace images built from this checkout, or copied from QUARK8S_IMAGES when configured.
              QUARK8S_PERSONAS says which group gets which.
         No AWS. Without a GitHub App, GitHub is off.
 as      Switches dev-sso to another identity (email, groups) for every browser.
-open    Port-forwards http://localhost:8080 to dev-sso until Ctrl-C. QUARK8S_LISTEN=all listens on every address.
+open    Serves http://localhost:8080 while reconnecting to dev-sso until Ctrl-C. QUARK8S_LISTEN=all listens on every address.
 migrate Moves existing workspaces to the image the last `up` deployed. Files are kept; running processes end.
 demo    The Substrate gate: upstream's counter demo increments an actor, sync-suspends it to rustfs, resumes it and
         checks its memory survived.
@@ -52,6 +52,7 @@ Needs docker, go, kubectl and curl, and on macOS colima.
 
 import argparse
 import contextlib
+import copy
 import hashlib
 import importlib.util
 import ipaddress
@@ -623,12 +624,11 @@ def copy_workspace_image(image: str, destination: str, arch: str) -> None:
 TEMPLATES = ROOT / "k8s/workspaces"
 DEFAULT_PERSONA = "base"  # workspace-gateway's, for anyone no rule matches
 DEFAULT_PERSONAS = "quark8s_profile_engineering=engineering"  # QUARK8S_PERSONAS when it is empty
-NOT_ON_KIND = {"bedrock-users"}  # needs bedrock-finops-proxy, which kind doesn't run
 
 
 def personas() -> list[str]:
     found = (m[1] for f in TEMPLATES.iterdir() if (m := re.fullmatch(r"template-([a-z0-9-]+)\.yaml", f.name)))
-    return sorted((set(found) | {"sre"}) - NOT_ON_KIND)
+    return sorted(set(found) | {"sre"})
 
 
 def persona_rules_problem(rules: str, known: list[str]) -> str | None:
@@ -815,7 +815,7 @@ def kind_manifests(
     github: bool, images: dict[str, str], templates: dict[str, dict], ssh: tuple[str, str] | None = None
 ) -> list[dict]:
     """Renders k8s/kind/<base|github> and fills in what kind.py owns, as gateway-deploy's sed fills in the ECR names: the
-    service images, the persona templates and any egress rules of their own, and the persona rules."""
+    service images, the persona templates, and the persona rules."""
     overlay = ROOT / "k8s/kind" / ("github" if github else "base")
     text = run(
         ["kubectl", "kustomize", "--load-restrictor", "LoadRestrictionsNone", str(overlay)], capture=True
@@ -839,9 +839,6 @@ def kind_manifests(
     )
     for persona, template in templates.items():
         manifests["data"][f"template-{persona}.yaml"] = yaml.safe_dump(template)
-        egress = TEMPLATES / f"egress-policy-{persona}.yaml"
-        if egress.exists():
-            manifests["data"][egress.name] = egress.read_text()
     set_gateway_env(docs, "PERSONA_GROUPS", persona_rules())
     return docs
 
@@ -946,8 +943,17 @@ def deployed_templates() -> dict[str, dict]:
 
 
 def persona_of(actor: dict) -> str | None:
-    m = re.fullmatch(r"workspace-([a-z0-9-]+)-v\d+", actor["actorTemplate"]["name"])
+    m = re.fullmatch(r"(?:(?:t3|paperclip)-)?workspace-([a-z0-9-]+)-v\d+", actor["actorTemplate"]["name"])
     return m[1] if m else None
+
+
+def orchestrator_of(actor: dict) -> str:
+    name = actor["actorTemplate"]["name"]
+    if name.startswith("paperclip-"):
+        return "paperclip"
+    if name.startswith("t3-") or persona_of(actor) == "t3":
+        return "t3"
+    return "quark"
 
 
 def outdated_workspaces() -> list[tuple[dict, dict, str]]:
@@ -959,8 +965,15 @@ def outdated_workspaces() -> list[tuple[dict, dict, str]]:
         if not (old := persona_of(a)):
             continue
         persona = old if old in templates else DEFAULT_PERSONA
-        if templates[persona]["metadata"]["name"] != a["actorTemplate"]["name"]:
-            found.append((a, templates[persona], persona))
+        template = templates[persona]
+        if (ui := orchestrator_of(a)) != "quark":
+            template = copy.deepcopy(template)
+            template["metadata"]["name"] = ui + "-" + template["metadata"]["name"]
+            template["containers"][0].setdefault("env", []).append({"name": "WORKSPACE_UI", "value": ui})
+            if ui == "paperclip":
+                template["containers"][0]["wakeupProbe"]["httpGet"]["path"] = "/quark8s/ready"
+        if template["metadata"]["name"] != a["actorTemplate"]["name"]:
+            found.append((a, template, persona))
     return found
 
 
@@ -1011,13 +1024,16 @@ def record_persona(actor: dict, persona: str) -> None:
         if "Item" in table.get_item(Key={"pk": pk}):
             table.update_item(
                 Key={"pk": pk},
-                UpdateExpression="SET persona = :p",
-                ExpressionAttributeValues={":p": persona},
+                UpdateExpression="SET persona = :p, orchestrator = :ui",
+                ExpressionAttributeValues={
+                    ":p": persona,
+                    ":ui": orchestrator_of(actor),
+                },
             )
 
 
 def sync_egress_policies(github: bool) -> None:
-    """Workspaces keep the egress policy they were created with, so turning GitHub on or off, or editing a persona's own
+    """Workspaces keep the egress policy they were created with, so turning GitHub on or off, or editing the shared
     rules, updates each of them."""
     path = ROOT / (
         "k8s/workspaces/egress-policy.yaml" if github else "k8s/kind/base/egress-policy-passthrough.yaml"
@@ -1028,8 +1044,8 @@ def sync_egress_policies(github: bool) -> None:
     kiro = yaml.safe_load((TEMPLATES / "egress-rules-kiro-api-key.yaml").read_text())["rules"]
     kate = [str(ATE), "--context", CONTEXT]
     for a in workspaces():
-        m, extra = a["metadata"], TEMPLATES / f"egress-policy-{persona_of(a)}.yaml"
-        want = rules + (yaml.safe_load(extra.read_text())["rules"] if extra.exists() else [])
+        m = a["metadata"]
+        want = list(rules)
         ref = ["egress-policy", m["name"], "-a", m["atespace"]]
         policy = yaml.safe_load(run([*kate, "get", *ref, "-o", "yaml"], capture=True))
         has_kiro = any(
@@ -1122,7 +1138,7 @@ def switch_identity(email: str, groups: str) -> None:
 
 
 def listen_addresses(listen: str) -> str:
-    """kubectl port-forward's --address for a QUARK8S_LISTEN value. Anything unknown is refused."""
+    """Browser listener addresses for QUARK8S_LISTEN. Anything unknown is refused."""
     if listen not in LISTEN_ADDRESSES:
         raise SystemExit(f"QUARK8S_LISTEN must be one of: {', '.join(LISTEN_ADDRESSES)}")
     return LISTEN_ADDRESSES[listen]
@@ -1132,7 +1148,7 @@ def open_browser_port(port: int) -> None:
     listen = os.environ.get("QUARK8S_LISTEN") or "localhost"
     addresses = listen_addresses(listen)
     console.print(
-        f"[green]quark8s: http://localhost:{port}/quark8s/settings[/] (Chrome or Firefox; Ctrl-C stops)"
+        f"[green]quark8s: http://localhost:{port}/quark8s/dashboard[/] (Chrome or Firefox; Ctrl-C stops)"
     )
     if listen == "all":
         console.print(
@@ -1144,17 +1160,14 @@ def open_browser_port(port: int) -> None:
             console.print(
                 "[dim]Other devices need an HTTPS address: set QUARK8S_URL, then `just kind-up`.[/]"
             )
-    # A port-forward ends when its pod goes (kind-as and kind-up restart dev-sso), so it is started again.
-    try:
-        while True:
-            subprocess.run(
-                kc("-n", "oauth2-proxy", "port-forward", f"--address={addresses}", "svc/dev-sso", f"{port}:8080"),
-                check=False,
-            )  # fmt: skip
-            console.print("[dim]port-forward ended; reconnecting[/]")
-            time.sleep(2)
-    except KeyboardInterrupt:
-        pass
+    # Keep the browser listener alive even when dev-sso or the cluster disappears.
+    with tempfile.TemporaryDirectory() as tmp:
+        binary = str(Path(tmp) / "kind-open")
+        run(["go", "build", "-o", binary, "./cmd/kind-open"], cwd=ROOT / "services/workspace-gateway")
+        try:
+            run([binary, "--addresses", addresses, "--port", str(port), "--context", CONTEXT])
+        except KeyboardInterrupt:
+            pass
 
 
 def selftest() -> None:
@@ -1265,7 +1278,7 @@ def selftest() -> None:
     else:
         raise AssertionError("vpn would listen on every address")
     known = personas()
-    assert {DEFAULT_PERSONA, "engineering"} <= set(known) and not NOT_ON_KIND & set(known)
+    assert {DEFAULT_PERSONA, "engineering"} <= set(known) and not {"t3", "bedrock-users"} & set(known)
     for rules in (DEFAULT_PERSONAS, "a=base", "a.b-c_d=base,x=engineering"):
         assert persona_rules_problem(rules, known) is None, rules
     for rules in (
@@ -1292,6 +1305,9 @@ def selftest() -> None:
     assert made["sre"]["containers"][0]["image"] == local["sre"]
     names = [t["metadata"]["name"] for t in made.values()]
     assert all(re.fullmatch(r"workspace-[a-z0-9-]+-v312\d{5}", n) for n in names), names
+    for ui, prefix in (("quark", ""), ("t3", "t3-"), ("paperclip", "paperclip-")):
+        actor = {"actorTemplate": {"name": prefix + "workspace-engineering-v123"}}
+        assert orchestrator_of(actor) == ui and persona_of(actor) == "engineering"
     base = load_templates()["base"]
     again = [kind_template("base", base, local, v)["metadata"]["name"] for v in ("0.3.12", "0.3.13")]
     edited = kind_template("base", base | {"snapshotConfig": {}}, local, "0.3.12")["metadata"]["name"]
@@ -1339,7 +1355,7 @@ def main() -> int:
     as_ = sub.add_parser("as", help="switch dev-sso to another identity")
     as_.add_argument("email")
     as_.add_argument("groups", nargs="?", default="", help="comma-separated (default: none)")
-    op = sub.add_parser("open", help=f"port-forward http://localhost:{OPEN_PORT} to dev-sso")
+    op = sub.add_parser("open", help=f"serve http://localhost:{OPEN_PORT} across cluster restarts")
     op.add_argument("--port", type=int, default=OPEN_PORT)
     sub.add_parser("ssh", help=f"serve SSH on port {SSH_PORT} (QUARK8S_SSH says on which address)")
     sub.add_parser("migrate", help="move existing workspaces to the image the last `up` deployed")

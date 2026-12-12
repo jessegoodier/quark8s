@@ -11,8 +11,7 @@ containers:
 - name: workspace
   # Pinned by scripts/image-push.py; the trailing comment is the image tag.
   image: QUARK8S_ECR_REGISTRY/workspace/agents@sha256:6519fc9b706caae5f7714bb1a8af3505b64d0d8038055988213aa59d7882dabf  # workspace/agents:0.3.10
-  # Image ENTRYPOINT: workspace-entrypoint -> workspace-web on :8080 (Quark and VSCodium)
-  # No Bedrock: this persona's egress policy has no bedrock-proxy rule (egress-policy.yaml); see template-bedrock-users.yaml.
+  # Image ENTRYPOINT: workspace-entrypoint -> workspace-web on :8080 (selected orchestrator and VSCodium)
   wakeupProbe:
     httpGet:
       path: /

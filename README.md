@@ -1,6 +1,20 @@
 # quark8s
 
-quark8s runs browser-accessible coding workspaces on Kubernetes. Quark orchestrates the coding agents inside each workspace. Agent Substrate runs the workspaces in gVisor sandboxes and keeps their files across restarts.
+quark8s runs browser-accessible coding workspaces on Kubernetes. Each user chooses Quark, T3 Code or Paperclip to orchestrate coding agents. Agent Substrate runs the workspaces in gVisor sandboxes and keeps their files across restarts.
+
+## Choose your orchestrator
+
+At `/quark8s/setup`, pick one app for your workspace. Only the selected app starts.
+
+| ◯ **Quark** | ◯ **T3 Code** | ◯ **Paperclip** |
+| :---: | :---: | :---: |
+| Organize projects and coordinate agents across tasks. | Start a conversation with a coding agent, with or without a project. | Build a team of agents, assign issues and schedule recurring work. |
+| ![Quark project list](services/workspace-gateway/static/quark-preview.png) | ![T3 Code conversation setup](services/workspace-gateway/static/t3-preview.png) | ![Paperclip organization setup](services/workspace-gateway/static/paperclip-preview.png) |
+| ↓ **Create Quark workspace** | ↓ **Create T3 Code workspace** | ↓ **Create Paperclip workspace** |
+
+Use **Switch orchestrator** in Dashboard or Settings to change apps later. Save your work first.
+The switch stops running tasks and keeps your files in `/home/dev`. Each app keeps its own history
+and schedules. Your [persona and Bedrock access](docs/personas.md) stay the same.
 
 ## Local kind cluster
 
@@ -15,7 +29,7 @@ Your current Docker and kubectl contexts are restored afterwards. Use `kubectl -
 just install                    # asks for your settings, saves them in .env, and offers to run kind-up
 just kind-up                    # creates the cluster and builds workspace images from this checkout
 just kind-up-all                # kind-up plus every optional add-on (today: kind-monitoring; needs helm)
-just kind-open                  # http://localhost:8080/quark8s/settings (Chrome or Firefox), until Ctrl-C
+just kind-open                  # http://localhost:8080/quark8s/dashboard (Chrome or Firefox), until Ctrl-C
 just kind-as jane@example.com quark8s_users   # until the next kind-up, sign every browser in as someone else (here: not an admin)
 just kind-ssh                   # optional: SSH to workspaces, once QUARK8S_SSH is set (`just install`) and kind-up has run
 just kind-monitoring            # optional, needs helm: Prometheus, for /quark8s/admin/resources
@@ -23,14 +37,15 @@ just kind-migrate               # after an image change and kind-up: move existi
 just kind-down                  # delete the cluster (macOS: stop the VM); `just kind-down all` deletes the cached images too
 ```
 
-Open the settings URL, accept the first-visit notice, then choose **Create my workspace**. When it is ready, choose **Open** to pair the browser with Quark. Kind uses a fixed local identity. Keep this endpoint private.
+Open the dashboard URL, accept the first-visit notice, then select Quark, T3 Code or Paperclip and create your workspace. Open it from the dashboard. Kind uses a fixed local identity. Keep this endpoint private.
 
+- **Startup screen.** Keep `just kind-open` running while you start or update the cluster in another terminal. It holds the browser port open and reconnects to dev-sso. During a restart the dashboard shows which connection is pending and retries automatically every three seconds. Tailscale Serve can keep pointing at the same port. If `kind-open` itself is stopped, Tailscale can still return a 502.
 - **Settings.** `just install` saves them in `.env` (not in git); re-run it to change them. [.env-template](.env-template) lists them all.
 - **Personas.** Which tools a workspace has, by group: [docs/personas.md](docs/personas.md).
 - **Identity.** `dev-sso` (k8s/kind/base/dev-sso.yaml), an nginx in namespace `oauth2-proxy`, stands in for oauth2-proxy: it overwrites `X-Forwarded-Email`, `-User` and `-Groups` with the identity you gave (`QUARK8S_EMAIL` and `QUARK8S_GROUPS` in `.env`). There is no login and no ID token; the gateway's ID token check is in shadow mode, so it only logs `no Authorization header`. dev-sso exists only under `k8s/kind/`.
 - **What's real.** Substrate (kind profile: bundled Postgres, rustfs for snapshots, gVisor without KVM, from the released `ghcr.io/agent-substrate/substrate` images), the gateway built from this checkout, its NetworkPolicy, the `base` and `engineering` personas, idle and eviction suspend. The router allowlist and credential provider match eks-quark8s-1 (`scripts/install_substrate.py`), so identities match EKS.
 - **What's faked or smaller.** moto stands in for DynamoDB, KMS and Secrets Manager. Its state is in memory: when its pod restarts (a Docker or VM restart included), the gateway forgets every workspace, so delete the cluster (`just kind-down`) rather than reuse it. One worker; two workspaces of 2 CPU / 4 GiB (`WORKSPACE_CAP=2`). Kind builds workspace images from this checkout and pins them by digest in its local registry. Set `QUARK8S_IMAGES` to use already published images, or clear it to return to local builds.
-- **Not here.** The EKS deployment adds the `bedrock-users` persona, the Bedrock proxy, and the edge gateway.
+- **Not here.** The EKS deployment adds group-based Bedrock access, the Bedrock proxy, and the edge gateway.
 - **GitHub (optional).** `just kind-github-app <name>` registers your own GitHub App, which can be installed on any account or org ([docs/github-app.md](docs/github-app.md)), and keeps its OAuth client in `~/.config/quark8s/github-app.json`. After that `kind-up` copies it into moto and deploys `k8s/kind/github`: GitHub connect, github-credential-provider and the real egress policy, so git push and Bob work from the workspace. Without it, GitHub is off and egress is plain passthrough.
 - `just kind-demo` checks Substrate alone: upstream's counter actor is incremented, sync-suspended to rustfs and resumed with its memory intact. `just kind-up-substrate` installs only Substrate.
 
@@ -41,7 +56,7 @@ For managed AWS (`eks-quark8s-1`) and the minimal AWS option (`eks-quark8s-min-1
 ```mermaid
 flowchart LR
     User["Browser"] -->|SSO| Gateway["workspace-gateway"]
-    Gateway -->|resume and route| Workspace["Per-user workspace<br/>Quark + agents · gVisor<br/>persistent /home/dev"]
+    Gateway -->|resume and route| Workspace["Per-user workspace<br/>Quark, T3 Code or Paperclip + agents · gVisor<br/>persistent /home/dev"]
     Workspace --> Egress["Substrate egress gateway"]
     Egress -->|actor JWT| FinOps["Bedrock FinOps proxy"] --> Bedrock["Amazon Bedrock"]
     Egress -->|user token injected| GitHub["GitHub"]
@@ -49,12 +64,12 @@ flowchart LR
 ```
 
 1. Sign in through corporate SSO. `workspace-gateway` maps your identity to your workspace and serves the setup pages under `/quark8s/` (workspace creation, GitHub connection, git identity, Bob and Kiro keys).
-2. Substrate's router connects to that workspace, resuming it if suspended. HTTP and WebSocket traffic reach Quark, which serves its own web UI (`quarkd serve`, port 8080); agents and tools run in the container. The Quark desktop/phone apps wait for VPN access at the VPC level. SSH goes through its own gateway ([docs/architecture.md](docs/architecture.md#ssh)) and is off until set up.
-3. For the Bedrock persona, the egress gateway swaps the placeholder token for an actor JWT. The FinOps proxy checks quotas, records usage, and calls Bedrock through tagged application inference profiles.
+2. Substrate's router connects to that workspace, resuming it if suspended. HTTP and WebSocket traffic reach the selected orchestrator through `workspace-web` on port 8080; agents and tools run in the container. The Quark desktop/phone apps wait for VPN access at the VPC level. SSH goes through its own gateway ([docs/architecture.md](docs/architecture.md#ssh)) and is off until set up.
+3. For workspaces granted Bedrock access, the egress gateway swaps the placeholder token for an actor JWT. The FinOps proxy checks quotas, records usage, and calls Bedrock through tagged application inference profiles.
 4. GitHub and Bob requests get the user's token injected at the egress layer by `github-credential-provider`. The sandbox only holds placeholders; tokens and AWS credentials stay outside it.
 5. The gateway suspends idle workspaces to S3; the next request resumes them.
 
-`/home/dev` is a Substrate durable directory. It holds repositories, user configuration, and Quark state across workspace restarts and image upgrades. Tools baked into the image live under `/usr/local` and `/opt`.
+`/home/dev` is a Substrate durable directory. It holds repositories, user configuration, and orchestrator state across workspace restarts and image upgrades. Tools baked into the image live under `/usr/local` and `/opt`.
 
 ## Repository map
 
@@ -123,7 +138,7 @@ The `update-workspace-images` workflow does step 1 daily: it opens a bump PR and
 
 A rebuild or gateway deployment alone does not migrate existing actors. `just ws-up` handles the eks-quark8s-1 actor's template migration and `just ws-migrate` every workspace's. During the suspend-and-switch step they mark each workspace `updating`, so the gateway shows its users a status page instead of resuming the actor. Keep the previous template and image digest available for rollback.
 
-The `base` image ships Quark, Claude Code, Codex, Kiro and Bob. The `base`, `engineering` and `bedrock-users` personas use it after rollout. Only `bedrock-users` reaches Bedrock through `bedrock-finops-proxy`. The opt-in `sre` persona adds Pi and the AWS, Google Cloud and Azure CLIs. An admin can create an extra SRE workspace under Advanced settings. See [personas](docs/personas.md).
+The `base` image ships Quark, T3 Code, Paperclip, Claude Code, Codex, Kiro and Bob. The `base` and `engineering` personas use it. `BEDROCK_GROUPS` independently grants access through `bedrock-finops-proxy`. The opt-in `sre` persona adds Pi and the AWS, Google Cloud and Azure CLIs. An admin can create an extra SRE workspace under Advanced settings. See [personas](docs/personas.md).
 
 ## Pre-release check
 

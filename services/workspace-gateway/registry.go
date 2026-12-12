@@ -2,10 +2,10 @@ package main
 
 // Workspace registry in the users table (finops.tf):
 //   EMAIL#<email>   {user}                                    one claim per SSO identity
-//   USER#<id>       {email, ws_atespace, ws_actor, ws_status (creating/ready/failed/updating), ws_updated, ws_detail, persona, sso_groups, sso_groups_seen, git_name, git_email, bob_ct, bob_updated, kiro_ct, kiro_updated, github_*, idle_* (idle.go) ...}
+//   USER#<id>       {email, ws_atespace, ws_actor, ws_status (creating/ready/failed/updating), ws_updated, ws_detail, persona, orchestrator, bedrock, sso_groups, sso_groups_seen, git_name, git_email, bob_ct, bob_updated, kiro_ct, kiro_updated, github_*, idle_* (idle.go) ...}
 //   META#workspaces {n}                                       claimed workspaces, capped at WORKSPACE_CAP
 //   SEEN#<email>    {email, sso_seen, sso_groups, sso_groups_seen} an SSO visitor without a workspace (admin Groups page)
-//   WS#<id>#<name>  {email, user, name, ws_atespace, ws_actor, ws_status, ws_updated, ws_detail, persona, idle_* (idle.go)}
+//   WS#<id>#<name>  {email, user, name, ws_atespace, ws_actor, ws_status, ws_updated, ws_detail, persona, orchestrator, bedrock, idle_* (idle.go)}
 //                   an admin's extra workspace (extra.go): actor <name> in u-<id>; USER#<id> lists the names in extra_ws
 //   NAME#<name>     {user}                                    an extra workspace name, unique across users (it is a hostname)
 // and one request-log row per create/pair in the requests table (pk USER#<id>, sk <time>#<action>, 90-day TTL).
@@ -44,6 +44,7 @@ var (
 )
 
 type workspace struct {
+	workspaceConfig
 	User    string // USER#<User>; atespace u-<User>
 	Name    string // an extra workspace's name (extra.go); "" for the user's main workspace
 	Email   string // the owner's SSO email
@@ -85,13 +86,14 @@ type registry interface {
 	LookupUser(ctx context.Context, user string) (*workspace, error) // by USER#<user>; nil, nil: none
 	// Claim reserves a workspace for email (new = true), or returns the one it already has.
 	// persona is stored for a new workspace only; an existing one keeps its own.
-	Claim(ctx context.Context, email, persona string) (ws *workspace, isNew bool, err error)
+	Claim(ctx context.Context, email, persona string, cfg workspaceConfig) (ws *workspace, isNew bool, err error)
 	// Retry moves a failed (or stale creating) workspace back to creating; false if someone else already did.
 	Retry(ctx context.Context, user string, staleBefore time.Time) (bool, error)
 	SetStatus(ctx context.Context, user, status, detail string) error
 	// BeginUpdate marks the user's workspace name ("" the main one) updating with detail, only while it is ready (or
 	// updating since before staleBefore: an update whose replica died). False: it isn't, e.g. a second click got there first.
 	BeginUpdate(ctx context.Context, user, name, detail string, staleBefore time.Time) (bool, error)
+	FinishUpdate(ctx context.Context, user, name, ui string, switching bool) error
 	SetGitIdentity(ctx context.Context, user, name, email string) error
 	// SetGroups records the user's SSO groups (a groupList) for the admin page.
 	SetGroups(ctx context.Context, user, groups string) error
@@ -102,7 +104,7 @@ type registry interface {
 	// SetVisitorSeen records an SSO visit by email, which has no workspace, and its groups (a groupList; "": not sent).
 	SetVisitorSeen(ctx context.Context, email, groups string, at time.Time) error
 	// ClaimExtra reserves name (validWorkspaceName) for owner's new extra workspace with persona: errNameTaken, errFull.
-	ClaimExtra(ctx context.Context, owner *workspace, name, persona string) (*workspace, error)
+	ClaimExtra(ctx context.Context, owner *workspace, name, persona string, cfg workspaceConfig) (*workspace, error)
 	// Extra reads owner's extra workspace name; nil, nil when there is none (or it was deleted).
 	Extra(ctx context.Context, owner *workspace, name string) (*workspace, error)
 	SetExtraStatus(ctx context.Context, user, name, status, detail string) error
@@ -196,7 +198,7 @@ func (d *ddbRegistry) user(ctx context.Context, user string) (*workspace, string
 	}
 	ws := &workspace{User: user, Email: str(u.Item, "email"), Ref: actorRef{str(u.Item, "ws_atespace"), str(u.Item, "ws_actor")},
 		Status: str(u.Item, "ws_status"), Detail: str(u.Item, "ws_detail"),
-		Persona: str(u.Item, "persona"), Groups: str(u.Item, "sso_groups"), GitName: str(u.Item, "git_name"), GitEmail: str(u.Item, "git_email"), GitHubLogin: str(u.Item, "github_login"),
+		workspaceConfig: readConfig(u.Item), Persona: str(u.Item, "persona"), Groups: str(u.Item, "sso_groups"), GitName: str(u.Item, "git_name"), GitEmail: str(u.Item, "git_email"), GitHubLogin: str(u.Item, "github_login"),
 		GitHubID: num(u.Item, "github_id")}
 	ws.Updated = time.Unix(num(u.Item, "ws_updated"), 0)
 	ws.IdleTimeout = time.Duration(num(u.Item, "idle_timeout_min")) * time.Minute
@@ -232,17 +234,17 @@ func (d *ddbRegistry) user(ctx context.Context, user string) (*workspace, string
 	return ws, str(u.Item, "email"), nil
 }
 
-func (d *ddbRegistry) Claim(ctx context.Context, email, persona string) (*workspace, bool, error) {
+func (d *ddbRegistry) Claim(ctx context.Context, email, persona string, cfg workspaceConfig) (*workspace, bool, error) {
 	now := d.now().Unix()
 	for _, id := range userIDs(email) {
-		ws := &workspace{User: id, Ref: actorRef{"u-" + id, actorName}, Status: statusCreating, Persona: persona, Updated: time.Unix(now, 0)}
+		ws := &workspace{User: id, Ref: actorRef{"u-" + id, actorName}, Status: statusCreating, Persona: persona, workspaceConfig: cfg, Updated: time.Unix(now, 0)}
 		_, err := d.ddb.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: []types.TransactWriteItem{
 			{Put: &types.Put{TableName: &d.users, Item: map[string]types.AttributeValue{"pk": s("EMAIL#" + email), "user": s(id), "created": n(now)},
 				ConditionExpression: aws.String("attribute_not_exists(pk)")}},
 			{Update: &types.Update{TableName: &d.users, Key: key("USER#" + id),
-				UpdateExpression:          aws.String("SET email = :e, ws_atespace = :a, ws_actor = :n, ws_status = :st, ws_updated = :now, persona = :p"),
+				UpdateExpression:          aws.String("SET email = :e, ws_atespace = :a, ws_actor = :n, ws_status = :st, ws_updated = :now, persona = :p, orchestrator = :ui, bedrock = :br"),
 				ConditionExpression:       aws.String("attribute_not_exists(email)"),
-				ExpressionAttributeValues: map[string]types.AttributeValue{":e": s(email), ":a": s(ws.Ref.atespace), ":n": s(ws.Ref.name), ":st": s(statusCreating), ":now": n(now), ":p": s(persona)}}},
+				ExpressionAttributeValues: map[string]types.AttributeValue{":e": s(email), ":a": s(ws.Ref.atespace), ":n": s(ws.Ref.name), ":st": s(statusCreating), ":now": n(now), ":p": s(persona), ":ui": s(cfg.Orchestrator), ":br": &types.AttributeValueMemberBOOL{Value: cfg.Bedrock}}}},
 			{Update: &types.Update{TableName: &d.users, Key: key("META#workspaces"),
 				UpdateExpression:          aws.String("SET n = if_not_exists(n, :zero) + :one"),
 				ConditionExpression:       aws.String("attribute_not_exists(n) OR n < :cap"),
@@ -359,17 +361,17 @@ func (d *ddbRegistry) SetVisitorSeen(ctx context.Context, email, groups string, 
 
 func extraKey(user, name string) string { return "WS#" + user + "#" + name }
 
-func (d *ddbRegistry) ClaimExtra(ctx context.Context, owner *workspace, name, persona string) (*workspace, error) {
+func (d *ddbRegistry) ClaimExtra(ctx context.Context, owner *workspace, name, persona string, cfg workspaceConfig) (*workspace, error) {
 	now := d.now().Unix()
 	ws := &workspace{User: owner.User, Email: owner.Email, Name: name, Ref: actorRef{owner.Ref.atespace, name}, Status: statusCreating,
-		Persona: persona, Updated: time.Unix(now, 0)}
+		Persona: persona, workspaceConfig: cfg, Updated: time.Unix(now, 0)}
 	_, err := d.ddb.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: []types.TransactWriteItem{
 		{Update: &types.Update{TableName: &d.users, Key: key("NAME#" + name), // a deleted workspace's name is free again
 			UpdateExpression: aws.String("SET #u = :u"), ConditionExpression: aws.String("attribute_not_exists(#u)"),
 			ExpressionAttributeNames: map[string]string{"#u": "user"}, ExpressionAttributeValues: map[string]types.AttributeValue{":u": s(owner.User)}}},
 		{Put: &types.Put{TableName: &d.users, Item: map[string]types.AttributeValue{"pk": s(extraKey(owner.User, name)),
 			"email": s(owner.Email), "user": s(owner.User), "name": s(name), "ws_atespace": s(ws.Ref.atespace), "ws_actor": s(name),
-			"ws_status": s(statusCreating), "ws_updated": n(now), "persona": s(persona)},
+			"ws_status": s(statusCreating), "ws_updated": n(now), "persona": s(persona), "orchestrator": s(cfg.Orchestrator), "bedrock": &types.AttributeValueMemberBOOL{Value: cfg.Bedrock}},
 			ConditionExpression:       aws.String("attribute_not_exists(pk) OR ws_status = :deleted"),
 			ExpressionAttributeValues: map[string]types.AttributeValue{":deleted": s(statusDeleted)}}},
 		{Update: &types.Update{TableName: &d.users, Key: key("USER#" + owner.User),
@@ -404,8 +406,14 @@ func (d *ddbRegistry) Extra(ctx context.Context, owner *workspace, name string) 
 		return nil, err
 	}
 	ws := &workspace{User: owner.User, Email: owner.Email, Name: name, Ref: actorRef{str(it.Item, "ws_atespace"), str(it.Item, "ws_actor")},
-		Status: str(it.Item, "ws_status"), Detail: str(it.Item, "ws_detail"), Persona: str(it.Item, "persona"),
+		Status: str(it.Item, "ws_status"), Detail: str(it.Item, "ws_detail"), workspaceConfig: readConfig(it.Item), Persona: str(it.Item, "persona"),
 		Updated: unix(it.Item, "ws_updated"), IdleSuspended: unix(it.Item, "idle_suspended")}
+	if ws.Status == statusUpdating && d.now().Sub(ws.Updated) > staleUpdate {
+		ws.Status = statusReady
+	}
+	if ws.Persona == "" {
+		ws.Persona = defaultPersona
+	}
 	if ws.Ref.atespace != owner.Ref.atespace || !dnsLabel.MatchString(ws.Ref.name) {
 		return nil, errors.New("registry: " + extraKey(owner.User, name) + " is not in its owner's atespace")
 	}
@@ -452,5 +460,34 @@ func (d *ddbRegistry) Log(ctx context.Context, e requestLog) error {
 		}
 	}
 	_, err := d.ddb.PutItem(ctx, &dynamodb.PutItemInput{TableName: &d.reqs, Item: item})
+	return err
+}
+
+func readConfig(item map[string]types.AttributeValue) workspaceConfig {
+	ui := str(item, "orchestrator")
+	if ui == "" {
+		ui = "quark"
+		if str(item, "persona") == "t3" {
+			ui = "t3"
+		}
+	}
+	return workspaceConfig{Orchestrator: ui, Bedrock: boolAttr(item, "bedrock")}
+}
+
+// Publish the new orchestrator and ready status together, only after the actor was repointed.
+func (d *ddbRegistry) FinishUpdate(ctx context.Context, user, name, ui string, switching bool) error {
+	k := "USER#" + user
+	if name != "" {
+		k = extraKey(user, name)
+	}
+	expr := "SET orchestrator = :ui, ws_status = :ready, ws_updated = :now, ws_detail = :empty"
+	if switching {
+		// A suspended app's deadline belongs only to that app.
+		expr += " REMOVE idle_wake_at"
+	}
+	_, err := d.ddb.UpdateItem(ctx, &dynamodb.UpdateItemInput{TableName: &d.users, Key: key(k),
+		UpdateExpression:          aws.String(expr),
+		ConditionExpression:       aws.String("ws_status = :updating"),
+		ExpressionAttributeValues: map[string]types.AttributeValue{":ui": s(ui), ":ready": s(statusReady), ":updating": s(statusUpdating), ":now": n(d.now().Unix()), ":empty": s("")}})
 	return err
 }

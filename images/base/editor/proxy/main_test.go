@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func TestEditorOriginPolicy(t *testing.T) {
@@ -50,6 +51,7 @@ func TestPrimaryPortPolicy(t *testing.T) {
 		{ui: "", want: "8082"},
 		{ui: "quark", want: "8082"},
 		{ui: "QUARK", want: "8082"},
+		{ui: "paperclip", want: "8084"},
 		{ui: "t3", want: "8083"},
 		{ui: " T3 ", want: "8083"},
 		{ui: "other", wantErr: true},
@@ -76,5 +78,49 @@ func TestWorkspaceRoutes(t *testing.T) {
 		if w.Code != want {
 			t.Errorf("%s returned %d, want %d", path, w.Code, want)
 		}
+	}
+}
+
+func TestPaperclipOrigin(t *testing.T) {
+	for _, origin := range []string{"", "https://elsewhere.example"} {
+		r := httptest.NewRequest("POST", "https://workspace.example/api/companies", nil)
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		w := httptest.NewRecorder()
+		paperclipHandler(http.NotFoundHandler(), nil).ServeHTTP(w, r)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("%q: got %d", origin, w.Code)
+		}
+	}
+}
+
+func TestPaperclipReadiness(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-release
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	ready := waitForPaperclip(server.URL)
+	handler := paperclipHandler(http.NotFoundHandler(), ready)
+	check := func(want int) {
+		r := httptest.NewRequest("GET", "http://workspace.example/quark8s/ready", nil)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Errorf("got %d, want %d", w.Code, want)
+		}
+	}
+	<-started
+	check(503)
+	check(503)
+	close(release)
+	select {
+	case <-ready:
+		check(200)
+	case <-time.After(3 * time.Second):
+		t.Fatal("never ready")
 	}
 }

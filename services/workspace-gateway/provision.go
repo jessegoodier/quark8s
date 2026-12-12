@@ -15,7 +15,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -34,7 +33,7 @@ import (
 
 type provisioner interface {
 	// Provision creates atespace, template, actor and egress policy as needed and resumes the actor until it runs.
-	// The template is the persona's (persona.go); the egress policy is egressPolicy's (persona and opts).
+	// The template combines persona and orchestrator. Only explicit grants add egress rules.
 	Provision(ctx context.Context, ref actorRef, persona string, opts egressOptions) error
 	// EgressPolicy replaces the actor's egress policy with egressPolicy's. Running actors use it from their next
 	// connection. An actor that doesn't exist (yet) is left alone: Provision gives it the policy.
@@ -58,7 +57,7 @@ type ateProvisioner struct {
 	caFile           string // servicedns ClusterTrustBundle (same signer as the router's serving cert)
 	tokenFile        string // projected ServiceAccount token, audience api.ate-system.svc
 	templateDir      string // holds k8s/workspaces/template-<persona>.yaml (protojson as YAML)
-	egressFile       string // k8s/workspaces/egress-policy.yaml; the per-persona and Kiro rules beside it (egressPolicy)
+	egressFile       string // k8s/workspaces/egress-policy.yaml; the Bedrock and Kiro rules beside it (egressPolicy)
 	image            string // overrides the base persona's image when set
 	pairPort         int
 	pair             *http.Client // DialContext through atenet-router
@@ -133,6 +132,7 @@ func ignoreExists(err error) error {
 
 // egressOptions are the per-user parts of an actor's egress policy.
 type egressOptions struct {
+	workspaceConfig
 	// KiroAPIKey: the user saved a Kiro API key (kiro.go), so Kiro's hosts get it at egress.
 	KiroAPIKey bool
 }
@@ -147,7 +147,7 @@ func (p *ateProvisioner) hasKiroRules() bool {
 
 // egressPolicy is an actor's egress policy, built from three rule sets, in this order:
 //   - egress-policy.yaml, everyone's: open passthrough, plus GitHub and Bob credentials.
-//   - egress-policy-<persona>.yaml, if the persona has one (bedrock-users: bedrock-proxy). No file: no extra rules.
+//   - egress-rules-bedrock.yaml only for an explicit Bedrock grant.
 //   - egress-rules-kiro-api-key.yaml, only with opts.KiroAPIKey. Without a saved key these rules would overwrite a
 //     `kiro-cli login` token and answer 403 to everyone else, so no saved key means no rules (the file says more).
 //
@@ -163,11 +163,12 @@ func (p *ateProvisioner) egressPolicy(ref actorRef, persona string, opts egressO
 	if err != nil {
 		return nil, err
 	}
-	switch extra, err := loadProto[ateapi.EgressPolicy](strings.TrimSuffix(p.egressFile, ".yaml") + "-" + persona + ".yaml"); {
-	case err == nil:
+	if opts.Bedrock {
+		extra, err := loadProto[ateapi.EgressPolicy](filepath.Join(filepath.Dir(p.egressFile), "egress-rules-bedrock.yaml"))
+		if err != nil {
+			return nil, err
+		}
 		pol.Rules = append(pol.Rules, extra.Rules...)
-	case !errors.Is(err, fs.ErrNotExist):
-		return nil, err
 	}
 	if opts.KiroAPIKey {
 		kiro, err := loadProto[ateapi.EgressPolicy](filepath.Join(filepath.Dir(p.egressFile), kiroRulesFile))
@@ -214,15 +215,11 @@ func (p *ateProvisioner) EgressPolicy(ctx context.Context, ref actorRef, persona
 	}
 	defer done()
 	obj := &ateapi.ObjectRef{Atespace: ref.atespace, Name: ref.name}
-	a, err := c.GetActor(ctx, &ateapi.GetActorRequest{Actor: obj})
+	_, err = c.GetActor(ctx, &ateapi.GetActorRequest{Actor: obj})
 	if status.Code(err) == codes.NotFound {
 		return nil
 	} else if err != nil {
 		return fmt.Errorf("get actor: %w", err)
-	}
-	// Prefer the live actor template's persona: `ws-migrate --assign` updates the actor without touching USER#.persona.
-	if m := personaOf.FindStringSubmatch(a.GetActorTemplate().GetName()); m != nil {
-		persona = m[1]
 	}
 	pol, err := p.egressPolicy(ref, persona, opts)
 	if err != nil {
@@ -242,7 +239,7 @@ func (p *ateProvisioner) Provision(ctx context.Context, ref actorRef, persona st
 	if err != nil {
 		return err
 	}
-	tmpl, err := loadProto[ateapi.ActorTemplate](templatePath(p.templateDir, persona))
+	tmpl, err := p.actorTemplate(persona, opts.workspaceConfig)
 	if err != nil {
 		return err
 	}
@@ -325,7 +322,7 @@ func (p *ateProvisioner) Upgrade(ctx context.Context, ref actorRef, persona stri
 	if err != nil {
 		return err
 	}
-	tmpl, err := loadProto[ateapi.ActorTemplate](templatePath(p.templateDir, persona))
+	tmpl, err := p.actorTemplate(persona, opts.workspaceConfig)
 	if err != nil {
 		return err
 	}

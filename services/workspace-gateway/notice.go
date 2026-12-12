@@ -21,7 +21,7 @@ var firstVisitPage = template.Must(template.New("n").Parse(pageHead + `<title>Be
 <div class="box">
 <ul class="plain">
 <li><b>Usage data is collected.</b> For workspaces using the Bedrock proxy, the platform records model usage and cost
-and logs Claude prompts by default. Workspace images disable tool telemetry by default.</li>
+and logs Claude prompts by default. Workspace images disable tool telemetry by default, including Paperclip analytics.</li>
 </ul>
 <form method="post" action="/quark8s/notice"><button class="btn primary">I understand, continue</button></form>
 </div></div>` + pageEnd))

@@ -225,7 +225,8 @@ func TestPreCreationSSHKeysInjectedOnProvision(t *testing.T) {
 	}
 
 	// 3. User creates workspace -> provision() migrates pre-creation keys and calls AuthorizedKeys.
-	req = httptest.NewRequest(http.MethodPost, "/quark8s/create", nil)
+	req = httptest.NewRequest(http.MethodPost, "/quark8s/create", strings.NewReader("orchestrator=quark"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Host = "quark8s.example"
 	req.Header.Set("Origin", "https://quark8s.example")
 	req.Header.Set("X-Forwarded-Email", "jane@example.org")

@@ -23,7 +23,7 @@ Then add the family to `bedrock_families` (infra/terraform/envs/eks-quark8s-1/be
 Every page quark8s serves itself (settings, admin, notices, errors, anything new) follows these rules:
 
 - **Path:** under `/quark8s/` (`/quark8s/settings`, `/quark8s/admin`, ...). The rest of the host
-  belongs to the user's Quark, which owns `/settings/*` and other top-level paths. When a page moves, add its old path to
+  belongs to the selected orchestrator, which owns `/settings/*` and other top-level paths. When a page moves, add its old path to
   `legacyRedirect` (services/workspace-gateway/gateway.go). The one exception is a URL registered with an outside
   service, like the GitHub App's `/github/callback`; leave it where it is and note why next to the route.
 - **Theme:** the one `/quark8s/settings` uses, from services/workspace-gateway/ui.go: `pageHead` + `pageBar` (or
@@ -39,12 +39,32 @@ Every page quark8s serves itself (settings, admin, notices, errors, anything new
 - **Extra workspaces** that already exist (listing, opening, updating, deleting) follow `mayUseExtraWorkspaces`
   (`extraWorkspaceAccess`, persona.go): admins, plus `MULTI_WORKSPACE_GROUPS` (`quark8s_multi_workspaces`, a placeholder
   nobody is in yet). Code that lists or acts on a user's workspaces must handle more than one for any user, not only admins.
-- **Dashboard** (`/quark8s/dashboard`, where `/quark8s` lands): each workspace's persona and version, and a self-service
+- **Dashboard** (`/quark8s/dashboard`, where `/quark8s` lands): each workspace's orchestrator, tools, persona and version, and a self-service
   update to the version its persona pins (services/workspace-gateway/dashboard.go). Its notes come from
   `k8s/workspaces/changelog.yaml` (drafted by `scripts/image-changelog.py` in each image bump; edit it for users) and
   `k8s/workspaces/image-versions.yaml` (written by `scripts/image-push.py`).
 - **SSH gateway access** also requires admin membership. Group and user settings can further restrict access.
   `SSH_ACCESS` selects the transport (`disabled` by default).
+
+## Provisioning rules
+
+- New users land on `/quark8s/setup`. Require an explicit `quark`, `t3` or `paperclip` orchestrator for **every** new
+  workspace, including admin-created extras. Store it per workspace. Start only the selected orchestrator.
+  Switch from Dashboard or Settings with a same-origin POST, the existing update lock and a durable home.
+  Preserve the choice on retries, image updates and persona changes. Only T3 needs browser pairing.
+- Personas describe installed tools only. Show the team assignment and tools read-only to regular users.
+  Keep `PERSONA_GROUPS` ordered, admin overrides and extra-only SRE. Never add an orchestrator or access
+  entitlement as a persona. Keep the tool summary in setup.go aligned with the images.
+- Bedrock is a separate SSO grant. At claim time check `BEDROCK_GROUPS` against authenticated groups,
+  default deny. Only granted workspaces get both `bedrock-env.yaml` and `egress-rules-bedrock.yaml`.
+  Never infer a grant from admin access, tool selection, a submitted form or an orchestrator.
+- Keep immutable template variants in sync across gateway, kind and EKS fleet updates. The name is
+  optional `t3-` or `paperclip-`, then optional `br-`, then the versioned persona template name. Bump the underlying
+  template version when changing shared variant settings. See docs/personas.md.
+- Paperclip runs privately on loopback with its own embedded PostgreSQL under the workspace home.
+  Keep the read-only probe in `images/base/paperclip/activity.mjs` aligned with the pinned server.
+  Use `/quark8s/ready` for Paperclip readiness. Verify wake deadlines with the image smoke test. Send only aggregate activity and deadlines to
+  the gateway. A failed probe must prevent idle suspension. Clear stale wakes on orchestrator switches.
 
 ## Workspace telemetry: off
 

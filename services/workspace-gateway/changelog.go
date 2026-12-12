@@ -85,6 +85,7 @@ func readYAML(path string, v any) error {
 
 // imageOf is the image version template runs; "" when unknown.
 func (c *changelog) imageOf(template string) string {
+	template = sourceTemplate(template)
 	if c != nil && c.images[template] != "" {
 		return c.images[template]
 	}

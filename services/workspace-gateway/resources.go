@@ -54,7 +54,7 @@ var resourceWindows = map[string]time.Duration{
 
 // Usage expressions. %s is a range for rate(). wsLabels adds the persona label, from the template name as personaOf does.
 const (
-	wsLabels = `label_replace(%s, "persona", "$1", "ate_template_name", "workspace-([a-z0-9-]+)-v[0-9]+")`
+	wsLabels = `label_replace(%s, "persona", "$1", "ate_template_name", "(?:(?:t3|paperclip)-)?(?:br-)?workspace-([a-z0-9-]+)-v[0-9]+")`
 	wsBy     = "ate_template_atespace, persona"
 	podMem   = `container_memory_working_set_bytes{container!=""}`
 	podCPU   = `rate(container_cpu_usage_seconds_total{container!=""}[%s])`

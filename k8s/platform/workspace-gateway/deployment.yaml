@@ -99,11 +99,13 @@ spec:
               value: /var/run/router-client/router-ca.pem
             - name: WORKSPACE_TEMPLATE_DIR # template-<persona>.yaml, one per persona (kustomization.yaml)
               value: /etc/workspace-gateway
-            # - name: DEFAULT_PERSONA # default: base (Quark, Claude Code, Codex; no Bedrock)
+            # - name: DEFAULT_PERSONA # default: base
             # New workspaces: the first matching group (X-Forwarded-Groups from oauth2-proxy) listed here picks the persona;
             # no match: DEFAULT_PERSONA (docs/personas.md). A group must also be in oauth2-proxy's allowed_groups to get in at all.
             - name: PERSONA_GROUPS
-              value: quark8s_profile_bedrock_users=bedrock-users,quark8s_profile_engineering=engineering
+              value: quark8s_profile_engineering=engineering
+            - name: BEDROCK_GROUPS
+              value: quark8s_profile_bedrock_users
             # Comma-separated list of SSO groups whose members are admins: the admin pages, advanced settings, any persona.
             # Unset: quark8s_admins (persona.go). Members of no listed group are not admins.
             - name: ADMIN_GROUPS

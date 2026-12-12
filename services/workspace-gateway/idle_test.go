@@ -472,16 +472,16 @@ func TestDDBIdleStore(t *testing.T) {
 	_ = d.MarkAwake(ctx, "USER#jane", idleNow)
 	_ = d.MarkEvicted(ctx, "USER#jane", idleNow, time.Time{})
 	_ = d.MarkEvicted(ctx, "USER#jane", idleNow, idleNow)
-	for i, want := range []string{
-		"SET idle_suspended = :at REMOVE idle_awake_since, idle_wake_at",
-		"SET idle_suspended = :at, idle_wake_at = :w REMOVE idle_awake_since",
-		"SET idle_awake_since = :t REMOVE idle_wake_at",
-		"SET evict_suspended = :at REMOVE idle_awake_since, idle_wake_at",
-		"SET evict_suspended = :at, idle_wake_at = :w REMOVE idle_awake_since",
+	for i, tc := range []struct{ expr, cond string }{
+		{"SET idle_suspended = :at REMOVE idle_awake_since, idle_wake_at", "attribute_exists(email) AND ws_status = :ready"},
+		{"SET idle_suspended = :at, idle_wake_at = :w REMOVE idle_awake_since", "attribute_exists(email) AND ws_status = :ready"},
+		{"SET idle_awake_since = :t REMOVE idle_wake_at", "attribute_exists(email)"},
+		{"SET evict_suspended = :at REMOVE idle_awake_since, idle_wake_at", "attribute_exists(email) AND ws_status = :ready"},
+		{"SET evict_suspended = :at, idle_wake_at = :w REMOVE idle_awake_since", "attribute_exists(email) AND ws_status = :ready"},
 	} {
 		u := f.updates[i]
-		if aws.ToString(u.UpdateExpression) != want || str(u.Key, "pk") != "USER#jane" || aws.ToString(u.ConditionExpression) != "attribute_exists(email)" {
-			t.Errorf("update %d: %s", i, aws.ToString(u.UpdateExpression))
+		if aws.ToString(u.UpdateExpression) != tc.expr || str(u.Key, "pk") != "USER#jane" || aws.ToString(u.ConditionExpression) != tc.cond {
+			t.Errorf("update %d: expr=%q cond=%q", i, aws.ToString(u.UpdateExpression), aws.ToString(u.ConditionExpression))
 		}
 	}
 

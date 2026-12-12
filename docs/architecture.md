@@ -30,7 +30,7 @@ flowchart LR
 
     subgraph Actor["Workspace actor · gVisor · atespace u-&lt;id&gt;"]
         Web["workspace-web :8080"]
-        Quark["Quark hosted UI · loopback :8082"]
+        Orchestrator["Quark :8082, T3 Code :8083 or Paperclip :8084 · loopback"]
         Editor["VSCodium Web · loopback :8787"]
         Pair["workspace-pairing :8081"]
         SSHD["sshd :2222"]
@@ -48,7 +48,7 @@ flowchart LR
     GW --> Router
     SSHClient["ssh"] --> SSHGW["ssh-gateway"] --> Router
     Router --> Web & Pair
-    Web --> Quark & Editor
+    Web --> Orchestrator & Editor
     Pair --> SSHD
     Actor --> Egress
     Egress --> FinOps --> Bedrock
@@ -76,7 +76,11 @@ oauth2-proxy sets `X-Forwarded-Email`; the gateway trusts only that header, and 
 admits only oauth2-proxy, and oauth2-proxy also forwards the user's OIDC ID token (`Authorization: Bearer`), whose
 signature, audience, email and groups the gateway verifies (`idtoken.go`; shadow mode, log-only, until `ID_TOKEN_ENFORCE=true`;
 [id-token-enforcement.md](id-token-enforcement.md) is the rollout).
-It strips SSO cookies and tokens, `Authorization` included, before forwarding. Quark has no login or pairing of its own: oauth2-proxy and the gateway are the only auth.
+For Paperclip, workspace-web checks the browser origin for writes and WebSockets before substituting
+the loopback Host and Origin. Paperclip runs in local trusted mode. Its embedded PostgreSQL listener
+is private to the workspace. Only aggregate activity and the next deadline cross the idle probe boundary.
+
+The gateway strips SSO cookies and tokens, `Authorization` included, before forwarding. Quark has no login or pairing of its own: oauth2-proxy and the gateway are the only auth.
 
 ```mermaid
 sequenceDiagram
@@ -85,7 +89,7 @@ sequenceDiagram
     participant G as workspace-gateway
     participant D as DynamoDB users
     participant R as atenet-router
-    participant A as Actor (quarkd serve)
+    participant A as Actor (workspace-web)
 
     B->>O: HTTPS / WebSocket
     O->>O: OIDC SSO session
@@ -100,15 +104,20 @@ sequenceDiagram
         R->>A: resume if suspended
         R-->>G: 503/504 while resuming
         G->>R: retry up to RESUME_WAIT (90 s)
-        A-->>B: Quark or VSCodium UI / WebSocket
+        A-->>B: Selected orchestrator or VSCodium UI / WebSocket
     end
 ```
 
 ## Model calls (Bedrock)
 
-Every image has Claude Code and Codex, which users sign in to themselves; those calls go straight to the provider. Only
-the `bedrock-users` persona uses Bedrock: only its egress policy (`k8s/workspaces/egress-policy-bedrock-users.yaml`) adds
-the bedrock-proxy rule. The sandbox holds a placeholder bearer token; the egress gateway swaps it for a short-lived actor JWT.
+Each workspace stores its orchestrator, tool persona and Bedrock grant separately. The gateway composes an
+immutable template from the persona image and a variant prefix (`t3-` or `paperclip-` when selected, followed by `br-` for Bedrock).
+The workspace web proxy forwards `/` to the selected app and `/code/` to VSCodium. A switch takes the same
+update lock as an image upgrade, suspends the actor, repoints it and records the new app on success.
+The next open cold-boots with the same durable home.
+
+Only membership in `BEDROCK_GROUPS` at creation enables the Claude Code settings and
+`k8s/workspaces/egress-rules-bedrock.yaml`. The sandbox holds a placeholder bearer token; the egress gateway swaps it for a short-lived actor JWT.
 
 ```mermaid
 sequenceDiagram
@@ -211,11 +220,11 @@ anything (no KMS) or write to DynamoDB.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> creating: claim on /quark8s/settings
+    [*] --> creating: claim on /quark8s/setup
     creating --> ready: actor + egress policy created
     creating --> failed
     ready --> suspended: idle / eviction / stale SSO / just sleep
-    suspended --> ready: next request (router resume) or scheduled Quark task
+    suspended --> ready: next request (router resume) or scheduled task
     ready --> updating: workspace.py migrate / ws-up
     updating --> ready: on new template, /home/dev kept
 ```
@@ -224,10 +233,10 @@ stateDiagram-v2
   `k8s/workspaces/template-<persona>.yaml`, picked from `PERSONA_GROUPS` by SSO group, else the default ([personas.md](personas.md)). Admins can pick
   any persona and add extra workspaces (`<name>` actors in the same atespace, sharing the owner's quota and tokens).
 - **Suspend.** Substrate never suspends on its own. The gateway's idle controller (one leader replica) sync-suspends a
-  workspace when Bedrock, Quark runs and uptime have all been quiet for its idle timeout, and on worker eviction
+  workspace when Bedrock, orchestrator activity and uptime have all been quiet for its idle timeout, and on worker eviction
   (SIGTERM, reported on `:8081/eviction`). It also hard-sleeps a workspace whose owner has had no SSO visit for
   `SSO_STALE_AFTER` (24 h). Snapshots go to S3.
-- **State.** `/home/dev` is a Substrate durable directory: repos, config and Quark state survive restarts, template
+- **State.** `/home/dev` is a Substrate durable directory: repos, config and orchestrator state survive restarts, template
   migrations and `just sleep`. Image tools live under `/usr/local` and `/opt`.
 
 ## Network security

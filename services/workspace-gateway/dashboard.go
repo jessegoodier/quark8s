@@ -43,6 +43,7 @@ type changeView struct {
 }
 
 type dashboardView struct {
+	Admin                         bool
 	Email, Initial, Error, Notice string
 	Status                        string // the main workspace's; "" when there is none
 	Cards                         []dashboardCard
@@ -60,6 +61,7 @@ type updateView struct {
 }
 
 const dashboardCSS = `
+.ws-tools{padding:0 16px 16px}.ws-tools details{margin-top:12px}
 .cards{display:grid;gap:16px;margin-bottom:32px}
 .ws-card{margin:0;padding:0}
 .ws-card>:first-child{border-radius:5px 5px 0 0}.ws-card>:last-child{border-radius:0 0 5px 5px}
@@ -117,28 +119,31 @@ const versionTip = `{{define "versionTip"}}<span class="tip-wrap"><button type="
 
 var dashboardPage = template.Must(template.New("d").Parse(changeDrawers + versionTip + pageHead + `<title>Dashboard · quark8s</title>
 {{if .Refresh}}<meta http-equiv="refresh" content="5">{{end}}
-<style>` + dashboardCSS + `</style>` + pageBar + `
+<style>` + dashboardCSS + choiceCSS + `</style>` + pageBar + `
 <div class="user"><div class="avatar" aria-hidden="true">{{.Initial}}</div><div><b>{{.Email}}</b><span>Your workspaces</span></div></div>
 {{if .Error}}<div class="flash err" role="alert">{{.Error}}</div>{{end}}
 {{if .Notice}}<div class="flash ok" role="status">{{.Notice}}</div>{{end}}
-<h1>Dashboard</h1>
+<h1 class="row">Dashboard{{if and .Admin .Status}}<a style="margin-left:auto" class="btn" href="/quark8s/settings/advanced#new-workspace">+ New workspace</a>{{end}}</h1>
 {{if not .Status}}
-<div class="box"><p>You don't have a workspace yet. It's a persistent Linux environment with Quark and coding agents.</p>
-<a class="btn primary" href="` + settingsPath + `#workspace">Set up your workspace</a></div>
+<div class="box"><p>You don't have a workspace yet. It's a persistent Linux environment with your choice of orchestrator.</p>
+<a class="btn primary" href="` + setupPath + `">Set up your workspace</a></div>
 {{else}}
 <div class="cards">
 {{range .Cards}}
 <article class="box ws-card" aria-labelledby="ws-{{.Label}}">
 <div class="ws-head">
-<div class="who"><h2 id="ws-{{.Label}}">{{.Label}}{{if .Current}}<span class="tag">this browser</span>{{end}}</h2><span class="mono muted">{{.Ref}}</span></div>
+<img width="34" height="34" alt="" src="{{if eq .Orchestrator "t3"}}/quark8s/static/t3.png{{else if eq .Orchestrator "paperclip"}}/quark8s/static/paperclip.svg{{else}}/quark8s/static/quark.svg{{end}}"><div class="who"><h2 id="ws-{{.Label}}">{{.Label}}{{if .Current}}<span class="tag">this browser</span>{{end}}</h2><span class="mono muted">{{.Ref}}</span></div>
 <span class="pill {{.Status}}">{{.StatusLabel}}</span>
-{{if eq .Status "ready"}}<a class="btn primary" href="{{.Open}}" target="_blank" rel="noopener" aria-label="Open {{.Label}} (opens in a new tab)">Open <span aria-hidden="true">↗</span></a>{{end}}
+{{if eq .Status "ready"}}<a class="btn primary" href="{{.Open}}" target="_blank" rel="noopener" aria-label="Open {{.Label}} (opens in a new tab)">Open {{.UIName}} <span aria-hidden="true">↗</span></a>{{if .Current}}<a class="btn" target="_blank" rel="noopener" href="/code/">VSCodium ↗</a>{{end}}{{end}}
 </div>
 <dl class="facts">
+<div><dt>Orchestrator</dt><dd>{{.UIName}}</dd></div>
 <div><dt>Persona</dt><dd>{{.Persona}}</dd></div>
 <div><dt>Running</dt><dd><span class="mono">{{or .Version "-"}}</span>{{if .Image}} <span class="muted">· image {{.Image}}</span>{{end}}</dd></div>
 <div><dt>Latest</dt><dd><span class="mono">{{or .LatestVersion "-"}}</span>{{if .LatestImage}} <span class="muted">· image {{.LatestImage}}</span>{{end}}</dd></div>
 </dl>
+<div class="ws-tools">` + toolList + `{{if .Bedrock}}<p>Amazon Bedrock enabled</p>{{end}}
+{{if and $.Updates .Latest (eq .Status "ready")}}` + switchForm + `{{end}}</div>
 {{if eq .State "current"}}<div class="state current"><div class="what"><b>✓ Up to date</b> <span class="muted">It runs the latest {{.Persona}} version.</span></div></div>
 {{else if eq .State "update"}}<div class="state update"><div class="what"><b>Update available</b> <span class="mono">{{.Version}} → {{.LatestVersion}}</span>{{template "versionTip"}}
 {{if .Pending}}<br><span class="muted small">{{len .Pending}} release{{if gt (len .Pending) 1}}s{{end}} of changes: {{(index .Pending 0).Title}}{{if gt (len .Pending) 1}}, and more{{end}}</span>{{end}}</div>
@@ -146,7 +151,7 @@ var dashboardPage = template.Must(template.New("d").Parse(changeDrawers + versio
 {{else if eq .State "unknown"}}<div class="state unknown"><div class="what">Its version can't be read right now. Reload in a minute.</div></div>{{end}}
 {{if and (eq .Status "ready") .Detail}}<div class="state unknown"><div class="what">{{.Detail}}</div></div>
 {{else if eq .Status "updating"}}<div class="state update"><div class="what"><b>Updating</b> <span class="muted">{{or .Detail "Preparing the update"}}. Your files are kept; this page refreshes by itself.</span></div></div>
-{{else if eq .Status "creating"}}<div class="state unknown"><div class="what">Being created. This takes about a minute.</div></div>
+{{else if eq .Status "creating"}}<div class="state unknown"><div class="what">Creating your workspace. This takes about a minute. <a href="/quark8s/settings#github">Connect GitHub while you wait</a>.</div></div>
 {{else if eq .Status "failed"}}<div class="state unknown"><div class="what">Creating it failed. <a href="` + settingsPath + `#workspace">Try again in Settings</a>.</div></div>{{end}}
 </article>
 {{end}}
@@ -177,9 +182,9 @@ var updatePage = template.Must(template.New("u").Parse(changeDrawers + versionTi
 fixes and tool updates without user-facing changes.</div>{{end}}
 <h2 class="sub">What happens</h2>
 <div class="box"><ul class="plain">
-<li>quark8s saves a snapshot of your workspace and stops it. Open Quark, editor and terminal sessions disconnect.</li>
+<li>quark8s saves a snapshot of your workspace and stops it. Open {{.Card.UIName}}, editor and terminal sessions disconnect.</li>
 <li>It switches to the new image. That takes a few minutes; your workspace shows its progress meanwhile.</li>
-<li><b>Kept:</b> everything in your home directory (<code>/home/dev</code>): repositories, settings, agent and Quark history.</li>
+<li><b>Kept:</b> everything in your home directory (<code>/home/dev</code>): repositories, settings, agent and {{.Card.UIName}} history.</li>
 <li><b>Not kept:</b> anything outside it, like system packages you installed, files in <code>/tmp</code>, and running processes.</li>
 <li>The next time you open it, it starts fresh, which takes about a minute.</li>
 </ul></div>
@@ -217,15 +222,15 @@ func (g *gateway) dashboard(w http.ResponseWriter, r *http.Request, email string
 	if err == nil {
 		g.noteVisitor(ws, email, r)
 	}
-	if err == nil && ws == nil { // nothing to show yet: settings is where a workspace is created
-		http.Redirect(w, r, settingsPath+"#workspace", http.StatusSeeOther)
+	if err == nil && ws == nil { // new workspace setup
+		http.Redirect(w, r, setupPath, http.StatusSeeOther)
 		return
 	}
 	g.renderDashboard(w, r, email, ws, errText(err, "Looking up your workspace failed. Reload to try again."), "")
 }
 
 func (g *gateway) renderDashboard(w http.ResponseWriter, r *http.Request, email string, ws *workspace, errMsg, notice string) {
-	v := dashboardView{Email: email, Initial: strings.ToUpper(string([]rune(email)[:1])), Error: errMsg, Notice: notice,
+	v := dashboardView{Admin: g.isAdmin(r), Email: email, Initial: strings.ToUpper(string([]rune(email)[:1])), Error: errMsg, Notice: notice,
 		Updates: g.upgrader != nil}
 	if ws != nil {
 		v.Status = ws.Status
@@ -292,6 +297,9 @@ func (g *gateway) updateTarget(r *http.Request, email string) (owner, ws *worksp
 	case "unknown":
 		return owner, nil, c, "Its version can't be read right now. Try again in a minute."
 	case "current":
+		if r.URL.Path == orchestratorPath {
+			break
+		}
 		return owner, nil, c, "It is up to date already."
 	}
 	return owner, ws, c, ""
@@ -351,14 +359,14 @@ func (g *gateway) startUpdate(w http.ResponseWriter, r *http.Request, email stri
 		return
 	}
 	slog.Info("updating workspace", "email", email, "user", ws.User, "name", ws.Name, "from", c.Template, "to", c.Latest)
-	go g.runUpdate(owner, ws, c.Persona, c.Template+" -> "+c.Latest)
+	go g.runUpdate(owner, ws, c.Persona, c.Template+" -> "+c.Latest, false)
 	http.Redirect(w, r, dashboardPath, http.StatusSeeOther)
 }
 
 // runUpdate updates ws (marked updating by BeginUpdate) to persona's current template, detached from the request like
 // provision. Whatever happens, the workspace ends ready: on the new template, or on the old one with Detail saying the
 // update failed. A replica that dies mid-update leaves it updating until staleUpdate.
-func (g *gateway) runUpdate(owner, ws *workspace, persona, what string) {
+func (g *gateway) runUpdate(owner, ws *workspace, persona, what string, switching bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), provisionTimeout)
 	defer cancel()
 	setStatus := func(status, detail string) error {
@@ -376,7 +384,9 @@ func (g *gateway) runUpdate(owner, ws *workspace, persona, what string) {
 	case <-time.After(g.updateDrain):
 	}
 	e := requestLog{User: ws.User, Email: owner.Email, Action: "update", Result: "ok", Ref: ws.Ref, Detail: what}
-	err := g.upgrader.Upgrade(ctx, ws.Ref, persona, ownerEgress(owner), func(step string) {
+	opts := ownerEgress(owner)
+	opts.workspaceConfig = ws.workspaceConfig
+	err := g.upgrader.Upgrade(ctx, ws.Ref, persona, opts, func(step string) {
 		if err := setStatus(statusUpdating, step); err != nil {
 			slog.Warn("update step", "user", ws.User, "name", ws.Name, "err", err)
 		}
@@ -387,7 +397,13 @@ func (g *gateway) runUpdate(owner, ws *workspace, persona, what string) {
 		e.Result, e.Detail = statusFailed, what+": "+err.Error()
 		detail = "The last update failed; it still runs the old version. Try again, or ask an admin."
 	}
-	if err := setStatus(statusReady, detail); err != nil {
+	if err == nil {
+		err = g.reg.FinishUpdate(ctx, ws.User, ws.Name, ws.Orchestrator, switching)
+	} else {
+		err = setStatus(statusReady, detail)
+	}
+	if err != nil {
+		e.Result, e.Detail = statusFailed, "Could not persist update status"
 		slog.Error("update: set ready", "user", ws.User, "name", ws.Name, "err", err)
 	}
 	g.forgetRunning(ws.Ref) // suspended now: the next request wakes it with the waking page

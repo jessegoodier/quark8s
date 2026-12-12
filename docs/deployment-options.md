@@ -98,7 +98,7 @@ The encrypted JSON has this shape. Omit the `github` object to omit the integrat
 
 - `image_registry` accepts `ghcr` (default), `dockerhub`, and `ecr`. GHCR and Docker Hub use `registry_namespace` as the public owner. With ECR, Terraform creates the image repositories and uses the account’s ECR registry. In the publishing workflow, Docker Hub uses the `DOCKERHUB_USERNAME` variable and `DOCKERHUB_TOKEN` secret. ECR uses the `MINIMAL_ECR_PUBLISH_ROLE_ARN` secret and an IAM role that trusts the workflow via GitHub OIDC.
 - `minimal-up` pins the linux/amd64 digest of the workspace images this repo publishes, `ghcr.io/<owner>/<repo>/workspace-base:<IMAGE_VERSION>` and `workspace-agents:<IMAGE_VERSION>`. Platform images are built from this checkout and pushed to `image_registry` (`registry_namespace` for GHCR/Docker Hub, or the account ECR registry).
-- `bedrock_enabled` defaults to `false`. Set it to `true` to enable the proxy, persona and actor egress rule, tagged application inference profiles and IAM roles. Metering uses Moto. Set `bedrock_prompt_logs = true` separately to retain prompts in S3 for 90 days. Turning off Bedrock leaves the configured log bucket in place.
+- `bedrock_enabled` defaults to `false`. Set it to `true` to enable the proxy, SSO group grant and actor egress rule, tagged application inference profiles and IAM roles. Metering uses Moto. Set `bedrock_prompt_logs = true` separately to retain prompts in S3 for 90 days. Turning off Bedrock leaves the configured log bucket in place.
 - Managed (`eks-quark8s-1`) and Kind commands remain available. The minimal environment omits the optional public landing page and monitoring stack.
 
 ### Planned recovery and durability

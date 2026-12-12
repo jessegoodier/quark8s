@@ -98,8 +98,8 @@ func TestAdminDashboard(t *testing.T) {
 	}
 	reg := newMemRegistry(nil)
 	g := newGateway("X-Forwarded-Email", reg, &fakeProv{}, 8080, nil)
-	g.personas = &personaSet{names: []string{"base", "bedrock-users"}, def: "base"}
-	g.teams = teams{{"quark8s_admins", "bedrock-users"}}
+	g.personas = &personaSet{names: []string{"base", "engineering"}, def: "base"}
+	g.teams = teams{{"quark8s_admins", "engineering"}}
 	g.admin = &adminSource{ddb: f, users: "users", reqs: "requests", ledger: "ledger", realtime: "realtime", cap: 2,
 		defaultLimit: 10, now: func() time.Time { return now }, templateDir: "../../k8s/workspaces",
 		actor: func(_ context.Context, ref actorRef) (*ateapi.Actor, error) {
@@ -107,7 +107,7 @@ func TestAdminDashboard(t *testing.T) {
 				return &ateapi.Actor{ActorTemplate: &ateapi.ObjectRef{Name: "workspace-base-v1"},
 					Status: &ateapi.ActorStatus{State: ateapi.ActorState_ACTOR_STATE_SUSPENDED}}, nil
 			}
-			return &ateapi.Actor{ActorTemplate: &ateapi.ObjectRef{Name: "workspace-bedrock-users-v1"},
+			return &ateapi.Actor{ActorTemplate: &ateapi.ObjectRef{Name: "workspace-engineering-v1"},
 				Status: &ateapi.ActorStatus{State: ateapi.ActorState_ACTOR_STATE_RUNNING,
 					WorkerAssignment: &ateapi.WorkerAssignment{WorkerNamespace: "ate-workspaces", WorkerPod: "w-1", NodeName: "ip-10-0-0-1"}}}, nil
 		}}
@@ -123,9 +123,9 @@ func TestAdminDashboard(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{"2 / 2", "admin@example.com", "octocat", "$1.50 / $25.00", "$0.00 / $10.00",
 		"$3.50", "claude-sonnet-5-5", "&lt;script&gt;boom", "1 running", "full", "1,234 output tokens", "90%",
-		"quark8s_admins", "→ bedrock-users", "workspace-bedrock-users-v1", "running", "migrate pending",
+		"quark8s_admins", "→ engineering", "workspace-engineering-v1", "running", "migrate pending",
 		"ate-workspaces/w-1 on ip-10-0-0-1", "workspace/agents@sha256:", "<summary>Details</summary>",
-		"→ base", "suspended", "aaa_everyone, quark8s_admins", "groups give bedrock-users", "groups not seen yet",
+		"→ base", "suspended", "aaa_everyone, quark8s_admins", "groups give engineering", "groups not seen yet",
 		"<h2>Extra workspaces</h2>", `<td class="mono">kc-eng</td>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page lacks %q", want)

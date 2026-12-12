@@ -132,7 +132,7 @@ func TestPutEgressPolicy(t *testing.T) {
 	if err := newProv(fc).EgressPolicy(context.Background(), ref, "engineering", egressOptions{KiroAPIKey: true}); err != nil || len(fc.calls) != 0 {
 		t.Fatalf("no actor: %v %v", err, fc.calls)
 	}
-	// Live actor template's persona wins over a stale stored persona (e.g. after `ws-migrate --assign`).
+	// A template name alone must never grant Bedrock.
 	fc = &fakeControl{actorTemplate: "workspace-bedrock-users-v3"}
 	if err := newProv(fc).EgressPolicy(context.Background(), ref, "base", egressOptions{KiroAPIKey: true}); err != nil {
 		t.Fatal(err)
@@ -145,8 +145,8 @@ func TestPutEgressPolicy(t *testing.T) {
 			}
 		}
 	}
-	if !hasBedrock || len(kiroRules(fc.pol)) != 1 {
-		t.Fatalf("migrated actor lost bedrock or kiro rules: bedrock=%v kiro=%d", hasBedrock, len(kiroRules(fc.pol)))
+	if hasBedrock || len(kiroRules(fc.pol)) != 1 {
+		t.Fatalf("unexpected Bedrock or Kiro rules: bedrock=%v kiro=%d", hasBedrock, len(kiroRules(fc.pol)))
 	}
 	// Provision replaces a policy left by an earlier run, so it matches the user's settings now.
 	fc = &fakeControl{state: ateapi.ActorState_ACTOR_STATE_RUNNING}
@@ -179,7 +179,7 @@ func TestKiroKeyForm(t *testing.T) {
 	prov := &fakeProv{}
 	g := newGateway("X-Forwarded-Email", reg, prov, 8080, &routerDialer{})
 	main, _ := reg.Lookup(context.Background(), email)
-	x, err := reg.ClaimExtra(context.Background(), main, "tester", "engineering")
+	x, err := reg.ClaimExtra(context.Background(), main, "tester", "engineering", workspaceConfig{Orchestrator: "quark"})
 	if err != nil {
 		t.Fatal(err)
 	}

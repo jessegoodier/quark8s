@@ -259,7 +259,7 @@ func TestDashboard(t *testing.T) {
 
 	t.Run("up to date", func(t *testing.T) {
 		b := settingsGet(g, dashboardPath, "joe@example.org", testUsers).Body.String()
-		for _, want := range []string{"<h1>Dashboard</h1>", "✓ Up to date", `<span class="mono">v27</span> <span class="muted">· image 0.4.4</span>`,
+		for _, want := range []string{`<h1 class="row">Dashboard</h1>`, "✓ Up to date", `<span class="mono">v27</span> <span class="muted">· image 0.4.4</span>`,
 			`<span class="pill current">You're on this</span>`, "Kiro everywhere", `href="/" target="_blank"`} {
 			if !strings.Contains(b, want) {
 				t.Errorf("lacks %q: %s", want, b)
@@ -301,7 +301,7 @@ func TestDashboard(t *testing.T) {
 
 	t.Run("no workspace", func(t *testing.T) { // goes to settings, where a workspace is created
 		w := settingsGet(g, dashboardPath, "nobody@example.org", testUsers)
-		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != settingsPath+"#workspace" {
+		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != setupPath {
 			t.Errorf("no workspace: %d -> %q", w.Code, w.Header().Get("Location"))
 		}
 	})

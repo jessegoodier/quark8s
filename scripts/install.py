@@ -289,7 +289,7 @@ def next_steps(values: dict[str, str]) -> None:
     port, url, app = values["QUARK8S_PORT"], values["QUARK8S_URL"], github_app()
     steps = [
         ("just kind-up", "create or update the cluster and build any missing images"),
-        ("just kind-open", f"serve it at http://localhost:{port}/quark8s/settings"),
+        ("just kind-open", f"serve it at http://localhost:{port}/quark8s/dashboard"),
     ]
     if url and urlsplit(url).hostname.endswith(".ts.net"):
         tailscale_port = urlsplit(url).port or 443

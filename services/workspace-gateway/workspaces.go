@@ -33,6 +33,7 @@ const liveTemplateTimeout = 3 * time.Second
 
 // workspaceRow is one row of the workspaces table: the main workspace first, then the extra ones (admins only).
 type workspaceRow struct {
+	workspaceConfig
 	Name                    string // "" for the main workspace
 	Ref                     string // atespace/actor
 	Persona, Status, Detail string
@@ -83,7 +84,7 @@ func openLink(name, current string) string {
 var templateVersionOf = regexp.MustCompile(`^workspace-[a-z0-9-]+-(v\d+)$`)
 
 func templateVersion(name string) string {
-	if m := templateVersionOf.FindStringSubmatch(name); m != nil {
+	if m := templateVersionOf.FindStringSubmatch(sourceTemplate(name)); m != nil {
 		return m[1]
 	}
 	return ""
@@ -110,8 +111,11 @@ func (g *gateway) workspaceRows(owner *workspace, extras []*workspace, current s
 	defer cancel()
 	var wg sync.WaitGroup
 	for i, ws := range all {
-		rows[i] = workspaceRow{Name: ws.Name, Ref: ws.Ref.atespace + "/" + ws.Ref.name, Persona: ws.Persona,
+		rows[i] = workspaceRow{workspaceConfig: ws.workspaceConfig, Name: ws.Name, Ref: ws.Ref.atespace + "/" + ws.Ref.name, Persona: ws.Persona,
 			Status: ws.Status, Detail: ws.Detail, Current: ws.Name == current, Open: openLink(ws.Name, current)}
+		if ws.Orchestrator == "t3" {
+			rows[i].Open = openLink(ws.Name, "-")
+		}
 		if g.liveTemplate == nil || (ws.Status != statusReady && ws.Status != statusUpdating) { // no actor to read yet
 			continue
 		}
@@ -135,13 +139,16 @@ func (g *gateway) workspaceRows(owner *workspace, extras []*workspace, current s
 		rows[i].Version, rows[i].Template = templateVersion(live[i]), live[i]
 		// The running template's persona, not the record's: `scripts/workspace.py migrate --assign` moves an actor to
 		// another persona without touching the record (as EgressPolicy, provision.go).
-		if m := personaOf.FindStringSubmatch(live[i]); m != nil {
+		if m := personaOf.FindStringSubmatch(sourceTemplate(live[i])); m != nil {
 			rows[i].Persona = m[1]
 		}
 		p, seen := pinned[rows[i].Persona]
 		if !seen {
 			p = g.pinnedTemplate(rows[i].Persona)
 			pinned[rows[i].Persona] = p
+		}
+		if p != "" {
+			p = rows[i].prefix() + p
 		}
 		rows[i].Latest = p
 		// Any difference, as `scripts/workspace.py migrate`: template numbers are not always ordered (kind's carry a
@@ -153,6 +160,7 @@ func (g *gateway) workspaceRows(owner *workspace, extras []*workspace, current s
 
 // switchView is the switch page: what it opens, and the form that does it.
 type switchView struct {
+	workspaceConfig
 	Name, Label, Persona string
 	Action               string // /quark8s/pair for the main workspace, /quark8s/workspaces/open for an extra one
 	Switches             bool   // the user has more than one workspace: opening this one moves the browser off another
@@ -167,7 +175,7 @@ this browser to it; tabs showing another workspace reconnect to this one.</p>
 <p class="muted small">To use two side by side, open the other one in another browser profile.</p>
 {{else}}<p>Open your workspace in this browser.</p>{{end}}
 <form method="post" action="{{.Action}}">{{if .Name}}<input type="hidden" name="name" value="{{.Name}}">{{end}}
-<button class="btn primary">Open {{.Label}}</button></form>
+<button class="btn primary">Open {{.UIName}} · {{.Label}}</button></form>
 </div>
 <p class="muted"><a href="` + settingsPath + `#workspace">Back to settings</a></p></div>` + pageEnd))
 
@@ -181,7 +189,7 @@ func (g *gateway) switchWorkspace(w http.ResponseWriter, r *http.Request, email 
 	}
 	name := r.URL.Query().Get("name")
 	ref := owner.Ref
-	v := switchView{Label: "Main", Persona: owner.Persona, Action: "/quark8s/pair",
+	v := switchView{workspaceConfig: owner.workspaceConfig, Label: "Main", Persona: owner.Persona, Action: "/quark8s/pair",
 		Switches: g.mayUseExtraWorkspaces(r) && len(owner.Extras) > 0}
 	if name != "" {
 		// An extra workspace opens only for its owner (the lookup is under their id) while they may use extra
@@ -191,13 +199,13 @@ func (g *gateway) switchWorkspace(w http.ResponseWriter, r *http.Request, email 
 			g.render(w, email, owner, lookupMsg(err, "That workspace is not ready."))
 			return
 		}
-		ref, v = x.Ref, switchView{Name: x.Name, Label: x.Name, Persona: x.Persona, Action: "/quark8s/workspaces/open", Switches: true}
+		ref, v = x.Ref, switchView{workspaceConfig: x.workspaceConfig, Name: x.Name, Label: x.Name, Persona: x.Persona, Action: "/quark8s/workspaces/open", Switches: true}
 	}
 	current := ""
 	if g.mayUseExtraWorkspaces(r) { // as onboard: the cookie only counts for those who may use extra workspaces
 		current = currentExtra(r)
 	}
-	if name == current { // already there: nothing to switch
+	if name == current && v.Orchestrator != "t3" { // T3 still needs a token in a fresh browser: nothing to switch
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
