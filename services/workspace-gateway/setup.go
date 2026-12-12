@@ -5,6 +5,7 @@ import (
 	"html/template"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -14,7 +15,13 @@ const orchestratorPath = "/quark8s/settings/orchestrator"
 //go:embed static/quark.svg static/paperclip.svg static/t3.png static/*-preview.png
 var productAssets embed.FS
 
-var productFiles = http.StripPrefix("/quark8s/", http.FileServerFS(productAssets))
+var productFiles = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	if strings.HasSuffix(r.URL.Path, "/") {
+		http.NotFound(w, r)
+		return
+	}
+	http.StripPrefix("/quark8s/", http.FileServerFS(productAssets)).ServeHTTP(w, r)
+})
 
 const choiceCSS = `
 .setup{max-width:980px;margin:16px auto}

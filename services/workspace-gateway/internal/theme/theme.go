@@ -14,6 +14,7 @@ const pageCSS = `<style>
 --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace}
 *{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 var(--font)}
 a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+summary{cursor:pointer;color:var(--accent)}
 code,.mono{font-family:var(--mono);font-size:12px}code{background:rgba(110,118,129,.4);padding:.2em .4em;border-radius:6px}
 .top{display:flex;align-items:center;gap:16px;padding:16px 32px;background:var(--bg-inset);border-bottom:1px solid var(--border-muted)}
 .brand{display:flex;align-items:center;gap:10px;color:var(--fg);font-weight:600;font-size:16px}.brand:hover{text-decoration:none}

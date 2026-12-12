@@ -61,7 +61,7 @@ type updateView struct {
 }
 
 const dashboardCSS = `
-.ws-tools{padding:0 16px 16px}.ws-tools details{margin-top:12px}summary{cursor:pointer;color:var(--accent)}
+.ws-tools{padding:0 16px 16px}.ws-tools details{margin-top:12px}
 .cards{display:grid;gap:16px;margin-bottom:32px}
 .ws-card{margin:0;padding:0}
 .ws-card>:first-child{border-radius:5px 5px 0 0}.ws-card>:last-child{border-radius:0 0 5px 5px}
@@ -166,7 +166,7 @@ var dashboardPage = template.Must(template.New("d").Parse(changeDrawers + versio
 {{end}}` + pageEnd))
 
 var updatePage = template.Must(template.New("u").Parse(changeDrawers + versionTip + pageHead + `<title>Update {{.Card.Label}} · quark8s</title>
-<style>` + dashboardCSS + choiceCSS + `</style>` + pageBar + `
+<style>` + dashboardCSS + `</style>` + pageBar + `
 <div style="max-width:760px;margin:0 auto">
 {{if .Error}}<div class="flash err" role="alert">{{.Error}}</div>{{end}}
 <h1>Update {{if .Card.Name}}<span class="mono" style="font-size:inherit">{{.Card.Name}}</span>{{else}}your main workspace{{end}}</h1>
@@ -182,9 +182,9 @@ var updatePage = template.Must(template.New("u").Parse(changeDrawers + versionTi
 fixes and tool updates without user-facing changes.</div>{{end}}
 <h2 class="sub">What happens</h2>
 <div class="box"><ul class="plain">
-<li>quark8s saves a snapshot of your workspace and stops it. Open Quark, editor and terminal sessions disconnect.</li>
+<li>quark8s saves a snapshot of your workspace and stops it. Open {{.Card.UIName}}, editor and terminal sessions disconnect.</li>
 <li>It switches to the new image. That takes a few minutes; your workspace shows its progress meanwhile.</li>
-<li><b>Kept:</b> everything in your home directory (<code>/home/dev</code>): repositories, settings, agent and Quark history.</li>
+<li><b>Kept:</b> everything in your home directory (<code>/home/dev</code>): repositories, settings, agent and {{.Card.UIName}} history.</li>
 <li><b>Not kept:</b> anything outside it, like system packages you installed, files in <code>/tmp</code>, and running processes.</li>
 <li>The next time you open it, it starts fresh, which takes about a minute.</li>
 </ul></div>

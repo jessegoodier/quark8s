@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 )
 
 func workspacePost(g http.Handler, path, email, groups string, form url.Values) *httptest.ResponseRecorder {
@@ -158,5 +160,34 @@ func TestSwitchClearsOnlyOldAppDeadline(t *testing.T) {
 		if strings.Contains(*update.UpdateExpression, "REMOVE idle_wake_at") != switching || str(update.ExpressionAttributeValues, ":ui") != "paperclip" {
 			t.Fatal(*update.UpdateExpression)
 		}
+	}
+}
+
+func TestExtraStaleUpdateRecovers(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	f := &fakeRegDDB{items: map[string]map[string]types.AttributeValue{
+		extraKey("jane", "lab"): {
+			"pk": s(extraKey("jane", "lab")), "ws_atespace": s("u-jane"), "ws_actor": s("lab"),
+			"ws_status": s(statusUpdating), "ws_updated": n(now.Add(-staleUpdate - time.Second).Unix()),
+			"orchestrator": s("paperclip"),
+		},
+	}}
+	d := &ddbRegistry{ddb: f, users: "users", now: func() time.Time { return now }}
+	ws, err := d.Extra(t.Context(), &workspace{User: "jane", Email: "jane@example.org", Ref: actorRef{"u-jane", actorName}}, "lab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ws.Status != statusReady || ws.Persona != defaultPersona || ws.Orchestrator != "paperclip" {
+		t.Fatalf("stale extra update did not recover: %+v", ws)
+	}
+}
+
+func TestProductAssetsNoDirectoryListing(t *testing.T) {
+	g := newGateway("X-Forwarded-Email", newMemRegistry(nil), &fakeProv{}, 8080, &routerDialer{})
+	if w := settingsGet(g, "/quark8s/static/", "jane@example.org", ""); w.Code != http.StatusNotFound {
+		t.Fatalf("GET /quark8s/static/: want 404, got %d", w.Code)
+	}
+	if w := settingsGet(g, "/quark8s/static/paperclip.svg", "jane@example.org", ""); w.Code != http.StatusOK {
+		t.Fatalf("GET /quark8s/static/paperclip.svg: want 200, got %d", w.Code)
 	}
 }

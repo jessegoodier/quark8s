@@ -314,7 +314,7 @@ ENV RUSTUP_HOME=/opt/rustup \
 # ---- Claude Code, Codex ------------------------------------------------------
 # Late, so bumping them (often) doesn't rebuild the toolchains above. No credentials: each user signs in with their own
 # account (`claude`, `codex login --device-auth`) and the tokens stay in /home/dev; the open tls_passthrough rule
-# carries their traffic. The bedrock-users persona's template points Claude Code at Bedrock instead.
+# carries their traffic. Workspaces with the Bedrock SSO grant get bedrock-env.yaml, which points Claude Code at Bedrock instead.
 # Claude Code via the official npm package (the supported npm install path; the
 # package pulls a native binary through an optional platform dependency).
 ARG CLAUDE_CODE_VERSION=2.1.346

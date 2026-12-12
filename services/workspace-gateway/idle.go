@@ -609,12 +609,28 @@ func (d *ddbIdleStore) Bedrock(ctx context.Context, refs []actorRef) (map[actorR
 
 // update applies expr to the workspace item pk: USER#<id>, or WS#<id>#<name> for an extra workspace.
 func (d *ddbIdleStore) update(ctx context.Context, pk, expr string, vals map[string]types.AttributeValue) error {
+	return d.updateCond(ctx, pk, expr, "attribute_exists(email)", vals)
+}
+
+func (d *ddbIdleStore) updateCond(ctx context.Context, pk, expr, cond string, vals map[string]types.AttributeValue) error {
 	in := &dynamodb.UpdateItemInput{TableName: &d.users, Key: key(pk), UpdateExpression: &expr,
-		ConditionExpression: aws.String("attribute_exists(email)")}
+		ConditionExpression: aws.String(cond)}
 	if len(vals) > 0 {
 		in.ExpressionAttributeValues = vals
 	}
 	_, err := d.ddb.UpdateItem(ctx, in)
+	return err
+}
+
+// updateReady applies expr only while ws_status is ready, so a suspend racing with an orchestrator switch or update
+// does not write the old orchestrator's idle_wake_at onto an updating workspace.
+func (d *ddbIdleStore) updateReady(ctx context.Context, pk, expr string, vals map[string]types.AttributeValue) error {
+	vals[":ready"] = s(statusReady)
+	err := d.updateCond(ctx, pk, expr, "attribute_exists(email) AND ws_status = :ready", vals)
+	var cf *types.ConditionalCheckFailedException
+	if errors.As(err, &cf) {
+		return nil
+	}
 	return err
 }
 
@@ -629,10 +645,10 @@ func (d *ddbIdleStore) MarkAsleep(ctx context.Context, pk string) error {
 func (d *ddbIdleStore) MarkSuspended(ctx context.Context, pk string, at, wake time.Time) error {
 	vals := map[string]types.AttributeValue{":at": n(at.Unix())}
 	if wake.IsZero() {
-		return d.update(ctx, pk, "SET idle_suspended = :at REMOVE idle_awake_since, idle_wake_at", vals)
+		return d.updateReady(ctx, pk, "SET idle_suspended = :at REMOVE idle_awake_since, idle_wake_at", vals)
 	}
 	vals[":w"] = n(wake.Unix())
-	return d.update(ctx, pk, "SET idle_suspended = :at, idle_wake_at = :w REMOVE idle_awake_since", vals)
+	return d.updateReady(ctx, pk, "SET idle_suspended = :at, idle_wake_at = :w REMOVE idle_awake_since", vals)
 }
 
 func (d *ddbIdleStore) ClearWake(ctx context.Context, pk string) error {
@@ -642,10 +658,10 @@ func (d *ddbIdleStore) ClearWake(ctx context.Context, pk string) error {
 func (d *ddbIdleStore) MarkEvicted(ctx context.Context, pk string, at, wake time.Time) error {
 	vals := map[string]types.AttributeValue{":at": n(at.Unix())}
 	if wake.IsZero() {
-		return d.update(ctx, pk, "SET evict_suspended = :at REMOVE idle_awake_since, idle_wake_at", vals)
+		return d.updateReady(ctx, pk, "SET evict_suspended = :at REMOVE idle_awake_since, idle_wake_at", vals)
 	}
 	vals[":w"] = n(wake.Unix())
-	return d.update(ctx, pk, "SET evict_suspended = :at, idle_wake_at = :w REMOVE idle_awake_since", vals)
+	return d.updateReady(ctx, pk, "SET evict_suspended = :at, idle_wake_at = :w REMOVE idle_awake_since", vals)
 }
 
 func (d *ddbIdleStore) SeedSSOSeen(ctx context.Context, pk string, at time.Time) error {

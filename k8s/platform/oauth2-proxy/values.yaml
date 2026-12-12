@@ -14,8 +14,8 @@ config:
     scope = "openid email profile groups"
     # Access requires an approved email domain and group membership. The issuer sends memberships in the `group_claims` claim;
     # without the claim (or a group) a user gets 403 here. workspace-gateway (k8s/platform/workspace-gateway/deployment.yaml)
-    # maps groups to personas (PERSONA_GROUPS: quark8s_profile_bedrock_users, quark8s_profile_engineering;
-    # the others have no entry, so DEFAULT_PERSONA; docs/personas.md) and to admins
+    # maps groups to personas (PERSONA_GROUPS: quark8s_profile_engineering; the others have no entry, so
+    # DEFAULT_PERSONA; docs/personas.md), Bedrock access (BEDROCK_GROUPS: quark8s_profile_bedrock_users), and admins
     # (ADMIN_GROUPS: quark8s_admins).
     email_domains = [ "example.com" ]
     # Also OIDC_GROUPS_CLAIM in k8s/platform/workspace-gateway/deployment.yaml: the gateway checks forwarded groups against it.

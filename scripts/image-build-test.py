@@ -27,8 +27,10 @@ Checks, per image:
      suspend), ~/.claude.json has the Chrome DevTools MCP server and Kiro is seeded. Both images seed Bob. SRE also seeds Pi.
      Telemetry: kiro-cli reports telemetry.enabled false, Bob's policy and seeded settings say telemetry off, and
      codex doctor shows /etc/codex/config.toml's update check off.
-     T3: `t3 policy check` reports every managed limit, t3 serve answers on loopback :8083, /activity reads T3's state
+     T3: `t3 policy check` reports every managed limit, `WORKSPACE_UI=t3` starts t3 serve on loopback :8083, /activity reads T3's state
      database (its internal schema, checked on every T3 bump), and T3 has Kiro and Bob seeded as providers.
+     Paperclip: `WORKSPACE_UI=paperclip` starts Paperclip on loopback :8084 with embedded PostgreSQL, answers /quark8s/ready,
+     and /activity reads scheduled routine deadlines from its database.
   4. workspace-motd prints the login banner without errors (no host label: it falls back to $USER).
 
 Builds for linux/amd64 by default (EKS; slow under emulation on arm64 Macs). --platform linux/arm64 builds the image
@@ -127,6 +129,7 @@ def pinned() -> dict[str, str]:
         "CODEX_VERSION",
         "PI_VERSION",
         "VSCODIUM_VERSION",
+        "PAPERCLIP_VERSION",
         "GOOD_BRANCH_MANAGER_VERSION",
     ):
         m = re.search(rf"^ARG {arg}=(\S+)$", text, re.MULTILINE)
@@ -267,6 +270,7 @@ BASE_TOOLS = {
     "@anthropic-ai/claude-code": "CLAUDE_CODE_VERSION",
     "@openai/codex": "CODEX_VERSION",
     "vscodium": "VSCODIUM_VERSION",
+    "paperclip": "PAPERCLIP_VERSION",
     "kiro-cli": "KIRO_VERSION",
     "@ibm/bob": "BOB_VERSION",
 }
@@ -389,7 +393,8 @@ def test_paperclip(image: str) -> None:
                 break
             time.sleep(2)
         else:
-            check(False, "Paperclip starts", docker("logs", "--tail", "10", cid).stdout[-400:])
+            logs = docker("logs", "--tail", "20", cid)
+            check(False, "Paperclip starts", (logs.stdout + logs.stderr)[-400:])
             return
         check("local_trusted" in health.stdout, "Paperclip serves the private board through workspace-web")
         check("html" in docker("exec", cid, "curl", "-fsS", url).stdout, "Paperclip includes its UI")
@@ -404,7 +409,7 @@ def test_paperclip(image: str) -> None:
             )
 
         # Create a real scheduled routine through the board API in this disposable container.
-        # The agent never calls a model. Test both the origin check and the pinned DB schema.
+        # The agent never calls a model. Exercises same-origin proxying and the pinned DB schema.
         fixture = """
 async function post(path, data) {
   const res = await fetch("http://127.0.0.1:8080/api/" + path, {

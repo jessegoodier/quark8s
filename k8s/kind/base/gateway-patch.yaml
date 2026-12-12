@@ -26,7 +26,7 @@ spec:
               value: kind-no-sso
             - name: ID_TOKEN_ENFORCE
               value: "false"
-            - name: PUBLIC_URL # the port-forward (scripts/kind.py open); kind.py replaces it with the GitHub App's addresses
+            - name: PUBLIC_URL # the local proxy (just kind-open); kind.py replaces it with the GitHub App's addresses
               value: http://localhost:8080
             - name: BEDROCK_GROUPS
               $patch: delete

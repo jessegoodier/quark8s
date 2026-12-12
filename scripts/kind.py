@@ -815,7 +815,7 @@ def kind_manifests(
     github: bool, images: dict[str, str], templates: dict[str, dict], ssh: tuple[str, str] | None = None
 ) -> list[dict]:
     """Renders k8s/kind/<base|github> and fills in what kind.py owns, as gateway-deploy's sed fills in the ECR names: the
-    service images, the persona templates and any egress rules of their own, and the persona rules."""
+    service images, the persona templates, and the persona rules."""
     overlay = ROOT / "k8s/kind" / ("github" if github else "base")
     text = run(
         ["kubectl", "kustomize", "--load-restrictor", "LoadRestrictionsNone", str(overlay)], capture=True

@@ -408,6 +408,12 @@ func (d *ddbRegistry) Extra(ctx context.Context, owner *workspace, name string) 
 	ws := &workspace{User: owner.User, Email: owner.Email, Name: name, Ref: actorRef{str(it.Item, "ws_atespace"), str(it.Item, "ws_actor")},
 		Status: str(it.Item, "ws_status"), Detail: str(it.Item, "ws_detail"), workspaceConfig: readConfig(it.Item), Persona: str(it.Item, "persona"),
 		Updated: unix(it.Item, "ws_updated"), IdleSuspended: unix(it.Item, "idle_suspended")}
+	if ws.Status == statusUpdating && d.now().Sub(ws.Updated) > staleUpdate {
+		ws.Status = statusReady
+	}
+	if ws.Persona == "" {
+		ws.Persona = defaultPersona
+	}
 	if ws.Ref.atespace != owner.Ref.atespace || !dnsLabel.MatchString(ws.Ref.name) {
 		return nil, errors.New("registry: " + extraKey(owner.User, name) + " is not in its owner's atespace")
 	}

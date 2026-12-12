@@ -89,7 +89,6 @@ def workspace_configs(table: str | None) -> dict:
             k: v.get("BOOL") if k == "bedrock" else v.get("S", "") for k, v in i.items()
         }
         for i in items
-        if i.get("ws_status", {}).get("S") in ("ready", "updating")
     }
 
 
@@ -367,7 +366,7 @@ def up(kate: list[str], kc: list[str], a: argparse.Namespace) -> None:
     )
     create([*kate, "create", "atespace", ATESPACE], f"atespace {ATESPACE}")
     cfg = workspace_configs(a.users_table).get((ATESPACE, ACTOR), {})
-    persona = cfg.get("persona", PERSONA)
+    persona = cfg.get("persona") or PERSONA
     if persona in ("t3", "bedrock-users"):
         persona = "base"
     text, target = variant(persona, cfg)
@@ -528,13 +527,14 @@ def migrate(kate: list[str], kc: list[str], a: argparse.Namespace) -> None:
         """(persona, template text, template name) a workspace actor belongs on; None for other actors."""
         if not (pm := PERSONA_OF.match(x["actorTemplate"]["name"])):
             return None  # not a workspace (e.g. the counter demo)
+        m = x["metadata"]
+        cfg = configs.get((m["atespace"], m["name"]), {})
+        if cfg.get("ws_status") in ("creating", "failed"):
+            return None  # do not strip grants or rewrite an in-flight create / failed retry
         old_persona = "base" if pm[1] in ("t3", "bedrock-users") else pm[1]
         persona = assign.get(pm[1], old_persona)
         if not (WS / f"template-{persona}.yaml").exists():
-            m = x["metadata"]
             raise SystemExit(f"{m['atespace']}/{m['name']}: no template-{persona}.yaml")
-        m = x["metadata"]
-        cfg = configs.get((m["atespace"], m["name"]), {})
         return persona, *variant(persona, cfg)
 
     todo = []
