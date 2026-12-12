@@ -43,6 +43,9 @@ tmp=$(mktemp)
   ver just just --version
   ver yq yq --version
   ver gh gh --version
+  ver crane crane version
+  ver kustomize kustomize version
+  ver sops sops --version
   ver mise mise --version
   ver git git --version
   ver python3 python3 --version

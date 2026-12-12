@@ -80,7 +80,7 @@ ARG RUST_VERSION=1.100.1
 # rustup-init, from its versioned archive URL so the committed sha256 names one build (the dist/ URL moves).
 ARG RUSTUP_VERSION=1.29.3
 # Chrome for Testing (full Chrome, new headless). Linux x64 and arm64.
-ARG CHROME_VERSION=157.0.8103.78
+ARG CHROME_VERSION=159.0.8154.59
 ARG CHROME_DEVTOOLS_MCP_VERSION=1.16.0
 # Egress trust bundle file. Substrate has no fixed path: the ActorTemplate mounts
 # a systemInfo volume (trustBundle names egress-mitm.ate.dev + system-roots.ate.dev,
@@ -294,6 +294,18 @@ RUN --mount=type=secret,id=github_token,required=false \
  && MISE_DATA_DIR=/opt/mise without-trust-env mise reshim \
  && rm -rf /opt/mise/downloads /root/.cache/mise
 
+# Build stagnant Go CLIs from their release tags with the image's Go toolchain so Go stdlib CVEs stay patched
+# and unused sibling binaries (gcrane, krane) stay out of the image.
+ARG CRANE_VERSION=0.22.1
+ARG KUSTOMIZE_VERSION=5.8.3
+ARG SOPS_VERSION=3.13.3
+RUN --mount=type=cache,id=go-mod-cache,target=/tmp/gomodcache \
+    --mount=type=cache,id=go-build-cache-${TARGETARCH},target=/tmp/gobuildcache \
+    export CGO_ENABLED=0 GOMODCACHE=/tmp/gomodcache GOCACHE=/tmp/gobuildcache GOBIN=/usr/local/bin MISE_DATA_DIR=/opt/mise \
+ && without-trust-env mise exec -- go install -trimpath "github.com/google/go-containerregistry/cmd/crane@v${CRANE_VERSION}" \
+ && without-trust-env mise exec -- go install -trimpath "sigs.k8s.io/kustomize/kustomize/v5@v${KUSTOMIZE_VERSION}" \
+ && without-trust-env mise exec -- go install -trimpath "github.com/getsops/sops/v3/cmd/sops@v${SOPS_VERSION}"
+
 # Rust: toolchain in /opt/rustup (read-only at runtime), proxies (cargo, rustc, ...) in /opt/cargo/bin. CARGO_HOME is
 # in the durable home so registries, `cargo install` binaries and caches persist.
 RUN --mount=type=bind,source=scripts,target=/scripts \
@@ -394,9 +406,9 @@ RUN --mount=type=bind,source=scripts,target=/scripts \
  && $patch shell-quote "${VSCODIUM_SHELL_QUOTE_VERSION}" \
  && $patch undici "${VSCODIUM_UNDICI_VERSION}" \
  && $patch ws "${VSCODIUM_WS_VERSION}" \
- && without-trust-env curl -fsSL --retry 5 --retry-all-errors -o "$d/good-branch-manager.vsix" \
+ && without-trust-env /scripts/fetch-verified.sh \
       "https://github.com/JesseGoodier/good-branch-manager-extension/releases/download/v${GOOD_BRANCH_MANAGER_VERSION}/good-branch-manager-${GOOD_BRANCH_MANAGER_VERSION}.vsix" \
- && printf '%s  %s\n' 3c26b0c035c876b15f198993ce9075da71e2f132ab266d27a2bfbfd1f2c33c82 "$d/good-branch-manager.vsix" | sha256sum -c - \
+      "$d/good-branch-manager.vsix" \
  && unzip -q "$d/good-branch-manager.vsix" 'extension/*' -d "$d" \
  && mv "$d/extension" /opt/vscodium/extensions/good-branch-manager \
  && rm -rf "$d"
@@ -443,9 +455,10 @@ ENV AZURE_CORE_COLLECT_TELEMETRY=no \
     CLOUDSDK_PYTHON=/usr/bin/python3
 USER 0:0
 COPY sre/mise.toml /etc/mise/conf.d/sre.toml
+# CLOUDSDK_PYTHON=/usr/bin/python3 is set above, so gcloud's bundled Python (117 MB, ships vulnerable setuptools) is unused.
 RUN MISE_DATA_DIR=/opt/mise without-trust-env mise install \
  && MISE_DATA_DIR=/opt/mise without-trust-env mise reshim \
- && rm -rf /opt/mise/downloads /root/.cache/mise
+ && rm -rf /opt/mise/downloads /root/.cache/mise /opt/mise/installs/gcloud/*/platform/bundledpythonunix
 
 COPY sre-rootfs/ /
 
