@@ -1039,22 +1039,26 @@ def sync_egress_policies(github: bool) -> None:
         "k8s/workspaces/egress-policy.yaml" if github else "k8s/kind/base/egress-policy-passthrough.yaml"
     )
     rules = yaml.safe_load(path.read_text())["rules"]
-    # Added by workspace-gateway for a user with a saved Kiro API key (kiro.go); kept (and updated) while present.
+    # Added by workspace-gateway for a user with a saved Kiro or OpenRouter API key; kept (and updated) while present.
     kiro_uri = "ate-secret://github.quark8s.internal/kiro/api-key"
     kiro = yaml.safe_load((TEMPLATES / "egress-rules-kiro-api-key.yaml").read_text())["rules"]
+    openrouter_uri = "ate-secret://github.quark8s.internal/openrouter/api-key"
+    openrouter = yaml.safe_load((TEMPLATES / "egress-rules-openrouter.yaml").read_text())["rules"]
     kate = [str(ATE), "--context", CONTEXT]
     for a in workspaces():
         m = a["metadata"]
         want = list(rules)
         ref = ["egress-policy", m["name"], "-a", m["atespace"]]
         policy = yaml.safe_load(run([*kate, "get", *ref, "-o", "yaml"], capture=True))
-        has_kiro = any(
-            h.get("credentialUri") == kiro_uri
+        uris = {
+            h.get("credentialUri")
             for r in policy.get("rules", [])
             for h in r.get("https", {}).get("effects", {}).get("replaceHeaders", [])
-        )
-        if github and has_kiro:
+        }
+        if github and kiro_uri in uris:
             want += kiro
+        if github and openrouter_uri in uris:
+            want += openrouter
         if policy["rules"] != want:
             policy["rules"] = want
             run([*kate, "update", *ref, "-f", "-"], capture=True, stdin=yaml.safe_dump(policy))

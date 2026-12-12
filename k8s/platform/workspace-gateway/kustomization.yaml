@@ -19,6 +19,7 @@ configMapGenerator:
       - ../../workspaces/egress-policy.yaml
       - ../../workspaces/egress-rules-bedrock.yaml
       - ../../workspaces/egress-rules-kiro-api-key.yaml
+      - ../../workspaces/egress-rules-openrouter.yaml
       # The dashboard's "what's new" (services/workspace-gateway/changelog.go).
       - ../../workspaces/changelog.yaml
       - ../../workspaces/image-versions.yaml

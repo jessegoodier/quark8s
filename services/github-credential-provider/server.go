@@ -29,12 +29,16 @@ const (
 	// The user's Kiro API key (workspace-gateway kiro.go), Kiro's hosts in k8s/workspaces/egress-rules-kiro-api-key.yaml,
 	// policy prefix "Bearer ". Only users who saved one have that rule.
 	uriKiro = "ate-secret://" + providerName + "/kiro/api-key"
+	// The user's OpenRouter API key (workspace-gateway openrouter.go), OpenRouter's hosts in
+	// k8s/workspaces/egress-rules-openrouter.yaml, policy prefix "Bearer ". Only users who saved one have that rule.
+	uriOpenRouter = "ate-secret://" + providerName + "/openrouter/api-key"
 )
 
 // apiKeyURIs are the per-user API keys served, by URI: returned as saved, the policy adds the prefix.
 var apiKeyURIs = map[string]apiKeyKind{
-	uriBob:  bobAPIKey,
-	uriKiro: kiroAPIKey,
+	uriBob:        bobAPIKey,
+	uriKiro:       kiroAPIKey,
+	uriOpenRouter: openrouterAPIKey,
 }
 
 // actorTrustDomain is Substrate's resources.ActorSPIFFETrustDomain: spiffe://substrate-actor.local/actor/<atespace>/<name>.

@@ -267,24 +267,25 @@ func (m *memRegistry) Log(_ context.Context, e requestLog) error {
 }
 
 type fakeProv struct {
-	mu        sync.Mutex
-	provErr   error
-	provDone  chan struct{}
-	provision []actorRef
-	personas  []string
-	provOpts  []egressOptions // Provision's, in order
-	egress    []string        // EgressPolicy calls: "atespace/name persona kiro=<bool>"
-	egressErr error
-	gitErr    error
-	git       []string // "atespace name <email>"
-	labels    []string // "atespace label github"
-	authKeys  [][]string
-	authRefs  []actorRef // AuthorizedKeys targets, in order
-	t3Token   string
-	t3Err     error
-	t3Refs    []actorRef // T3Pair targets, in order
-	deleted   []actorRef
-	deleteErr error
+	mu         sync.Mutex
+	provErr    error
+	provDone   chan struct{}
+	provision  []actorRef
+	personas   []string
+	provOpts   []egressOptions // Provision's, in order
+	egress     []string        // EgressPolicy calls: "atespace/name persona kiro=<bool>"
+	egressOpts []egressOptions // EgressPolicy options, in order
+	egressErr  error
+	gitErr     error
+	git        []string // "atespace name <email>"
+	labels     []string // "atespace label github"
+	authKeys   [][]string
+	authRefs   []actorRef // AuthorizedKeys targets, in order
+	t3Token    string
+	t3Err      error
+	t3Refs     []actorRef // T3Pair targets, in order
+	deleted    []actorRef
+	deleteErr  error
 }
 
 func (f *fakeProv) Delete(_ context.Context, ref actorRef) error {
@@ -298,6 +299,7 @@ func (f *fakeProv) EgressPolicy(_ context.Context, ref actorRef, persona string,
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.egress = append(f.egress, fmt.Sprintf("%s/%s %s kiro=%v", ref.atespace, ref.name, persona, opts.KiroAPIKey))
+	f.egressOpts = append(f.egressOpts, opts)
 	return f.egressErr
 }
 

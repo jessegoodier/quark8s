@@ -71,12 +71,13 @@ createButton.form.addEventListener('change',()=>{const ui=createButton.form.elem
 if(ui)createButton.textContent='Create '+({t3:'T3 Code',quark:'Quark',paperclip:'Paperclip'})[ui]+' workspace'})</script>`
 
 type setupView struct {
+	Nav                   template.HTML
 	Email, Error, Persona string
 	Selectable            []string
 	Bedrock               bool
 }
 
-var setupPage = template.Must(template.New("setup").Parse(pageHead + `<title>Create workspace · quark8s</title><style>` + choiceCSS + `</style>` + pageBar + `
+var setupPage = template.Must(template.New("setup").Parse(pageHead + `<title>Create workspace · quark8s</title><style>` + choiceCSS + `</style>{{.Nav}}
 <div class="setup"><span class="muted">{{.Email}}</span>
 <h1>Create your workspace</h1>
 <p class="desc">Your orchestrator opens when you launch your workspace. You can switch later and keep your files.</p>
@@ -90,7 +91,7 @@ var setupPage = template.Must(template.New("setup").Parse(pageHead + `<title>Cre
 
 func (g *gateway) renderSetup(w http.ResponseWriter, r *http.Request, email, msg string) {
 	groups := r.Header.Values(g.groupsHeader)
-	v := setupView{Email: email, Error: msg, Persona: g.teams.pick(groups, g.personas.def), Bedrock: g.bedrockGroups.member(groups)}
+	v := setupView{Nav: navBar("", g.admin != nil && g.isAdmin(r), false), Email: email, Error: msg, Persona: g.teams.pick(groups, g.personas.def), Bedrock: g.bedrockGroups.member(groups)}
 	if g.isAdmin(r) {
 		v.Selectable = g.personas.primaryNames()
 	}

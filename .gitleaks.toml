@@ -20,6 +20,12 @@ paths = ['^services/workspace-gateway/kiro_test\.go$']
 regexes = ['^ksk_synthetic0123456789abcdef$']
 
 [[allowlists]]
+description = "Synthetic OpenRouter API key"
+condition = "AND"
+paths = ['^services/workspace-gateway/openrouter_test\.go$']
+regexes = ['^sk-or-v1-synthetic0123456789abcdef$']
+
+[[allowlists]]
 description = "Synthetic Quark pairing token"
 condition = "AND"
 paths = ['^services/workspace-gateway/(onboard|ui)_test\.go$']

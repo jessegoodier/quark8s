@@ -10,6 +10,8 @@ locals {
   bob_key_purpose = "bob-api-key"
   # Per-user Kiro API keys (services/workspace-gateway/kiro.go), sealed with the same key.
   kiro_key_purpose = "kiro-api-key"
+  # Per-user OpenRouter API keys (services/workspace-gateway/openrouter.go), sealed with the same key.
+  openrouter_key_purpose = "openrouter-api-key"
   # Per-user manual SSH authorized_keys (services/workspace-gateway/ssh_keys.go), sealed with the same key.
   ssh_keys_purpose = "ssh-authorized-keys"
 }
@@ -96,7 +98,7 @@ data "aws_iam_policy_document" "github_gateway" {
     condition {
       test     = "StringEquals"
       variable = "kms:EncryptionContext:purpose"
-      values   = [local.github_token_purpose, local.bob_key_purpose, local.kiro_key_purpose]
+      values   = [local.github_token_purpose, local.bob_key_purpose, local.kiro_key_purpose, local.openrouter_key_purpose]
     }
   }
   # Manual SSH public keys stored on USER#<id> (ssh_keys_ct): workspace-gateway both seals them on save
@@ -144,7 +146,7 @@ data "aws_iam_policy_document" "github_provider" {
     condition {
       test     = "StringEquals"
       variable = "kms:EncryptionContext:purpose"
-      values   = [local.bob_key_purpose, local.kiro_key_purpose]
+      values   = [local.bob_key_purpose, local.kiro_key_purpose, local.openrouter_key_purpose]
     }
   }
 }
