@@ -1,7 +1,15 @@
-# kube-prometheus-stack on kind (`just kind-monitoring`), on top of k8s/platform/monitoring/values.yaml: the same metrics
-# and Service name, sized for a laptop. No Grafana: /quark8s/admin/resources is the UI here.
+# kube-prometheus-stack on kind (`just kind-monitoring`, included in `just kind-up-all`), on top of
+# k8s/platform/monitoring/values.yaml: the same metrics, Prometheus Service name, and Grafana resource/usage
+# dashboards, sized for a laptop. Reach Grafana with `just kind-grafana` and the built-in admin view at
+# /quark8s/admin/resources.
 grafana:
-  enabled: false
+  enabled: true
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
 defaultRules: # nobody reads the alerts; saves Prometheus the evaluation
   create: false
 kubeApiServer: # a large share of the series, and nothing here shows them
