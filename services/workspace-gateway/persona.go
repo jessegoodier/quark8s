@@ -25,7 +25,7 @@ const defaultPersona = "base"
 var personaName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 type personaSet struct {
-	names []string        // sorted
+	names []string // sorted
 	def   string
 	t3    map[string]bool // personas whose template sets WORKSPACE_UI=t3
 }
