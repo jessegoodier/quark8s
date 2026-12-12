@@ -20,10 +20,20 @@ kind-up email="" groups="":
     scripts/kind.py {{kind_size}} up {{ if email != "" { "--email " + quote(email) } else { "" } }} {{ if groups != "" { "--groups " + quote(groups) } else { "" } }}
     echo "kind may be slow to start and load items, please be patient"
 
-# kind-up plus the optional add-ons: Prometheus for /quark8s/admin/resources (kind-monitoring, needs helm). GitHub turns
-# on by itself in kind-up once `just kind-github-app` has run. Safe to re-run. Example: just kind-up-all jane@example.com
-[doc("kind-up plus every optional add-on (Prometheus for the admin Resources page).")]
+# kind-up plus the optional add-ons: Prometheus and Grafana usage dashboards for /quark8s/admin/resources and
+# `just kind-grafana` (kind-monitoring, needs helm), then starts `kind-open` in the foreground until Ctrl-C (skipped
+# if something is already listening on QUARK8S_PORT). GitHub turns on by itself in kind-up once `just kind-github-app`
+# has run. Safe to re-run. Example: just kind-up-all jane@example.com
+[doc("kind-up plus Prometheus/Grafana usage dashboards, then serve quark8s (kind-open) until Ctrl-C.")]
 kind-up-all email="" groups="": (kind-up email groups) kind-monitoring
+    #!/usr/bin/env bash
+    set -euo pipefail
+    port="${QUARK8S_PORT:-8080}"
+    if (echo >/dev/tcp/127.0.0.1/"$port") 2>/dev/null; then
+        echo "port $port is already listening (existing kind-open?); skipping kind-open"
+    else
+        exec just kind-open
+    fi
 
 # Substrate only (no quark8s, no AWS).
 kind-up-substrate:
@@ -57,14 +67,21 @@ kind-migrate:
 kind-demo:
     scripts/kind.py demo
 
-# Prometheus for /quark8s/admin/resources: kube-prometheus-stack without Grafana, about 700 MiB. Needs helm. History starts
-# when this first runs and lasts until the cluster is deleted. Undo: helm --kube-context kind-quark8s -n monitoring uninstall kube-prometheus-stack
-[doc("Install Prometheus on the local cluster, for /quark8s/admin/resources.")]
+# Prometheus + Grafana usage dashboards for /quark8s/admin/resources and `just kind-grafana`: kube-prometheus-stack
+# sized for kind, about 850 MiB. Needs helm. History starts when this first runs and lasts until the cluster is
+# deleted. Undo: helm --kube-context kind-quark8s -n monitoring uninstall kube-prometheus-stack
+[doc("Install Prometheus and Grafana usage dashboards on the local cluster.")]
 kind-monitoring:
     helm upgrade --install kube-prometheus-stack kube-prometheus-stack --repo https://prometheus-community.github.io/helm-charts \
         --kube-context kind-quark8s --version {{kps_chart_version}} -n monitoring --create-namespace \
         -f k8s/platform/monitoring/values.yaml -f k8s/kind/monitoring/values.yaml --wait --timeout 10m
     kubectl --context kind-quark8s apply -f k8s/platform/monitoring/podmonitors.yaml -f k8s/kind/monitoring/networkpolicy.yaml
+
+# Forward Grafana usage dashboards on kind to localhost:3000 and print the admin password. Ctrl-C stops it.
+[doc("Forward Grafana usage dashboards on kind to localhost:3000.")]
+kind-grafana port="3000":
+    @kubectl --context kind-quark8s -n monitoring get secret kube-prometheus-stack-grafana -o jsonpath='{.data.admin-password}' | base64 -d | xargs printf 'admin / %s\n'
+    kubectl --context kind-quark8s -n monitoring port-forward svc/kube-prometheus-stack-grafana {{port}}:80
 
 kind_github_app_file := env("XDG_CONFIG_HOME", home_directory() / ".config") / "quark8s/github-app.json"
 
