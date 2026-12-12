@@ -161,12 +161,13 @@ func (g *gateway) workspaceRows(owner *workspace, extras []*workspace, current s
 // switchView is the switch page: what it opens, and the form that does it.
 type switchView struct {
 	workspaceConfig
+	Nav                  template.HTML
 	Name, Label, Persona string
 	Action               string // /quark8s/pair for the main workspace, /quark8s/workspaces/open for an extra one
 	Switches             bool   // the user has more than one workspace: opening this one moves the browser off another
 }
 
-var switchPage = template.Must(template.New("s").Parse(pageHead + `<title>Open {{.Label}} · quark8s</title>` + pageBar + `
+var switchPage = template.Must(template.New("s").Parse(pageHead + `<title>Open {{.Label}} · quark8s</title>{{.Nav}}
 <div style="max-width:640px;margin:0 auto">
 <h1>Open {{if .Name}}<span class="mono" style="font-size:inherit">{{.Name}}</span>{{else}}your main workspace{{end}}</h1>
 <div class="box">
@@ -213,6 +214,7 @@ func (g *gateway) switchWorkspace(w http.ResponseWriter, r *http.Request, email 
 		notReady(w, r, wk)
 		return
 	}
+	v.Nav = navBar(dashboardPath, g.admin != nil && g.isAdmin(r), false)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	if err := switchPage.Execute(w, v); err != nil {
