@@ -13,6 +13,15 @@
 # title and add anything a user would notice before merging. The gateway refuses to load a malformed file and shows
 # versions without notes instead.
 
+- version: 0.4.12
+  date: "2026-12-13"
+  title: Agent and tool updates
+  changes:
+    - Codex 0.177.3 → 0.177.4.
+    - GitHub CLI (gh) 2.106.1 → 2.107.0.
+    - aws-cli 2.43.6 → 2.43.7 (sre).
+    - prometheus 3.16.0 → 3.17.0 (sre-ops).
+
 - version: 0.4.11
   date: "2026-12-12"
   title: Agent and tool updates
