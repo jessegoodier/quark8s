@@ -110,7 +110,7 @@ in it. Open one in another browser profile to use two side by side.{{end}}</p>
 <section id="github">
 <h2><span class="step">2</span>GitHub{{if .GitHubLogin}}<span class="done" role="img" aria-label="done">✓</span>{{end}}<span class="tag">Required</span></h2>
 <p class="desc">Lets <code>git</code> and <code>gh</code> in your workspace act as you. The token stays outside the workspace.</p>
-{{if not .GitHub}}<div class="box muted">GitHub isn't set up on this quark8s.</div>
+{{if not .GitHub}}<div class="box row"><span class="muted">GitHub isn't set up on this quark8s yet.</span>{{if .Admin}}<a class="btn primary" href="/quark8s/admin/github" style="margin-left:auto">Set up GitHub App</a>{{end}}</div>
 {{else if .Status}}<div class="box row">{{if .GitHubLogin}}<span class="pill ready">Connected</span> <span>as <b>{{.GitHubLogin}}</b></span>
 <a class="btn" href="/quark8s/github/connect" style="margin-left:auto">Reconnect</a>{{else}}<span class="muted">Not connected.</span>
 <a class="btn primary" href="/quark8s/github/connect" style="margin-left:auto">Connect GitHub</a>{{end}}</div>
@@ -430,7 +430,7 @@ type onboardView struct {
 
 	DesktopLink       string         // one-time pairing link for the Quark apps
 	DesktopQR         template.HTML  // DesktopLink as a QR code, for the phone app
-	GitHub            bool           // GitHub connect is on (GITHUB_APP_SECRET_ID is set)
+	GitHub            bool           // a GitHub App is configured (META#github-app or Secret/github-app)
 	GitHubInstallURL  string         // "" when off or the app's slug is unknown
 	GitHubLogin       string         // "" when not connected
 	Initial           string         // avatar letter
@@ -653,7 +653,9 @@ func (g *gateway) renderView(w http.ResponseWriter, email string, ws *workspace,
 	}
 	v.Initial, v.Admin = strings.ToUpper(string([]rune(email)[:1])), g.admin != nil && sr.admin
 	v.Nav = navBar(settingsPath, v.Admin, false)
-	v.GitHub, v.GitHubInstallURL = g.github != nil, g.github.installURL()
+	ghCtx, ghCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	v.GitHub, v.GitHubInstallURL = g.github.configured(ghCtx), g.github.installURL(ghCtx)
+	ghCancel()
 	if v.DesktopLink != "" {
 		v.DesktopQR = qrSVG(v.DesktopLink)
 	}

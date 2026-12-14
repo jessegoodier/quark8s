@@ -1,11 +1,14 @@
 # GitHub App user tokens (docs/github-app.md). workspace-gateway's /github/callback stores each user's
 # access + refresh token in the users table (finops.tf), encrypted with the key below; github-credential-provider
 # decrypts them for atenet-egress and writes refreshed pairs back. The ECR repo platform/github-credential-provider
-# is in ecr.tf. The app secret agent-platform/github-app was created by scripts/github_app_setup.py (not Terraform).
+# is in ecr.tf. The GitHub App OAuth client is configured either via the optional Kubernetes Secret github-app
+# (from .env) or in-app at /quark8s/admin/github (stored KMS-encrypted in META#github-app).
 locals {
   github_namespace = "agent-system"
-  # Every Encrypt/Decrypt must carry one of these purposes (plus "user"); the IAM conditions below require it.
+  # Every Encrypt/Decrypt must carry one of these purposes (plus "user" for per-user items); the IAM conditions below require it.
   github_token_purpose = "github-user-token"
+  # GitHub App OAuth client_secret stored in META#github-app via /quark8s/admin/github.
+  github_app_config_purpose = "github-app-config"
   # Per-user Bob API keys (services/workspace-gateway/bob.go), sealed with the same key.
   bob_key_purpose = "bob-api-key"
   # Per-user Kiro API keys (services/workspace-gateway/kiro.go), sealed with the same key.
@@ -18,10 +21,6 @@ locals {
   openai_key_purpose = "openai-api-key"
   # Per-user manual SSH authorized_keys (services/workspace-gateway/ssh_keys.go), sealed with the same key.
   ssh_keys_purpose = "ssh-authorized-keys"
-}
-
-data "aws_secretsmanager_secret" "github_app" {
-  name = "agent-platform/github-app" # aws/secretsmanager default key: no KMS grant needed to read it
 }
 
 # Dedicated key so only these two roles (and the account admins) can ever decrypt user tokens and Bob/Kiro API keys.
@@ -54,13 +53,8 @@ resource "aws_eks_pod_identity_association" "github" {
   role_arn        = each.value.arn
 }
 
-# workspace-gateway: read the OAuth client, encrypt a new token pair, write the user's GitHub attributes; workspace registry.
+# workspace-gateway: encrypt user tokens, manage GitHub App config (META#github-app) and workspace registry.
 data "aws_iam_policy_document" "github_gateway" {
-  statement {
-    sid       = "ReadGitHubApp"
-    actions   = ["secretsmanager:GetSecretValue"]
-    resources = [data.aws_secretsmanager_secret.github_app.arn]
-  }
   statement {
     sid       = "WriteUserTokens"
     actions   = ["dynamodb:UpdateItem"]
@@ -105,28 +99,22 @@ data "aws_iam_policy_document" "github_gateway" {
       values   = [local.github_token_purpose, local.bob_key_purpose, local.kiro_key_purpose, local.openrouter_key_purpose, local.anthropic_key_purpose, local.openai_key_purpose]
     }
   }
-  # Manual SSH public keys stored on USER#<id> (ssh_keys_ct): workspace-gateway both seals them on save
-  # and unseals them when provisioning or syncing ~/.ssh/authorized_keys, isolated by purpose so it still
-  # cannot decrypt GitHub user tokens or Bob/Kiro API keys.
+  # Manual SSH public keys (ssh_keys_ct) and GitHub App config (META#github-app): workspace-gateway both seals
+  # and unseals them, isolated by purpose so it still cannot decrypt GitHub user tokens or Bob/Kiro/OpenRouter API keys.
   statement {
-    sid       = "EncryptDecryptSSHKeys"
+    sid       = "EncryptDecryptGatewayManaged"
     actions   = ["kms:Encrypt", "kms:Decrypt"]
     resources = [aws_kms_key.github_tokens.arn]
     condition {
       test     = "StringEquals"
       variable = "kms:EncryptionContext:purpose"
-      values   = [local.ssh_keys_purpose]
+      values   = [local.ssh_keys_purpose, local.github_app_config_purpose]
     }
   }
 }
 
-# github-credential-provider: read the OAuth client (refresh), read tokens, write refreshed pairs and leases.
+# github-credential-provider: read the OAuth client (META#github-app), read tokens, write refreshed pairs and leases.
 data "aws_iam_policy_document" "github_provider" {
-  statement {
-    sid       = "ReadGitHubApp"
-    actions   = ["secretsmanager:GetSecretValue"]
-    resources = [data.aws_secretsmanager_secret.github_app.arn]
-  }
   statement {
     sid       = "ReadRefreshUserTokens"
     actions   = ["dynamodb:GetItem", "dynamodb:UpdateItem"]
@@ -142,7 +130,7 @@ data "aws_iam_policy_document" "github_provider" {
       values   = [local.github_token_purpose]
     }
   }
-  # Bob and Kiro API keys: decrypt only (the gateway writes them).
+  # Bob/Kiro/OpenRouter API keys and GitHub App config: decrypt only (the gateway writes them).
   statement {
     sid       = "DecryptAPIKeys"
     actions   = ["kms:Decrypt"]
@@ -150,7 +138,7 @@ data "aws_iam_policy_document" "github_provider" {
     condition {
       test     = "StringEquals"
       variable = "kms:EncryptionContext:purpose"
-      values   = [local.bob_key_purpose, local.kiro_key_purpose, local.openrouter_key_purpose, local.anthropic_key_purpose, local.openai_key_purpose]
+      values   = [local.bob_key_purpose, local.kiro_key_purpose, local.openrouter_key_purpose, local.anthropic_key_purpose, local.openai_key_purpose, local.github_app_config_purpose]
     }
   }
 }

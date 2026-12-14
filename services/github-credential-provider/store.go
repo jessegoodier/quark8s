@@ -28,7 +28,11 @@ import (
 //	anthropic_ct       B  KMS ciphertext of the user's Anthropic API key, context {purpose: anthropic-api-key, user}
 //	openai_ct          B  KMS ciphertext of the user's OpenAI API key, context {purpose: openai-api-key, user}
 //	                      (all written by services/workspace-gateway/apikeys.go; same KMS key; decrypt only here)
-const tokenPurpose = "github-user-token" //nolint:gosec // KMS encryption-context label, not a credential
+const (
+	tokenPurpose     = "github-user-token" //nolint:gosec // KMS encryption-context label, not a credential
+	appConfigPK      = "META#github-app"
+	appConfigPurpose = "github-app-config"
+)
 
 // apiKeyKind names an API key's attribute and the KMS encryption-context purpose that seals it. The purpose keeps the
 // kinds apart: a ciphertext copied from one attribute to another does not decrypt. Same as workspace-gateway's.
@@ -102,6 +106,8 @@ type awsStore struct {
 	mu    sync.Mutex
 	plain map[string]cachedPair // user -> last decrypted pair, so a request costs a GetItem but no KMS call
 	keys  map[string]cachedPair // "<attr>#<user>" -> last decrypted API key (in pair.Access)
+	appCT []byte                // last decrypted META#github-app client_secret_ct
+	appPT string
 }
 
 type cachedPair struct {
@@ -260,4 +266,48 @@ func (s *sealer) openAPIKey(ctx context.Context, user string, kind apiKeyKind, c
 		return "", errors.New("sealed " + kind.attr + " api key is empty")
 	}
 	return string(out.Plaintext), nil
+}
+
+// LoadAppSecret reads META#github-app (written by workspace-gateway's /quark8s/admin/github), returning (nil, nil)
+// when unconfigured. Plaintext is cached by ciphertext so KMS is only called when the secret changes.
+func (a *awsStore) LoadAppSecret(ctx context.Context) (*appSecret, error) {
+	out, err := a.ddb.GetItem(ctx, &dynamodb.GetItemInput{
+		TableName:            &a.table,
+		Key:                  map[string]types.AttributeValue{"pk": &types.AttributeValueMemberS{Value: appConfigPK}},
+		ConsistentRead:       aws.Bool(true),
+		ProjectionExpression: aws.String("client_id, client_secret_ct"),
+	})
+	if err != nil {
+		return nil, err
+	}
+	cid, ok1 := out.Item["client_id"].(*types.AttributeValueMemberS)
+	ct, ok2 := out.Item["client_secret_ct"].(*types.AttributeValueMemberB)
+	if !ok1 || !ok2 || cid.Value == "" || len(ct.Value) == 0 {
+		return nil, nil
+	}
+	a.mu.Lock()
+	if len(a.appCT) > 0 && bytes.Equal(a.appCT, ct.Value) {
+		pt := a.appPT
+		a.mu.Unlock()
+		return &appSecret{ClientID: cid.Value, ClientSecret: pt}, nil
+	}
+	a.mu.Unlock()
+
+	dec, err := a.seal.kms.Decrypt(ctx, &kms.DecryptInput{
+		KeyId:             &a.seal.keyID,
+		CiphertextBlob:    ct.Value,
+		EncryptionContext: map[string]string{"purpose": appConfigPurpose},
+	})
+	if err != nil {
+		return nil, err
+	}
+	pt := string(dec.Plaintext)
+	if pt == "" {
+		return nil, errors.New("sealed github app client_secret is empty")
+	}
+	a.mu.Lock()
+	a.appCT = bytes.Clone(ct.Value)
+	a.appPT = pt
+	a.mu.Unlock()
+	return &appSecret{ClientID: cid.Value, ClientSecret: pt}, nil
 }

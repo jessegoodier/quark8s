@@ -23,7 +23,6 @@ Examples:
 
 import argparse
 import importlib.util
-import json
 import os
 import re
 import shutil
@@ -93,13 +92,6 @@ def check_pattern(pattern: str, message: str) -> Callable[[str], str | None]:
 # ---- Defaults worked out from this machine
 
 
-def github_app() -> dict:
-    try:
-        return json.loads(kind.GITHUB_APP_FILE.read_text())
-    except OSError, ValueError:
-        return {}
-
-
 def signed_in() -> tuple[str, str]:
     """The identity the running cluster uses, so re-running `install` doesn't sign you in as someone else."""
     return (shutil.which("kubectl") and kind.current_identity()) or ("", "")
@@ -116,13 +108,12 @@ def default_size() -> tuple[int, int]:
 
 
 def default_url() -> str:
-    others = (u for u in github_app().get("public_urls", []) if urlsplit(u).hostname != "localhost")
-    return next(others, "")
+    return ""
 
 
 def default_app() -> str:
     repo = kind.github_repo()
-    return github_app().get("slug") or (f"quark8s-{repo.split('/')[0]}"[:34] if repo else "")
+    return f"quark8s-{repo.split('/')[0]}"[:34] if repo else ""
 
 
 @dataclass
@@ -200,6 +191,30 @@ SETTINGS = [
         "Organization that owns the GitHub App (none: your account)",
         lambda: "",
         check_pattern(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}", "not a GitHub organization name"),
+        optional=True,
+        advanced=True,
+    ),
+    Setting(
+        "QUARK8S_GITHUB_APP_SLUG",
+        "Existing GitHub App slug (github.com/apps/<slug>; optional)",
+        lambda: "",
+        check_pattern(r"[A-Za-z0-9][A-Za-z0-9-]{0,63}", "use letters, digits and -"),
+        optional=True,
+        advanced=True,
+    ),
+    Setting(
+        "QUARK8S_GITHUB_APP_CLIENT_ID",
+        "Existing GitHub App OAuth Client ID (optional; written to Secret/github-app)",
+        lambda: "",
+        check_pattern(r"[A-Za-z0-9._-]+", "use letters, digits, ., _ or -"),
+        optional=True,
+        advanced=True,
+    ),
+    Setting(
+        "QUARK8S_GITHUB_APP_CLIENT_SECRET",
+        "Existing GitHub App OAuth Client Secret (optional; written to Secret/github-app)",
+        lambda: "",
+        check_pattern(r"[^\s]+", "must not contain whitespace"),
         optional=True,
         advanced=True,
     ),
@@ -286,7 +301,7 @@ def missing_tools() -> list[str]:
 
 
 def next_steps(values: dict[str, str]) -> None:
-    port, url, app = values["QUARK8S_PORT"], values["QUARK8S_URL"], github_app()
+    port, url = values["QUARK8S_PORT"], values["QUARK8S_URL"]
     steps = [
         ("just kind-up", "create or update the cluster and build any missing images"),
         ("just kind-open", f"serve it at http://localhost:{port}/quark8s/dashboard"),
@@ -299,18 +314,12 @@ def next_steps(values: dict[str, str]) -> None:
                 f"also serve it at {url}",
             )
         )
-    if values["QUARK8S_GITHUB_APP"] and not app:
-        steps.append(("just kind-github-app", "register your GitHub App, then run `just kind-up` again"))
+    if not values.get("QUARK8S_GITHUB_APP_CLIENT_ID"):
+        base = url or f"http://localhost:{port}"
+        steps.append((f"open {base}/quark8s/admin/github", "optional: create or connect a GitHub App"))
     console.print()
     for command, why in steps:
         console.print(f"[cyan]{escape(command)}[/]  [dim]# {escape(why)}[/]", soft_wrap=True)
-    for u in (url, f"http://localhost:{port}"):
-        if app and u and u not in app.get("public_urls", []):
-            console.print(
-                f"\n[yellow]Your GitHub App doesn't know {u}, so connecting GitHub from there sends you to another "
-                f"address. To fix that, add {u}/github/callback to the app's callback URLs and {u} to public_urls in "
-                f"{kind.GITHUB_APP_FILE}, then run `just kind-up`.[/]"
-            )
 
 
 def start() -> int:
@@ -378,6 +387,9 @@ def selftest() -> int:
         "QUARK8S_SSH_HOST": ["", "ssh.example.com", "10.0.0.1"],
         "QUARK8S_GITHUB_APP": ["", "my-quark8s"],
         "QUARK8S_GITHUB_ORG": ["", "acme"],
+        "QUARK8S_GITHUB_APP_SLUG": ["", "my-quark8s"],
+        "QUARK8S_GITHUB_APP_CLIENT_ID": ["", "Iv23liABC123"],
+        "QUARK8S_GITHUB_APP_CLIENT_SECRET": ["", "secret_value_123"],
         "QUARK8S_IMAGES": ["", "ghcr.io/me/repo", "localhost:5001/x"],
         "QUARK8S_PERSONAS": ["quark8s_profile_engineering=engineering", "a=base,b=engineering"],
         "KUBECONFIG": ["", ".kubeconfig", "~/.kube/config"],
@@ -402,6 +414,9 @@ def selftest() -> int:
         "QUARK8S_SSH_HOST": ["-x", "a b", "h:22", "u@h"],
         "QUARK8S_GITHUB_APP": ["-x", "a b", "x" * 35],
         "QUARK8S_GITHUB_ORG": ["a/b"],
+        "QUARK8S_GITHUB_APP_SLUG": ["-x", "a b"],
+        "QUARK8S_GITHUB_APP_CLIENT_ID": ["a b", "a/b"],
+        "QUARK8S_GITHUB_APP_CLIENT_SECRET": ["has space", "line1\nline2"],
         "QUARK8S_PERSONAS": ["", "a", "a=nope", "a=base,", "a=base b=base"],
         "QUARK8S_IMAGES": ["ghcr.io", "ghcr.io/Me/x", "ghcr.io/me/x:1", "ghcr.io/me/x@sha256:0"],
         "KUBECONFIG": ["a:b", "a b", "$HOME/x"],

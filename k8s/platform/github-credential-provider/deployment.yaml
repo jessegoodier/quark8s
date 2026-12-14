@@ -48,8 +48,8 @@ spec:
           env:
             - name: AWS_REGION
               value: us-east-1
-            - name: GITHUB_APP_SECRET_ID
-              value: agent-platform/github-app
+            - name: GITHUB_APP_SECRET_DIR
+              value: /run/github-app
             - name: USERS_TABLE
               value: GITHUB_USERS_TABLE
             - name: KMS_KEY_ID
@@ -87,6 +87,9 @@ spec:
             - name: podidentity
               mountPath: /run/podidentity
               readOnly: true
+            - name: github-app
+              mountPath: /run/github-app
+              readOnly: true
       volumes:
         # Same projections as Substrate's k8s-credential-provider (manifests/egress-credential-injection/ @ v1.0.0):
         # serve with the servicedns cert atenet-egress verifies, verify callers against the podidentity bundle.
@@ -106,3 +109,7 @@ spec:
                     matchLabels:
                       podcert.ate.dev/canarying: live
                   path: trust-bundle.pem
+        - name: github-app
+          secret:
+            secretName: github-app
+            optional: true

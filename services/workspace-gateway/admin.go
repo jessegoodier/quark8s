@@ -167,7 +167,7 @@ func (a *adminSource) stats(ctx context.Context, g *gateway) *adminStats {
 	defer cancel()
 	st := a.collect(ctx)
 	st.Replica, _ = os.Hostname()
-	st.Started, st.GitHubEnabled = startedAt, g.github != nil
+	st.Started, st.GitHubEnabled = startedAt, g.github.configured(ctx)
 	for i := range st.Users {
 		if u := &st.Users[i]; u.Groups != nil {
 			list := strings.Join(u.Groups, ",")
@@ -534,6 +534,10 @@ func (g *gateway) serveAdmin(w http.ResponseWriter, r *http.Request, email strin
 	}
 	if r.URL.Path == sshAccessPath && g.sshPolicy != nil {
 		g.saveSSHAccess(w, r, email) // ssh_policy.go
+		return
+	}
+	if r.URL.Path == githubAdminPath || strings.HasPrefix(r.URL.Path, githubAdminPath+"/") {
+		g.serveGitHubAdmin(w, r, email) // github_app.go
 		return
 	}
 	if r.Method != http.MethodGet {

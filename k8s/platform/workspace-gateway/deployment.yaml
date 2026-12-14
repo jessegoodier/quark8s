@@ -72,11 +72,11 @@ spec:
               value: /var/run/router-client/router-ca.pem
             - name: RESUME_WAIT # keep retrying CONNECT this long while the router resumes a suspended actor
               value: 90s
-            # GitHub onboarding (/quark8s/github/connect, /github/callback; github.go). Pod Identity role in github.tf.
+            # GitHub onboarding (/quark8s/github/connect, /github/callback; github.go) and admin setup (/quark8s/admin/github).
             - name: AWS_REGION
               value: us-east-1
-            - name: GITHUB_APP_SECRET_ID
-              value: agent-platform/github-app
+            - name: GITHUB_APP_SECRET_DIR
+              value: /run/github-app
             - name: PUBLIC_URL # comma-separated; redirect_uri = <url>/github/callback, each registered on the app
               value: https://t4-stage.quark8s.example.com
             - name: USERS_TABLE
@@ -193,6 +193,9 @@ spec:
             - name: workspace-manifests
               mountPath: /etc/workspace-gateway
               readOnly: true
+            - name: github-app
+              mountPath: /run/github-app
+              readOnly: true
       volumes:
         # atenet-router mTLS, as in Substrate's router README "Client in the cluster, pod identity CA".
         - name: router-client
@@ -219,3 +222,7 @@ spec:
         - name: workspace-manifests
           configMap:
             name: workspace-gateway-manifests
+        - name: github-app
+          secret:
+            secretName: github-app
+            optional: true

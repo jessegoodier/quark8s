@@ -260,7 +260,7 @@ func TestSettingsGitHubSection(t *testing.T) {
 	if b := pageAt(advancedPath); !strings.Contains(b, install) {
 		t.Fatalf("GitHub on, advanced page: %s", b)
 	}
-	g.github.slug = ""
+	g.github.appStore = &staticGitHubAppStore{cfg: &githubAppConfig{ClientID: "cid", ClientSecret: "secret", Slug: ""}}
 	if b := page(); !strings.Contains(b, connect) || strings.Contains(b, "/installations/new") {
 		t.Fatalf("no slug: %s", b)
 	}

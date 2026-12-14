@@ -26,17 +26,17 @@ up      1. macOS: starts the Colima profile if it isn't running.
            (no source build). The kind profile bundles Postgres and rustfs (S3 for snapshots) and uses gVisor without
            KVM. The router allowlist and the egress credential provider match eks-quark8s-1 (install_substrate.py), so the
            quark8s services get the same identities and URIs. Re-running is safe (ate-setup is idempotent).
-        5. Deploys quark8s (k8s/kind/base, or k8s/kind/github when there is a GitHub App):
-           * workspace-gateway (and github-credential-provider), built from this checkout for Docker's architecture
+        5. Deploys quark8s (k8s/kind/base):
+           * workspace-gateway and github-credential-provider, built from this checkout for Docker's architecture
              and pushed to the local registry;
-           * moto for DynamoDB, KMS and Secrets Manager, seeded with the gateway's tables and key, and the GitHub
-             App's OAuth client (~/.config/quark8s/github-app.json, from `just kind-github-app`);
+           * moto for DynamoDB and KMS, seeded with the gateway's tables and key (optional GitHub App credentials come
+             from .env -> Secret/agent-system/github-app or in-app setup at /quark8s/admin/github);
            * dev-sso, which stands in for oauth2-proxy and signs every request in as one fixed identity
              (--email, --groups; kept across re-runs);
            * the WorkerPool, and every persona in k8s/workspaces (docs/personas.md), on
              workspace images built from this checkout, or copied from QUARK8S_IMAGES when configured.
              QUARK8S_PERSONAS says which group gets which.
-        No AWS. Without a GitHub App, GitHub is off.
+        No AWS. GitHub App setup is optional (.env or /quark8s/admin/github).
 as      Switches dev-sso to another identity (email, groups) for every browser.
 open    Serves http://localhost:8080 while reconnecting to dev-sso until Ctrl-C. QUARK8S_LISTEN=all listens on every address.
 migrate Moves existing workspaces to the image the last `up` deployed. Files are kept; running processes end.
@@ -114,13 +114,6 @@ DEFAULT_CPU, DEFAULT_MEMORY_GIB = (
 CONTAINERFILE = ROOT / "images/base/Containerfile"
 REGISTRY = "localhost:5001"  # kind-registry; atelet maps it to kind-registry:5000 inside the cluster
 CRANE = "github.com/google/go-containerregistry/cmd/crane@v0.22.1"  # registry-to-registry copy (go run)
-# The GitHub App `just kind-github-app` registers: its OAuth client, readable only by its owner, outside the checkout.
-GITHUB_APP_FILE = (
-    Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "quark8s/github-app.json"
-)
-MOTO_GITHUB_SECRET = (
-    "agent-platform/github-app"  # what the gateway and provider read (their GITHUB_APP_SECRET_ID)
-)
 MOTO_PORT = 15000  # local end of the port-forward kind.py seeds moto through
 OPEN_PORT = os.environ.get("QUARK8S_PORT") or "8080"  # http://localhost:<port>
 # QUARK8S_LISTEN -> the addresses `kind.py open` listens on. dev-sso has no login: whoever reaches the port is signed in as
@@ -687,17 +680,6 @@ def load_templates() -> dict[str, dict]:
     return templates
 
 
-def local_github_app() -> dict | None:
-    """The GitHub App `just kind-github-app` registered, or None."""
-    if not GITHUB_APP_FILE.exists():
-        return None
-    app = json.loads(GITHUB_APP_FILE.read_text())
-    missing = [k for k in ("client_id", "client_secret", "slug", "public_urls") if not app.get(k)]
-    if missing:
-        raise SystemExit(f"{GITHUB_APP_FILE} lacks {missing}: run `just kind-github-app` again")
-    return app
-
-
 def set_gateway_env(docs: list[dict], name: str, value: str) -> None:
     for d in docs:
         if d["kind"] == "Deployment" and d["metadata"]["name"] == "workspace-gateway":
@@ -812,11 +794,11 @@ def serve_ssh() -> None:
 
 
 def kind_manifests(
-    github: bool, images: dict[str, str], templates: dict[str, dict], ssh: tuple[str, str] | None = None
+    images: dict[str, str], templates: dict[str, dict], ssh: tuple[str, str] | None = None
 ) -> list[dict]:
-    """Renders k8s/kind/<base|github> and fills in what kind.py owns, as gateway-deploy's sed fills in the ECR names: the
+    """Renders k8s/kind/base and fills in what kind.py owns, as gateway-deploy's sed fills in the ECR names: the
     service images, the persona templates, and the persona rules."""
-    overlay = ROOT / "k8s/kind" / ("github" if github else "base")
+    overlay = ROOT / "k8s/kind/base"
     text = run(
         ["kubectl", "kustomize", "--load-restrictor", "LoadRestrictionsNone", str(overlay)], capture=True
     )
@@ -879,8 +861,8 @@ def moto() -> Iterator[dict]:
         pf.terminate()
 
 
-def seed_moto(github_app: dict | None) -> None:
-    """Tables, KMS key and the GitHub App secret. Idempotent: moto keeps them until its pod restarts."""
+def seed_moto() -> None:
+    """Tables and KMS key. Idempotent: moto keeps them until its pod restarts."""
     with moto() as kw:
         ddb = boto3.client("dynamodb", **kw)
         existing = set(ddb.list_tables()["TableNames"])
@@ -897,13 +879,6 @@ def seed_moto(github_app: dict | None) -> None:
         kms = boto3.client("kms", **kw)
         if KMS_ALIAS not in {a["AliasName"] for a in kms.list_aliases()["Aliases"]}:
             kms.create_alias(AliasName=KMS_ALIAS, TargetKeyId=kms.create_key()["KeyMetadata"]["KeyId"])
-        if github_app:
-            sm = boto3.client("secretsmanager", **kw)
-            body = json.dumps({k: github_app[k] for k in ("client_id", "client_secret", "slug")})
-            try:
-                sm.put_secret_value(SecretId=MOTO_GITHUB_SECRET, SecretString=body)
-            except ClientError:
-                sm.create_secret(Name=MOTO_GITHUB_SECRET, SecretString=body)
 
 
 def gateway_ate_owner() -> None:
@@ -1032,12 +1007,9 @@ def record_persona(actor: dict, persona: str) -> None:
             )
 
 
-def sync_egress_policies(github: bool) -> None:
-    """Workspaces keep the egress policy they were created with, so turning GitHub on or off, or editing the shared
-    rules, updates each of them."""
-    path = ROOT / (
-        "k8s/workspaces/egress-policy.yaml" if github else "k8s/kind/base/egress-policy-passthrough.yaml"
-    )
+def sync_egress_policies() -> None:
+    """Workspaces keep the egress policy they were created with, so editing the shared rules updates each of them."""
+    path = ROOT / "k8s/workspaces/egress-policy.yaml"
     rules = yaml.safe_load(path.read_text())["rules"]
     # Added by workspace-gateway for a user with a saved per-user API key; kept (and updated) while present.
     extra_rules = [
@@ -1069,41 +1041,52 @@ def sync_egress_policies(github: bool) -> None:
             for r in policy.get("rules", [])
             for h in r.get("https", {}).get("effects", {}).get("replaceHeaders", [])
         }
-        if github:
-            for uri, extra in extra_rules:
-                if uri in uris:
-                    want += extra
+        for uri, extra in extra_rules:
+            if uri in uris:
+                want += extra
         if policy["rules"] != want:
             policy["rules"] = want
             run([*kate, "update", *ref, "-f", "-"], capture=True, stdin=yaml.safe_dump(policy))
 
 
+def kind_public_urls() -> list[str]:
+    urls: list[str] = []
+    if extra := os.environ.get("QUARK8S_URL", "").strip():
+        urls.append(extra.rstrip("/"))
+    local = f"http://localhost:{OPEN_PORT}"
+    if local not in urls:
+        urls.append(local)
+    return urls
+
+
 def deploy_quark8s(env: dict, email: str | None, groups: str | None) -> None:
-    github_app = local_github_app()
-    if github_app is None:
-        console.print(
-            "[yellow]no GitHub App yet: GitHub connect and git push are off (`just kind-github-app` registers one)[/]"
-        )
     persona_rules()  # fail on a bad one before the slow steps
     ssh = ssh_settings()
     found, version = load_templates(), image_version(CONTAINERFILE.read_text())
     needed = {name for name in map(image_of, found.values()) if name}
     copies = {name: workspace_image(env, name, version) for name in sorted(needed)}
     templates = {p: kind_template(p, t, copies, version) for p, t in found.items()}
-    names = list(SERVICES) if github_app else ["platform/workspace-gateway"]
-    images = {n: push_service(env, n) for n in names}
-    docs = kind_manifests(github_app is not None, images, templates, ssh)
-    if github_app:
-        # The addresses registered on the app as OAuth callbacks.
-        set_gateway_env(docs, "PUBLIC_URL", ",".join(github_app["public_urls"]))
+    images = {n: push_service(env, n) for n in SERVICES}
+    docs = kind_manifests(images, templates, ssh)
+    set_gateway_env(docs, "PUBLIC_URL", ",".join(kind_public_urls()))
 
-    # 1. Namespaces, NetworkPolicies and moto first: the gateway reads the GitHub App secret from moto at startup.
+    # 1. Namespaces, NetworkPolicies and moto first, plus optional Secret/github-app from .env.
     first = [
         d for d in docs if d["kind"] in ("Namespace", "NetworkPolicy") or d["metadata"]["name"] == "moto"
     ]
     apply(first)
+    run(
+        [
+            str(ROOT / "scripts/github_app_secret.py"),
+            "apply",
+            "--context",
+            CONTEXT,
+            "--delete-if-unset",
+        ],
+        capture=True,
+    )
     run(kc("-n", "agent-system", "rollout", "status", "deployment/moto", "--timeout=180s"), capture=True)
-    seed_moto(github_app)
+    seed_moto()
     # 2. dev-sso's identity (kept across re-runs unless --email/--groups), then everything else.
     have = current_identity()
     email = email or (have[0] if have else default_email())
@@ -1116,12 +1099,14 @@ def deploy_quark8s(env: dict, email: str | None, groups: str | None) -> None:
                "networkpolicy/ssh-gateway", "serviceaccount/ssh-gateway"))  # fmt: skip
     apply(docs)
     gateway_ate_owner()
-    sync_egress_policies(github_app is not None)
-    for ns, dep in [("agent-system", "workspace-gateway"), ("oauth2-proxy", "dev-sso")] + (
-        [("agent-system", "github-credential-provider")] if github_app else []
-    ):
+    sync_egress_policies()
+    for ns, dep in [
+        ("agent-system", "workspace-gateway"),
+        ("agent-system", "github-credential-provider"),
+        ("oauth2-proxy", "dev-sso"),
+    ]:
         run(kc("-n", ns, "rollout", "status", f"deployment/{dep}", "--timeout=300s"), capture=True)
-    # A re-run with the same images doesn't restart the gateway; it must re-read a secret seeded into a new moto.
+    # A re-run with the same images doesn't restart the gateway; it must re-read a fresh moto.
     run(kc("-n", "agent-system", "rollout", "restart", "deployment/workspace-gateway"), capture=True)
     # nginx reads the identity only at start.
     run(kc("-n", "oauth2-proxy", "rollout", "restart", "deployment/dev-sso"), capture=True)
@@ -1133,11 +1118,6 @@ def deploy_quark8s(env: dict, email: str | None, groups: str | None) -> None:
             capture=True,
         )
         console.print(f"SSH is {ssh[0]}: `just kind-ssh` serves it at {ssh[1]}:{SSH_PORT}")
-    if not github_app:
-        # A provider left from an earlier run with a GitHub App: no secret in moto any more, so it would crash-loop.
-        gcp = "github-credential-provider"
-        out(kc("-n", "agent-system", "delete", "--ignore-not-found", f"deployment/{gcp}", f"service/{gcp}",
-               f"networkpolicy/{gcp}", f"serviceaccount/{gcp}"))  # fmt: skip
     run(
         kc("-n", "agent-system", "rollout", "status", "deployment/workspace-gateway", "--timeout=300s"),
         capture=True,
