@@ -7,17 +7,23 @@ quark8s is in early development. Local kind clusters are tested end to end; the 
 - **Workspaces:** Quark and coding agents in the browser, in gVisor sandboxes with a persistent `/home/dev`
 - **Deployment:** local kind cluster (with optional GitHub App, SSH gateway, and Prometheus)
 - **Onboarding:** self-service Quark, T3 Code or Paperclip setup, orchestrator switching, group-based tools and independent Bedrock access, and admin usage/resource dashboards
-- **Credentials:** GitHub tokens and Bob and Kiro API keys injected at the egress layer; never stored inside the sandbox
+- **Credentials:** GitHub tokens and Bob, Kiro, and OpenRouter API keys injected at the egress layer; never stored inside the sandbox
 - **Cost control:** idle and eviction suspend to object storage with automatic resume on next request
 
 ## Now: a dependable managed AWS deployment
 
 - **First AWS deployment:** bring up EKS ([managed or minimal](docs/deployment-options.md)) and validate OIDC SSO and Bedrock spend limits end to end
-- **Turnkey configuration:** parameterize OIDC issuer, allowed email domains, AWS region, and Bedrock inference profile naming through Terraform/config rather than editing manifests
+- **Turnkey configuration:** parameterize OIDC issuer, allowed email domains, sample hostnames, AWS region, and Bedrock inference profile naming through Terraform/config rather than editing manifests, and document clean-account prerequisites (`dns_zone_id` in `example.tfvars`, OIDC provider, Bedrock profiles, Secrets Manager secrets)
 - **Durable minimal AWS:** persistent workspace and request storage with conditional writes/transactions, plus persistent application encryption keys with rotation
 - **Backup and restore:** prove full recovery of workspace records, PostgreSQL, secrets, and the egress CA into a fresh cluster (`minimal-backup`/`restore`/`sleep`/`wake`)
 - **Suspend and resume at scale:** validate node drains, cold restores from S3, and workspace density per node
-- **Verified identity:** enforce OIDC ID token verification in `workspace-gateway` (`ID_TOKEN_ENFORCE=true`) with `cookie_refresh` aligned to provider token lifetimes
+- **Verified identity:** enforce OIDC ID token verification in `workspace-gateway` (`ID_TOKEN_ENFORCE=true`) after `just gateway-id-token-report` passes on `30m` `cookie_refresh`, and check `email_verified` if emitted by the IdP
+- **GitHub App secret split:** separate `agent-platform/github-app` into runtime OAuth credentials (`client_id`, `client_secret`, `slug`) and an operator-only KMS-encrypted secret for `private_key_pem`
+- **Edge & browser hardening:** remove `agent-system` from the public Envoy `Gateway` `allowedRoutes` selector, add central security headers (`X-Frame-Options`, `Content-Security-Policy`, `X-Content-Type-Options`, `Referrer-Policy`, HSTS) across all `/quark8s/*` pages, and tighten `sameOrigin` CSRF scheme/component checks
+- **Bedrock concurrency & quota enforcement:** close the daily-budget TOCTOU race in `bedrock-finops-proxy` with an atomic per-user `in_flight` concurrency cap and/or cost reservation in DynamoDB
+- **Node & VPC isolation:** split `system` and `workers-gvisor` security groups so worker nodes cannot reach RDS `:5432` or arbitrary ports (`0-65535`) on system nodes, enforce `encrypted = true` on `system` root volumes, and enable VPC Flow Logs
+- **Supply-chain & CI OIDC tightening:** restrict the GitHub Actions ECR OIDC trust from `refs/heads/*` to `main` or a protected environment, pin `QUARK_REF` and `postgres:17` by commit/digest, and harden `oauth2-proxy` Helm values (`automountServiceAccountToken: false`, restricted `securityContext`, resource limits, digest pin)
+- **Docs & template alignment:** sync `docs/architecture.md`, `docs/personas.md`, and `k8s/workspaces/template-*.yaml` with current behavior (`/quark8s/setup`, async `waking.go`, OpenRouter keys, `30m` `cookie_refresh`, `prevent_destroy` scope, and workspace egress ports)
 - **CI image publishing to ECR:** automate workspace image builds and digest pinning to ECR from GitHub Actions instead of local pushes
 - **Offboarding:** cleanly delete a user's workspace, snapshots, and stored credentials
 
@@ -26,7 +32,7 @@ quark8s is in early development. Local kind clusters are tested end to end; the 
 - **Production HA and node tuning:** per-AZ NAT gateways, Multi-AZ RDS, dedicated worker snapshot volumes with `noatime`, and tag-prefix ECR lifecycle policies
 - **Autoscaling:** scale worker pools and EKS worker nodes up and down with active workspace demand
 - **Workspace disk quotas and CA trust:** enforce disk usage limits on `/home/dev` (`durableDir`) and import the Substrate egress MITM CA into Chrome (NSS) and Java trust stores
-- **Security hardening:** WAF and rate limits, mTLS across all internal hops, automatic CA bundle reload in `bedrock-finops-proxy`, and least-privilege gateway permissions
+- **Security hardening:** WAF and rate limits, mTLS across all internal hops, automatic CA bundle reload in `bedrock-finops-proxy`, least-privilege gateway permissions, explicit port allowlist (`{2222}`) on `workspace-pairing`'s `/tcp/<port>` bridge, restricted `atenet-egress` public ports (or explicit documentation of non-443 workspace egress), and default-deny egress for `ate-system` pods beyond `atenet-egress`
 - **Observability and alerting:** OTLP/ADOT metrics and traces for Substrate, plus Alertmanager routing for cluster and workspace alerts
 - **Tool personas:** expand opt-in Pi, AWS CLI and Google Cloud CLI bundles independently of orchestrators.
 - **Role-specific workspaces:** build, test, and wire the `frontend-dev`, `backend-dev`, and `sre-ops` images into CI, persona templates, and local kind
