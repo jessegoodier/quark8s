@@ -33,6 +33,9 @@ HA_PROXY = "haproxy:3.2-alpine@sha256:2fc188d946d2feffa623c95713f5c3ef38063fa234
 MOTO_HOST = "moto.agent-system.svc"
 MOTO_CLIENTS = ("workspace-gateway", "github-credential-provider", "bedrock-finops-proxy")
 KMS_ALIAS = "alias/quark8s-minimal"
+# eks-quark8s-1's VPC. Platform NetworkPolicies name it; a minimal cluster may use another CIDR.
+MANAGED_VPC_CIDR = "10.42.0.0/16"
+PROMETHEUS_SERVICE_URL = "http://kube-prometheus-stack-prometheus.monitoring.svc:9090"
 
 
 def run(*args, data=None, capture=False):
@@ -505,7 +508,7 @@ def gateway_manifests(tfo, github, images):
         REALTIME_TABLE="realtime" if enabled else None,
         PERSONA_GROUPS=",".join(groups),
         BEDROCK_GROUPS="quark8s_profile_bedrock_users" if enabled else None,
-        PROMETHEUS_URL=None,
+        PROMETHEUS_URL=PROMETHEUS_SERVICE_URL if monitoring_installed() else None,
         WORKSPACE_CAP=str(tfo["worker_desired_size"] * 19),
     )
     settings["OIDC_CLIENT_ID"] = {
@@ -517,12 +520,41 @@ def gateway_manifests(tfo, github, images):
     return docs
 
 
+def use_vpc(doc, vpc_cidr):
+    """Rewrite eks-quark8s-1's VPC CIDR so scrapes and admission webhooks match this cluster."""
+    if vpc_cidr == MANAGED_VPC_CIDR:
+        return doc
+    rendered = yaml.safe_dump(doc)
+    if MANAGED_VPC_CIDR not in rendered:
+        return doc
+    return yaml.safe_load(rendered.replace(MANAGED_VPC_CIDR, vpc_cidr))
+
+
+def monitoring_installed():
+    return bool(get("service", "kube-prometheus-stack-prometheus", "monitoring"))
+
+
+def enable_gateway_prometheus():
+    """Point workspace-gateway at Prometheus. Later `minimal-deploy` runs keep the URL while the Service exists."""
+    if not monitoring_installed():
+        raise SystemExit("Prometheus is not installed.")
+    kubectl(
+        "set",
+        "env",
+        "-n",
+        "agent-system",
+        "deployment/workspace-gateway",
+        "-c",
+        "gateway",
+        f"PROMETHEUS_URL={PROMETHEUS_SERVICE_URL}",
+    )
+    kubectl("-n", "agent-system", "rollout", "status", "deployment/workspace-gateway", "--timeout=10m")
+    print(f"workspace-gateway queries {PROMETHEUS_SERVICE_URL}")
+
+
 def network_policies(tfo, github):
-    # Base namespaces also include the optional website and monitoring endpoints.
-    policy_docs = kustomize(PLATFORM / "network-policy")
-    for doc in policy_docs:
-        if doc["metadata"]["name"] == "envoy-gateway-controller":
-            doc.update(yaml.safe_load(yaml.safe_dump(doc).replace("10.42.0.0/16", tfo["vpc_cidr"])))
+    # Includes website and monitoring, which stay empty until those optional pieces are installed.
+    policy_docs = [use_vpc(doc, tfo["vpc_cidr"]) for doc in kustomize(PLATFORM / "network-policy")]
     egress = read_docs(PLATFORM / "egress/networkpolicy.yaml")[0]
     disabled = set()
     if not tfo["bedrock_enabled"]:
@@ -726,6 +758,7 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("sso")
     sub.add_parser("netpol")
+    sub.add_parser("prometheus")
     deploy_args = sub.add_parser("deploy")
     deploy_args.add_argument("--bootstrap")
     deploy_args.add_argument("--install", action="store_true")
@@ -743,6 +776,9 @@ def main():
         tfo = terraform_outputs()
         verify_context(tfo)
         network_policies(tfo, True)
+    elif args.command == "prometheus":
+        verify_context(terraform_outputs())
+        enable_gateway_prometheus()
     else:
         deploy(terraform_outputs(), args.bootstrap, args.install)
 

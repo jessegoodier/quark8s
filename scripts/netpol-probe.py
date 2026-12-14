@@ -372,9 +372,11 @@ MINIMAL_PROBES = [
 ]
 
 
-def minimal_probes(github: bool, bedrock: bool):
-    # The minimal profile does not install monitoring or the landing page.
-    omitted = {PROMETHEUS, PROMETHEUS_T, GRAFANA, GRAFANA_T, KSM, NODE_EXPORTER, WEBSITE}
+def minimal_probes(github: bool, bedrock: bool, monitoring: bool):
+    # The landing page stays omitted. Monitoring probes run only after `just monitoring-minimal`.
+    omitted = {WEBSITE}
+    if not monitoring:
+        omitted.update({PROMETHEUS, PROMETHEUS_T, GRAFANA, GRAFANA_T, KSM, NODE_EXPORTER})
     additional = list(MINIMAL_PROBES)
     if github:
         additional.extend(
@@ -406,13 +408,22 @@ def main() -> None:
     ap.add_argument(
         "--with-bedrock", action="store_true", help="include Bedrock probes for the minimal profile"
     )
+    ap.add_argument(
+        "--with-monitoring",
+        action="store_true",
+        help="include Prometheus and Grafana probes for the minimal profile",
+    )
     args = ap.parse_args()
 
     if args.context:
         KUBECTL.extend(["--context", args.context])
     probes = [
         p
-        for p in (minimal_probes(args.with_github, args.with_bedrock) if args.minimal else PROBES)
+        for p in (
+            minimal_probes(args.with_github, args.with_bedrock, args.with_monitoring)
+            if args.minimal
+            else PROBES
+        )
         if args.only in p[0]
     ]
     if any(p[0] == SSH for p in probes) and not kubectl(
