@@ -3,23 +3,145 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
+const appSecretCacheTTL = 30 * time.Second
+
+// appSecret is the subset of the GitHub App configuration this service needs to refresh user tokens.
+type appSecret struct {
+	ClientID     string `json:"client_id"`
+	ClientSecret string `json:"client_secret"`
+}
+
+type appSecretStore interface {
+	LoadAppSecret(ctx context.Context) (*appSecret, error)
+}
+
+// dynamicAppSecret resolves the GitHub App OAuth client from META#github-app in DynamoDB first (written by
+// workspace-gateway's /quark8s/admin/github), falling back to GITHUB_APP_SECRET_DIR (flat Kubernetes Secret keys:
+// client-secret, client-id) plus optional GITHUB_APP_CLIENT_ID env var. Missing config is not fatal at startup;
+// refreshes pick up new credentials automatically.
+type dynamicAppSecret struct {
+	store     appSecretStore
+	secretDir string
+	envCID    string
+	now       func() time.Time
+
+	mu          sync.Mutex
+	ddbLoadedAt time.Time
+	ddbSecret   *appSecret
+}
+
+func newDynamicAppSecret(store appSecretStore, secretDir string) *dynamicAppSecret {
+	return &dynamicAppSecret{
+		store:     store,
+		secretDir: secretDir,
+		envCID:    strings.TrimSpace(os.Getenv("GITHUB_APP_CLIENT_ID")),
+		now:       time.Now,
+	}
+}
+
+func (d *dynamicAppSecret) Current(ctx context.Context) (appSecret, error) {
+	if s, err := d.fromDDB(ctx); err != nil {
+		return appSecret{}, err
+	} else if s != nil {
+		return *s, nil
+	}
+	if s, err := d.fromDir(); err != nil {
+		return appSecret{}, err
+	} else if s != nil {
+		return *s, nil
+	}
+	return appSecret{}, errors.New("github app is not configured")
+}
+
+func (d *dynamicAppSecret) fromDDB(ctx context.Context) (*appSecret, error) {
+	if d.store == nil {
+		return nil, nil
+	}
+	d.mu.Lock()
+	if !d.ddbLoadedAt.IsZero() && d.now().Sub(d.ddbLoadedAt) < appSecretCacheTTL {
+		var out *appSecret
+		if d.ddbSecret != nil {
+			s := *d.ddbSecret
+			out = &s
+		}
+		d.mu.Unlock()
+		return out, nil
+	}
+	d.mu.Unlock()
+
+	s, err := d.store.LoadAppSecret(ctx)
+	if err != nil {
+		return nil, err
+	}
+	d.mu.Lock()
+	d.ddbLoadedAt = d.now()
+	if s != nil {
+		cp := *s
+		d.ddbSecret = &cp
+	} else {
+		d.ddbSecret = nil
+	}
+	d.mu.Unlock()
+	return s, nil
+}
+
+func readKeyFile(dir, name string) (string, error) {
+	b, err := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // operator-configured GITHUB_APP_SECRET_DIR key file
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(b)), nil
+}
+
+func (d *dynamicAppSecret) fromDir() (*appSecret, error) {
+	if d.secretDir == "" {
+		return nil, nil
+	}
+	secret, err := readKeyFile(d.secretDir, "client-secret")
+	if err != nil || secret == "" {
+		return nil, err
+	}
+	cid, err := readKeyFile(d.secretDir, "client-id")
+	if err != nil {
+		return nil, err
+	}
+	if cid == "" {
+		cid = d.envCID
+	}
+	if cid == "" {
+		return nil, errors.New("secret directory has client-secret without client-id (or GITHUB_APP_CLIENT_ID)")
+	}
+	return &appSecret{ClientID: cid, ClientSecret: secret}, nil
+}
+
 // githubOAuth refreshes user access tokens (docs/github-app.md: 8 h access, 6 month single-use refresh tokens).
 type githubOAuth struct {
-	tokenURL               string // https://github.com/login/oauth/access_token
-	clientID, clientSecret string
-	client                 *http.Client
+	tokenURL string // https://github.com/login/oauth/access_token
+	secret   func(context.Context) (appSecret, error)
+	client   *http.Client
 }
 
 func (g *githubOAuth) Refresh(ctx context.Context, refreshToken string) (tokenPair, error) {
-	form := url.Values{"client_id": {g.clientID}, "client_secret": {g.clientSecret},
+	app, err := g.secret(ctx)
+	if err != nil {
+		return tokenPair{}, err
+	}
+	form := url.Values{"client_id": {app.ClientID}, "client_secret": {app.ClientSecret},
 		"grant_type": {"refresh_token"}, "refresh_token": {refreshToken}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.tokenURL, strings.NewReader(form.Encode()))
 	if err != nil {

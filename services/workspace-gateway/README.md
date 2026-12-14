@@ -174,16 +174,20 @@ browser ─▶ Envoy Gateway `edge` ─▶ oauth2-proxy (SSO) ─▶ workspace-g
   apps a private path to workspaces). `POST /quark8s/pair-desktop` (admins) currently only
   says app pairing is not available with Quark yet: Quark has no pairing tokens (quark-repo-todo.md Q12-Q14). All
   internet-facing workspace routes stay behind `oauth2-proxy`.
-* **GitHub onboarding** (`github.go`, on when `GITHUB_APP_SECRET_ID` is set). `GET /quark8s/github/connect` redirects to
+* **GitHub admin setup & onboarding** (`github_app.go`, `github.go`). Admins configure the GitHub App at
+  `/quark8s/admin/github` (manifest creation or manual credential entry, stored in `META#github-app` with KMS-sealed
+  `client_secret`), or via flat keys (`slug`, `client-id`, `client-secret`) in `Secret/agent-system/github-app` mounted
+  at `GITHUB_APP_SECRET_DIR` (`/run/github-app`, plus optional `GITHUB_APP_SLUG`/`GITHUB_APP_CLIENT_ID` env vars).
+  `GET /quark8s/github/connect` redirects to
   GitHub's authorize page with `client_id`, `redirect_uri` = `<PUBLIC_URL>/github/callback` and a `state`. `PUBLIC_URL` may list several addresses, comma-separated: the one
   the browser is using is picked, else the first. The state
   is an HMAC over the SSO email and a 10 min expiry, keyed from the client secret, so it is the same on every replica.
   There is no `scope`. `GET /github/callback` checks the state against the same email, exchanges the code, and stores
-  the access + refresh token KMS-encrypted in the users table for user `<id>` (atespace `u-<id>`). It then probes `/user` and the
+  the access + refresh token KMS-encrypted in the users table for user `<id>` (atespace `u-<id>`). It then probes `/user` and
   every installation of the app the user can reach, and shows a page
   that never contains the token. For each org SAML blocks, the page links `https://github.com/orgs/<org>/sso`
-  and says to connect again. If the app is installed nowhere, it links the install page (`slug` in the app secret). github-credential-provider reads and
-  refreshes the tokens. The OAuth client is read from `agent-platform/github-app` once at startup. Pod Identity
+  and says to connect again. If the app is installed nowhere, it links the install page (`slug`). `github-credential-provider` reads and
+  refreshes the tokens, reloading app credentials dynamically without restarts. Pod Identity
   role: `eks-quark8s-1-workspace-gateway` (`github.tf`).
 
 `just gateway-test` runs the tests and `just gateway-deploy` deploys (test, push to ECR, apply).

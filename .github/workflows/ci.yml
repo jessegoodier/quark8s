@@ -166,7 +166,7 @@ jobs:
       # The local kind overlays (scripts/kind.py) patch the platform manifests, so a platform change can break them.
       - name: Render and validate the kind overlays
         run: |
-          for dir in k8s/kind/base k8s/kind/github k8s/kind/ssh; do
+          for dir in k8s/kind/base k8s/kind/ssh; do
             echo "::group::$dir"
             kubectl kustomize --load-restrictor LoadRestrictionsNone "$dir" \
               | "$RUNNER_TEMP/kubeconform" -strict -ignore-missing-schemas -summary

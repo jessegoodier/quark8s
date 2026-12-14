@@ -1,73 +1,64 @@
 # GitHub App for agent workspaces
 
-quark8s uses one GitHub App with **user access tokens** (user-to-server). Workspaces act as the user who authorized the app, limited to the overlap of the app's permissions, the repositories it is installed on, and that user's own access. Setup tooling: [`scripts/github_app_setup.py`](../scripts/github_app_setup.py).
+quark8s uses one GitHub App with **user access tokens** (user-to-server). Workspaces act as the user who authorized the app, limited to the overlap of the app's permissions, the repositories it is installed on, and that user's own access.
 
-The app is **public**: it can be installed on any GitHub account or organization, and no list of them is configured anywhere. Any account can own it. Public means anyone who finds the app's page can install it on *their* account. That gives them no access to quark8s (which has its own sign-in) and gives quark8s's users nothing they couldn't already reach. Register it with `--private` to allow only the owning account.
+The GitHub App is **optional at deploy time** and requires no AWS Secrets Manager resources. Runtime only ever needs `slug`, `client_id`, and `client_secret`—the app's private key (`private_key_pem`) is never stored in the cluster.
 
-## Local kind cluster
+## Ways to configure
 
-```bash
-just kind-github-app my-quark8s   # the name must be unique on GitHub; opens a browser, click Create GitHub App
-just kind-up                       # turns GitHub on
-```
+Both `workspace-gateway` and `github-credential-provider` resolve the GitHub App dynamically (no pod restarts required) in this order:
 
-Then, on `/quark8s/settings`: **Install GitHub App** (pick an account or org and its repositories; repeat for more), and **Connect GitHub**.
+1. **In-app Admin UI (`/quark8s/admin/github`, primary setup flow):**
+   - Admins can **create a new GitHub App** via GitHub's [App Manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest) or **connect an existing app / rotate its client secret**.
+   - Saved in the `users` table under `META#github-app`, with `client_secret` KMS-encrypted (`purpose: github-app-config`).
+   - Right after creating an app, `/quark8s/admin/github` displays a one-time `.env` snippet so you can persist the credentials locally if desired.
+2. **Kubernetes Secret `agent-system/github-app` (GitOps / Helm / Argo CD / `.env`):**
+   - Both deployments mount `Secret/github-app` (`optional: true`) at `/run/github-app` (`GITHUB_APP_SECRET_DIR`) with flat keys:
+     - `client-secret` (required secret key)
+     - `client-id` (or plain env var `GITHUB_APP_CLIENT_ID`)
+     - `slug` (optional, or plain env var `GITHUB_APP_SLUG`)
+   - Because the secret is volume-mounted rather than injected via `secretKeyRef` env vars, secret rotations from Argo CD, External Secrets Operator, SealedSecrets, or SOPS take effect live without restarting pods.
+   - Locally, setting `QUARK8S_GITHUB_APP_SLUG`, `QUARK8S_GITHUB_APP_CLIENT_ID`, and `QUARK8S_GITHUB_APP_CLIENT_SECRET` in `.env` (see [`.env-template`](../.env-template)) causes `just kind-up` / `just kind-up-all`, `just up` / `just up-all`, and `just minimal-up` (`scripts/github_app_secret.py`) to sync `Secret/agent-system/github-app` automatically.
 
-If you open quark8s at another address too, pass it (or set `QUARK8S_URL` in `.env`). With Tailscale:
+The app is **private** by default: only the account or organization that owns it can install it, so users can connect repositories in that account or organization only. Check **Public app** on `/quark8s/admin/github` when quark8s users need it on their own accounts or other organizations. Public means anyone who finds the app's page can install it on *their* account—that gives them no access to quark8s (which has its own sign-in) and gives quark8s's users nothing they couldn't already reach.
 
-```bash
-just kind-github-app my-quark8s https://host.tailnet.ts.net:8443
-```
+## Quick start (Kind, Minimal EKS, or Managed EKS)
 
-For a `*.ts.net` address, the registration page is also served at `https://<this machine>.ts.net:8765` while the command waits, so the browser can be on any device in your tailnet. If it is on another machine without Tailscale, pass a third argument: an HTTPS address that reaches `localhost:8765` on this one.
+1. Start or deploy the cluster (`just kind-up-all`, `just minimal-up`, or `just up-all`).
+2. Open `/quark8s/admin/github` (signed in as a member of `quark8s_admins`), enter a unique app name (and optional GitHub organization), and click **Create GitHub App on GitHub**.
+   - If you also access Kind over Tailscale or another URL, set `QUARK8S_URL` in `.env` before `just kind-up-all` so both callback URLs are registered on the app.
+3. Click **Install GitHub App** to install it on your account or organization and choose its repositories.
+4. On `/quark8s/settings`, click **Connect GitHub**.
 
-The OAuth client (id and secret) is stored in `~/.config/quark8s/github-app.json`, readable only by you. The private key is not kept: nothing here uses it, and GitHub can generate another.
+## GitOps (Helm & Argo CD)
 
-## Hosted: prerequisites
+Flat Secret keys and optional non-secret env vars align directly with External Secrets Operator, SealedSecrets, and SOPS—no JSON templating is needed:
 
-- To own the app with an organization (`--org`), an **org owner** (or a member with the "GitHub App manager" role) must click *Create GitHub App*. Without `--org` your own account owns it.
-- `uv` installed, plus AWS credentials in the `default` profile (or pass `--profile`) that can `secretsmanager:CreateSecret`, `PutSecretValue` and `DescribeSecret` in `us-east-1`.
-- A browser on the machine running the script (it serves one page on `localhost:8765`; change it with `--port`), or `--redirect-base` with an HTTPS address that reaches that port.
-- The platform's public URLs (`--public-url URL [URL ...]`, first = homepage). One app serves every environment, with one OAuth callback per URL. Callback URLs can also be edited later under *App settings → Identifying and authorizing users → Callback URL*.
+- Non-secret values can live in Helm values / Deployment env (`GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID`) or inside `Secret/github-app`.
+- Only `client-secret` needs to come from your secret store:
+  ```yaml
+  apiVersion: v1
+  kind: Secret
+  metadata:
+    name: github-app
+    namespace: agent-system
+  type: Opaque
+  stringData:
+    slug: my-quark8s
+    client-id: Iv23li...
+    client-secret: <from ESO / SealedSecrets / SOPS>
+  ```
 
-## Hosted: run it
+## Manifest settings & permissions
 
-```bash
-# 1. Inspect what will be registered (no network)
-./scripts/github_app_setup.py manifest --public-url https://quark8s.example.com
-
-# 2. Register (browser). Stores the credentials in Secrets Manager.
-./scripts/github_app_setup.py create --public-url https://quark8s.example.com
-
-# 3. Install it on an account or org (repeat for each)
-./scripts/github_app_setup.py install-url
-
-# 4. Verify: app JWT works, and where it is installed
-./scripts/github_app_setup.py check
-
-# Offline sanity test of manifest building and JWT minting
-./scripts/github_app_setup.py selftest
-```
-
-`create` follows the [manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest):
-
-1. The script starts an HTTP server on `127.0.0.1` and opens the browser.
-2. The local page auto-submits the manifest to `https://github.com/settings/apps/new?state=<random>` (with `--org`, `https://github.com/organizations/<org>/settings/apps/new`).
-3. The owner reviews and clicks **Create GitHub App**. GitHub redirects to `http://localhost:8765/callback?code=…&state=…`. The script checks `state`.
-4. The script calls `POST /app-manifests/{code}/conversions` (the code is single-use, and all steps must finish within one hour).
-5. The result is written as one JSON secret and nothing else: nothing is printed, nothing goes to disk.
-
-Secret `agent-platform/github-app` (us-east-1) fields: `app_id`, `slug`, `name`, `html_url`, `org`, `client_id`, `client_secret`, `private_key_pem`. If the secret already exists, `create` refuses unless `--force`, which adds a new secret version.
-
-## Manifest
-
-| Setting                         | Value                                                     | Reason                                                                          |
-| :------------------------------ | :-------------------------------------------------------- | :------------------------------------------------------------------------------ |
-| `public`                        | `true` (`--private`: `false`)                             | Installable on any account or org.                                              |
-| `request_oauth_on_install`      | `false`                                                   | Users authorize through the platform's own flow, not at install time.           |
-| User-to-server token expiration | **on**                                                    | Not a manifest field. It is the default for new apps; see "Token expiry" below. |
-| `callback_urls`                 | `<public-url>/github/callback` for each URL (stage, prod) | OAuth redirect of `workspace-gateway`. Editable later.                          |
-| `setup_url`                     | optional (`--setup-url`)                                  | Redirect after installation.                                                    |
+| Setting                         | Value                                                      | Reason                                                                          |
+| :------------------------------ | :--------------------------------------------------------- | :------------------------------------------------------------------------------ |
+| `public`                        | `false` (checked: `true`)                                  | Only the owning account or org can install it unless **Public app** is checked. |
+| `request_oauth_on_install`      | `false`                                                    | Users authorize through the platform's own flow, not at install time.           |
+| User-to-server token expiration | **on**                                                     | Not a manifest field. It is the default for new apps; see "Token expiry" below. |
+| `redirect_url`                  | `<public-url>/quark8s/admin/github/callback`               | Manifest conversion callback on `workspace-gateway`.                            |
+| `callback_urls`                 | `<public-url>/github/callback` for each URL in `PUBLIC_URL` | User OAuth redirect of `workspace-gateway`. Editable later on GitHub.           |
+| `setup_url`                     | `<public-url>/quark8s/settings`                            | Redirect after installation.                                                    |
 
 ### Permissions (repository-level only; no organization or account permissions)
 
@@ -86,23 +77,23 @@ Deliberately **not** requested: `administration`, `secrets`, `variables`, `envir
 
 ## Installing and choosing repositories
 
-Install it on any account or org (the settings page's **Install GitHub App** button, or `install-url`). An org owner must approve if a non-owner starts it.
+Install it on any account or org (**Install GitHub App** on `/quark8s/admin/github` or `/quark8s/settings/advanced`). An org owner must approve if a non-owner starts it.
 
 - **Start with "Only select repositories"** (a pilot set), not "All repositories". Even with user tokens, the installation sets the ceiling: a user's token can only reach repos where the app is installed *and* the user has access. A narrow install limits blast radius while the platform is new.
-- Widen later in *Org settings → GitHub Apps → Configure*. `check` lists the current repos.
+- Widen later in *Org settings → GitHub Apps → Configure*.
 - Because the app can push to `.github/workflows` (see `workflows` above), exclude repos where agent-written CI changes aren't acceptable, or protect their default branches.
 
 ## SAML SSO
 
-If an org (or its enterprise) enforces SAML SSO, GitHub says a user must have **an active SSO session each time they authorize a GitHub App**. Without one, the app is blocked from the org. A session can be started via `https://github.com/orgs/<org>/sso`. Consequences for the platform:
+If an org (or its enterprise) enforces SAML SSO, GitHub requires the user to have **an active SSO session each time they authorize a GitHub App**. Without one, the app is blocked from the org. A session can be started via `https://github.com/orgs/<org>/sso`. Consequences for the platform:
 
 - After connecting, `workspace-gateway` names the orgs SSO blocked and links their sign-in. If org repos return 404 or 403 right after authorizing, this is the first thing to check.
 - Apps authorized before SSO was enabled must be re-authorized.
 - GitHub's docs do not specify how long an already-issued user token survives after the SSO session expires; verify this behavior with your organization's SAML settings.
 
-## How users authorize later
+## How users authorize
 
-The platform runs a standard GitHub App web-application flow, using `client_id` and `client_secret` from the secret:
+The platform runs a standard GitHub App web-application flow, using `client_id` and `client_secret`:
 
 1. Redirect the user to `https://github.com/login/oauth/authorize?client_id=<client_id>&redirect_uri=<public-url>/github/callback&state=<csrf>`.
 2. GitHub redirects back with `code`. The gateway posts `client_id`, `client_secret`, `code` and `redirect_uri` to `https://github.com/login/oauth/access_token`.
@@ -110,44 +101,19 @@ The platform runs a standard GitHub App web-application flow, using `client_id` 
 
 Do not send a `scope`; user-to-server token permissions come from the app and the user, not OAuth scopes.
 
-Implemented in `services/workspace-gateway/github.go` (users open `/quark8s/github/connect`
-once) and `services/github-credential-provider` (injection through the egress gateway, refresh rotation).
+Implemented in `services/workspace-gateway/github.go` (users open `/quark8s/github/connect` once), `services/workspace-gateway/github_app.go` (admin setup at `/quark8s/admin/github`), and `services/github-credential-provider` (injection through the egress gateway, refresh rotation).
 
 ### Token expiry and refresh-token rotation
 
-User-to-server token expiration is **on by default for new apps**, and the manifest doesn't change it. Access tokens last 8 hours (`expires_in: 28800`). Refresh tokens last 6 months (`15897600`).
+User-to-server token expiration is **on by default for new apps**. Access tokens last 8 hours (`expires_in: 28800`). Refresh tokens last 6 months (`15897600`).
 
 Refresh with `POST https://github.com/login/oauth/access_token` (`client_id`, `client_secret`, `grant_type=refresh_token`, `refresh_token`). **Refresh tokens are single-use.** Each refresh returns a new access token *and* a new refresh token, and the old pair stops working. So:
 
 - Persist the new refresh token *before* handing out the new access token, and serialize refreshes per user (conditional write in DynamoDB). Two concurrent refreshes will invalidate one of them.
 - If a refresh token lapses (6 months idle) or is lost, the user must authorize again.
-- To confirm the setting: *App settings → Optional features → User-to-server token expiration* should say "Opt-out" is available (i.e. currently opted in).
+- To confirm the setting on an existing app: *App settings → Optional features → User-to-server token expiration* should say "Opt-out" is available (i.e. currently opted in).
 
-## Rotating the private key
+## Rotating the client secret or deleting the app
 
-The private key signs the app JWT, which is only needed for `check`, install-level lookups and token administration. Workspaces use user tokens. Up to 25 keys can exist, which allows rotation without downtime:
-
-1. *Org settings → Developer settings → GitHub Apps → Edit → Credentials → Key pairs → New key*. A PEM downloads. Put it straight into the secret. Don't keep the file: delete it as soon as it is uploaded.
-2. Update the secret's `private_key_pem` without printing it:
-   ```bash
-   aws --profile default --region us-east-1 secretsmanager put-secret-value \
-     --secret-id agent-platform/github-app \
-     --secret-string "$(jq -c --rawfile k ~/Downloads/new-key.pem '.private_key_pem=$k' \
-        <(aws --profile default --region us-east-1 secretsmanager get-secret-value \
-          --secret-id agent-platform/github-app --query SecretString --output text))"
-   shred -u ~/Downloads/new-key.pem 2>/dev/null || rm -P ~/Downloads/new-key.pem
-   ```
-3. Run `./scripts/github_app_setup.py check` to confirm the new key works.
-4. Delete the old key in the same *Key pairs* page. (GitHub won't let you delete the last key.) Compare fingerprints with `openssl rsa -in key.pem -pubout -outform DER | openssl sha256 -binary | openssl base64` if unsure which is which.
-
-To rotate the **client secret**: *Credentials → Client secrets → Generate*, update `client_secret` in the secret the same way, redeploy `workspace-gateway`, then delete the old one. Existing user tokens remain valid.
-
-## Deleting the app
-
-*Org settings → Developer settings → GitHub Apps → Edit → Advanced → Delete GitHub App*. This is irreversible: it uninstalls the app everywhere, and every issued user token and refresh token stops working. Afterwards delete the secret (default is a 30-day recovery window):
-
-```bash
-aws --profile default --region us-east-1 secretsmanager delete-secret --secret-id agent-platform/github-app
-```
-
-Then purge the users' tokens from DynamoDB. Re-registering produces a new app id, client id and secrets, so every user must authorize again.
+- **Rotate client secret:** In GitHub (*Developer settings → GitHub Apps → Edit → Client secrets → Generate a new client secret*), then save the new secret either in `/quark8s/admin/github` (**Connect existing app or rotate client secret**) or by updating `Secret/agent-system/github-app` (via GitOps or `.env`). Both services pick up the new secret without downtime, then you can delete the old client secret on GitHub. Existing user tokens remain valid.
+- **Delete the app:** *Developer settings → GitHub Apps → Edit → Advanced → Delete GitHub App*. This uninstalls the app everywhere and invalidates all issued user and refresh tokens. Then click **Remove in-app config** on `/quark8s/admin/github` (or remove `Secret/agent-system/github-app`). Re-creating an app produces a new `client_id`, so users must click **Connect GitHub** again.

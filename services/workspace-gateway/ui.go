@@ -16,15 +16,16 @@ import (
 
 // quark8s's own pages. Everything else on the host is the user's Quark, which owns /settings/* and friends.
 const (
-	platformPath  = "/quark8s"
-	dashboardPath = theme.DashboardPath        // the signed-in user's home: their workspaces and updates (dashboard.go)
-	updatePath    = dashboardPath + "/update"  // review and confirm a workspace update (dashboard.go)
-	settingsPath  = theme.SettingsPath         // the signed-in user's workspace setup
-	advancedPath  = settingsPath + "/advanced" // Quark app pairing, extra workspaces; quark8s_admins only (onboard.go)
-	adminPath     = platformPath + "/admin"    // admin.go
-	groupsPath    = adminPath + "/groups"      // groups.go (resourcesPath: resources.go)
-	githubPath    = platformPath + "/github/connect"
-	healthPath    = platformPath + "/healthz"
+	platformPath    = "/quark8s"
+	dashboardPath   = theme.DashboardPath        // the signed-in user's home: their workspaces and updates (dashboard.go)
+	updatePath      = dashboardPath + "/update"  // review and confirm a workspace update (dashboard.go)
+	settingsPath    = theme.SettingsPath         // the signed-in user's workspace setup
+	advancedPath    = settingsPath + "/advanced" // Quark app pairing, extra workspaces; quark8s_admins only (onboard.go)
+	adminPath       = platformPath + "/admin"    // admin.go
+	groupsPath      = adminPath + "/groups"      // groups.go (resourcesPath: resources.go)
+	githubAdminPath = adminPath + "/github"      // github_app.go
+	githubPath      = platformPath + "/github/connect"
+	healthPath      = platformPath + "/healthz"
 )
 
 const (
@@ -40,7 +41,7 @@ const (
 func navBar(current string, admin, wide bool) template.HTML {
 	links := [][2]string{{dashboardPath, "Dashboard"}, {settingsPath, "Settings"}}
 	if admin {
-		links = append(links, [2]string{adminPath, "Workspaces"}, [2]string{resourcesPath, "Resources"}, [2]string{groupsPath, "Groups"})
+		links = append(links, [2]string{adminPath, "Workspaces"}, [2]string{resourcesPath, "Resources"}, [2]string{groupsPath, "Groups"}, [2]string{githubAdminPath, "GitHub"})
 	}
 	var nav strings.Builder
 	for _, l := range links {
