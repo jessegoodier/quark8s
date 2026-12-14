@@ -476,6 +476,8 @@ def gateway_manifests(tfo, github, images):
         config["egress-policy.yaml"] = (K8S / "kind/base/egress-policy-passthrough.yaml").read_text()
         del config["egress-rules-kiro-api-key.yaml"]  # needs github-credential-provider
         del config["egress-rules-openrouter.yaml"]  # needs github-credential-provider
+        del config["egress-rules-anthropic.yaml"]  # needs github-credential-provider
+        del config["egress-rules-openai.yaml"]  # needs github-credential-provider
     for persona, target in personas.items():
         path = f"template-{persona}.yaml"
         # Full EKS registers the SRE template on its first image push. Minimal EKS pins its own images.

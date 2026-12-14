@@ -72,7 +72,10 @@ func (f fakeKeys) APIKey(_ context.Context, user string, kind apiKeyKind) (strin
 }
 
 func TestFetchSecret(t *testing.T) {
-	s := &server{tokens: fakeTokens{"jesse": "ghu_jesse", "other": "ghu_other"}, keys: fakeKeys{"bob#jesse": "bob_jesse", "kiro#jesse": "ksk_jesse", "kiro#other": "ksk_other"}}
+	s := &server{tokens: fakeTokens{"jesse": "ghu_jesse", "other": "ghu_other"}, keys: fakeKeys{
+		"bob#jesse": "bob_jesse", "kiro#jesse": "ksk_jesse", "kiro#other": "ksk_other",
+		"anthropic#jesse": "ant_jesse", "openai#jesse": "oai_jesse",
+	}}
 	fetch := func(actor, uri string) (string, codes.Code) {
 		r, err := s.FetchSecret(context.Background(), &credprovider.FetchSecretRequest{Uri: uri, ActorSpiffeId: actor})
 		return string(r.GetOpaqueBytes()), status.Code(err)
@@ -92,6 +95,12 @@ func TestFetchSecret(t *testing.T) {
 	if got, c := fetch(jesse, uriKiro); c != codes.OK || got != "ksk_jesse" {
 		t.Errorf("kiro: %q %v", got, c)
 	}
+	if got, c := fetch(jesse, uriAnthropic); c != codes.OK || got != "ant_jesse" {
+		t.Errorf("anthropic: %q %v", got, c)
+	}
+	if got, c := fetch(jesse, uriOpenAI); c != codes.OK || got != "oai_jesse" {
+		t.Errorf("openai: %q %v", got, c)
+	}
 	cases := []struct {
 		actor, uri string
 		want       codes.Code
@@ -100,6 +109,10 @@ func TestFetchSecret(t *testing.T) {
 		{"spiffe://substrate-actor.local/actor/team-x/workspace", uriBob, codes.PermissionDenied},
 		{"spiffe://substrate-actor.local/actor/u-nobody/workspace", uriKiro, codes.NotFound},
 		{"spiffe://substrate-actor.local/actor/team-x/workspace", uriKiro, codes.PermissionDenied},
+		{"spiffe://substrate-actor.local/actor/u-nobody/workspace", uriAnthropic, codes.NotFound},
+		{"spiffe://substrate-actor.local/actor/team-x/workspace", uriAnthropic, codes.PermissionDenied},
+		{"spiffe://substrate-actor.local/actor/u-nobody/workspace", uriOpenAI, codes.NotFound},
+		{"spiffe://substrate-actor.local/actor/team-x/workspace", uriOpenAI, codes.PermissionDenied},
 		{jesse, "ate-secret://" + providerName + "/kiro/other", codes.NotFound},
 		{"spiffe://cluster.local/ns/agent-system/sa/workspace-gateway", uriAPI, codes.PermissionDenied},
 		{"spiffe://substrate-actor.local/actor/team-x/workspace", uriAPI, codes.PermissionDenied},
@@ -348,27 +361,38 @@ func TestAPIKeyStore(t *testing.T) {
 			"bob_ct":        b(enc("bob-api-key", "jesse", "bob_secret")),
 			"kiro_ct":       b(enc("kiro-api-key", "jesse", "ksk_secret")),
 			"openrouter_ct": b(enc("openrouter-api-key", "jesse", "or_secret")),
+			"anthropic_ct":  b(enc("anthropic-api-key", "jesse", "ant_secret")),
+			"openai_ct":     b(enc("openai-api-key", "jesse", "oai_secret")),
 		},
 		"USER#mallory": {
 			"bob_ct":        b(enc("bob-api-key", "jesse", "bob_secret")), // copied blob
 			"kiro_ct":       b(enc("kiro-api-key", "jesse", "ksk_secret")),
 			"openrouter_ct": b(enc("openrouter-api-key", "jesse", "or_secret")),
+			"anthropic_ct":  b(enc("anthropic-api-key", "jesse", "ant_secret")),
+			"openai_ct":     b(enc("openai-api-key", "jesse", "oai_secret")),
 		},
 		"USER#gh": {
 			"bob_ct":        b(enc(tokenPurpose, "gh", "x")),
 			"kiro_ct":       b(enc(tokenPurpose, "gh", "x")),
 			"openrouter_ct": b(enc(tokenPurpose, "gh", "x")),
+			"anthropic_ct":  b(enc(tokenPurpose, "gh", "x")),
+			"openai_ct":     b(enc(tokenPurpose, "gh", "x")),
 		}, // wrong purpose
 		"USER#swap": {
 			"kiro_ct":       b(enc("bob-api-key", "swap", "bob_secret")),
 			"openrouter_ct": b(enc("kiro-api-key", "swap", "ksk_secret")),
+			"anthropic_ct":  b(enc("openai-api-key", "swap", "oai_secret")),
+			"openai_ct":     b(enc("anthropic-api-key", "swap", "ant_secret")),
 		}, // swapped purposes
 		"USER#onlyb": {"bob_ct": b(enc("bob-api-key", "onlyb", "bob_secret"))},
 		"USER#none":  {},
 	}}
 	st := &awsStore{ddb: ddb, table: "users", seal: &sealer{kms: k, keyID: "k"}, plain: map[string]cachedPair{}, keys: map[string]cachedPair{}}
-	for _, kind := range []apiKeyKind{bobAPIKey, kiroAPIKey, openrouterAPIKey} {
-		want := map[apiKeyKind]string{bobAPIKey: "bob_secret", kiroAPIKey: "ksk_secret", openrouterAPIKey: "or_secret"}[kind]
+	for _, kind := range []apiKeyKind{bobAPIKey, kiroAPIKey, openrouterAPIKey, anthropicAPIKey, openaiAPIKey} {
+		want := map[apiKeyKind]string{
+			bobAPIKey: "bob_secret", kiroAPIKey: "ksk_secret", openrouterAPIKey: "or_secret",
+			anthropicAPIKey: "ant_secret", openaiAPIKey: "oai_secret",
+		}[kind]
 		for range 2 { // the second read comes from the cache
 			if got, err := st.APIKey(ctx, "jesse", kind); err != nil || got != want {
 				t.Fatalf("jesse %s: %q %v", kind.attr, got, err)
@@ -389,11 +413,23 @@ func TestAPIKeyStore(t *testing.T) {
 	if got, err := st.APIKey(ctx, "swap", openrouterAPIKey); err == nil {
 		t.Errorf("Kiro key served as OpenRouter's: %q", got)
 	}
+	if got, err := st.APIKey(ctx, "swap", anthropicAPIKey); err == nil {
+		t.Errorf("OpenAI key served as Anthropic's: %q", got)
+	}
+	if got, err := st.APIKey(ctx, "swap", openaiAPIKey); err == nil {
+		t.Errorf("Anthropic key served as OpenAI's: %q", got)
+	}
 	if _, err := st.APIKey(ctx, "onlyb", kiroAPIKey); !errors.Is(err, errNoAPIKey) {
 		t.Errorf("Bob key only: %v", err)
 	}
 	if _, err := st.APIKey(ctx, "onlyb", openrouterAPIKey); !errors.Is(err, errNoAPIKey) {
 		t.Errorf("Bob key only (openrouter): %v", err)
+	}
+	if _, err := st.APIKey(ctx, "onlyb", anthropicAPIKey); !errors.Is(err, errNoAPIKey) {
+		t.Errorf("Bob key only (anthropic): %v", err)
+	}
+	if _, err := st.APIKey(ctx, "onlyb", openaiAPIKey); !errors.Is(err, errNoAPIKey) {
+		t.Errorf("Bob key only (openai): %v", err)
 	}
 }
 

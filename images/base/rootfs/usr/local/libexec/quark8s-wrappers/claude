@@ -1,0 +1,68 @@
+#!/bin/bash
+# claude wrapper (base image): signs Claude Code in with the user's saved Anthropic API key, which never enters the
+# workspace. The real binary is /usr/local/libexec/claude/claude (Containerfile).
+#
+# A user saves the key on /quark8s/settings. The gateway then adds egress rules for their workspaces
+# (k8s/workspaces/egress-rules-anthropic.yaml) that replace `x-api-key` on api.anthropic.com with the real key.
+# Claude Code sends that header when ANTHROPIC_API_KEY is set, so this wrapper sets
+# ANTHROPIC_API_KEY=sk-ant-placeholder, but only when egress puts a working key in. Without the rules the placeholder
+# would reach Anthropic, which answers 401, and subscription sign-ins (`claude auth login`) should be left alone.
+# Quark, T3 Code and Paperclip all invoke `claude` from /usr/local/bin/claude, so they get the same treatment.
+#
+# Whether a working key is put in is one request: GET api.anthropic.com/v1/models?limit=1 with the placeholder
+# answers 200 only then (401 without the rules, 403 from egress if the key was just removed). The answer is cached
+# for a minute in ~/.cache/quark8s/anthropic-api-key; network trouble counts as no key.
+#
+# Left alone (no ANTHROPIC_API_KEY from here): an ANTHROPIC_API_KEY you set yourself (even empty),
+# CLAUDE_CODE_OAUTH_TOKEN you set yourself, workspaces using Bedrock (CLAUDE_CODE_USE_BEDROCK=1/true), and
+# commands that need no API key or manage subscription sign-in (auth, login, logout, setup-token, doctor, ...).
+set -uo pipefail
+
+real=${CLAUDE_WRAPPER_REAL:-/usr/local/libexec/claude/claude}
+placeholder=sk-ant-placeholder
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/quark8s/anthropic-api-key
+ttl=60
+
+# needs_sign_in: whether the command may use the saved Anthropic API key.
+needs_sign_in() {
+  case "${1-}" in
+    auth | login | logout | setup-token | doctor | update | install | config | help | -h | --help | -v | -V | --version) return 1 ;;
+  esac
+  return 0
+}
+
+using_bedrock() {
+  case "${CLAUDE_CODE_USE_BEDROCK-}" in
+    1 | true | TRUE | yes | YES) return 0 ;;
+  esac
+  return 1
+}
+
+probe() { # prints the HTTP status, 000 on network trouble
+  curl -sS -o /dev/null -w '%{http_code}' --max-time 5 \
+    -H 'anthropic-version: 2023-06-01' -H "x-api-key: $placeholder" \
+    'https://api.anthropic.com/v1/models?limit=1' 2>/dev/null || true
+}
+
+key_injected() {
+  local now at answer dir tmp
+  now=$(date +%s)
+  if read -r at answer 2>/dev/null <"$cache" && [[ $at =~ ^[0-9]+$ ]] && ((now - at >= 0 && now - at < ttl)); then
+    [ "$answer" = yes ]
+    return
+  fi
+  answer=no
+  if [ "$(probe)" = 200 ]; then
+    answer=yes
+  fi
+  dir=$(dirname "$cache")
+  if mkdir -p "$dir" 2>/dev/null && tmp=$(mktemp "$dir/.anthropic-api-key.XXXXXX" 2>/dev/null); then
+    printf '%s %s\n' "$now" "$answer" >"$tmp" 2>/dev/null && mv -f "$tmp" "$cache" 2>/dev/null || rm -f "$tmp"
+  fi
+  [ "$answer" = yes ]
+}
+
+if [ -z "${ANTHROPIC_API_KEY+set}" ] && [ -z "${CLAUDE_CODE_OAUTH_TOKEN+set}" ] && ! using_bedrock && needs_sign_in "$@" && key_injected; then
+  export ANTHROPIC_API_KEY=$placeholder
+fi
+exec "$real" "$@"

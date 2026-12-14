@@ -32,6 +32,12 @@ const (
 	// The user's OpenRouter API key (workspace-gateway openrouter.go), OpenRouter's hosts in
 	// k8s/workspaces/egress-rules-openrouter.yaml, policy prefix "Bearer ". Only users who saved one have that rule.
 	uriOpenRouter = "ate-secret://" + providerName + "/openrouter/api-key"
+	// The user's Anthropic API key (workspace-gateway anthropic.go), api.anthropic.com in
+	// k8s/workspaces/egress-rules-anthropic.yaml, x-api-key header (no prefix). Only users who saved one have that rule.
+	uriAnthropic = "ate-secret://" + providerName + "/anthropic/api-key"
+	// The user's OpenAI API key (workspace-gateway openai.go), api.openai.com in
+	// k8s/workspaces/egress-rules-openai.yaml, policy prefix "Bearer ". Only users who saved one have that rule.
+	uriOpenAI = "ate-secret://" + providerName + "/openai/api-key"
 )
 
 // apiKeyURIs are the per-user API keys served, by URI: returned as saved, the policy adds the prefix.
@@ -39,6 +45,8 @@ var apiKeyURIs = map[string]apiKeyKind{
 	uriBob:        bobAPIKey,
 	uriKiro:       kiroAPIKey,
 	uriOpenRouter: openrouterAPIKey,
+	uriAnthropic:  anthropicAPIKey,
+	uriOpenAI:     openaiAPIKey,
 }
 
 // actorTrustDomain is Substrate's resources.ActorSPIFFETrustDomain: spiffe://substrate-actor.local/actor/<atespace>/<name>.

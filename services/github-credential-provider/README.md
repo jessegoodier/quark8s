@@ -18,6 +18,9 @@ actor: git (extraHeader Authorization: Basic placeholder) / gh (GH_TOKEN=placeho
 | `user-token/api` (api.github.com) | `token ` | `ghu_…` |
 | `bob/api-key` (api.us-east.bob.ibm.com) | `apikey ` | the user's Bob API key (`bob_ct`, saved by workspace-gateway's `/quark8s/bob`; same KMS key, context `purpose: bob-api-key`; decrypt only) |
 | `kiro/api-key` (Kiro's hosts, `k8s/workspaces/egress-rules-kiro-api-key.yaml`) | `Bearer ` | the user's Kiro API key (`kiro_ct`, saved by workspace-gateway's `/quark8s/kiro`; context `purpose: kiro-api-key`; decrypt only). Only users who saved one have the rule. |
+| `openrouter/api-key` (OpenRouter's hosts, `k8s/workspaces/egress-rules-openrouter.yaml`) | `Bearer ` | the user's OpenRouter API key (`openrouter_ct`, saved by workspace-gateway's `/quark8s/openrouter`; context `purpose: openrouter-api-key`; decrypt only). Only users who saved one have the rule. |
+| `anthropic/api-key` (`api.anthropic.com`, `k8s/workspaces/egress-rules-anthropic.yaml`) | *(none, `x-api-key`)* | the user's Anthropic API key (`anthropic_ct`, saved by workspace-gateway's `/quark8s/anthropic`; context `purpose: anthropic-api-key`; decrypt only). Only users who saved one have the rule. |
+| `openai/api-key` (`api.openai.com`, `k8s/workspaces/egress-rules-openai.yaml`) | `Bearer ` | the user's OpenAI API key (`openai_ct`, saved by workspace-gateway's `/quark8s/openai`; context `purpose: openai-api-key`; decrypt only). Only users who saved one have the rule. |
 
 * **Caller.** TLS 1.3, servicedns serving cert (SAN `github-credential-provider.agent-system.svc`, which
   atenet-egress checks against the address in `--credential-provider`), client cert required, chained to the

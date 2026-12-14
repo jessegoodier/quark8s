@@ -336,7 +336,14 @@ ARG CODEX_VERSION=0.177.3
 RUN without-trust-env npm install -g --no-fund --no-audit --registry=https://registry.npmjs.org/ \
       "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
       "@openai/codex@${CODEX_VERSION}" \
- && npm cache clean --force
+ && npm cache clean --force \
+ && install -d -m 0755 /usr/local/libexec/claude /usr/local/libexec/codex \
+ && ln -s "$(readlink -f /usr/local/bin/claude)" /usr/local/libexec/claude/claude \
+ && ln -s "$(readlink -f /usr/local/bin/codex)" /usr/local/libexec/codex/codex \
+ && install -m 0755 /usr/local/libexec/quark8s-wrappers/claude /usr/local/bin/claude \
+ && install -m 0755 /usr/local/libexec/quark8s-wrappers/codex /usr/local/bin/codex \
+ && grep -q 'claude wrapper' /usr/local/bin/claude \
+ && grep -q 'codex wrapper' /usr/local/bin/codex
 
 # ---- Kiro CLI ----------------------------------------------------------------
 # Kiro CLI (`kiro-cli`): the release zip holds one self-contained binary. The host publishes per-version sha256s only

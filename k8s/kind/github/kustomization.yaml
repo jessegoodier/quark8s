@@ -19,3 +19,5 @@ configMapGenerator:
       - ../../workspaces/egress-policy.yaml
       - ../../workspaces/egress-rules-kiro-api-key.yaml
       - ../../workspaces/egress-rules-openrouter.yaml
+      - ../../workspaces/egress-rules-anthropic.yaml
+      - ../../workspaces/egress-rules-openai.yaml
