@@ -20,7 +20,7 @@ Both `workspace-gateway` and `github-credential-provider` resolve the GitHub App
    - Because the secret is volume-mounted rather than injected via `secretKeyRef` env vars, secret rotations from Argo CD, External Secrets Operator, SealedSecrets, or SOPS take effect live without restarting pods.
    - Locally, setting `QUARK8S_GITHUB_APP_SLUG`, `QUARK8S_GITHUB_APP_CLIENT_ID`, and `QUARK8S_GITHUB_APP_CLIENT_SECRET` in `.env` (see [`.env-template`](../.env-template)) causes `just kind-up` / `just kind-up-all`, `just up` / `just up-all`, and `just minimal-up` (`scripts/github_app_secret.py`) to sync `Secret/agent-system/github-app` automatically.
 
-The app is **public** by default: it can be installed on any GitHub account or organization, and no list of them is configured anywhere. Any account can own it. Public means anyone who finds the app's page can install it on *their* account—that gives them no access to quark8s (which has its own sign-in) and gives quark8s's users nothing they couldn't already reach. Uncheck **Public app** on `/quark8s/admin/github` to restrict installation to the owning account or organization.
+The app is **private** by default: only the account or organization that owns it can install it, so users can connect repositories in that account or organization only. Check **Public app** on `/quark8s/admin/github` when quark8s users need it on their own accounts or other organizations. Public means anyone who finds the app's page can install it on *their* account—that gives them no access to quark8s (which has its own sign-in) and gives quark8s's users nothing they couldn't already reach.
 
 ## Quick start (Kind, Minimal EKS, or Managed EKS)
 
@@ -53,7 +53,7 @@ Flat Secret keys and optional non-secret env vars align directly with External S
 
 | Setting                         | Value                                                      | Reason                                                                          |
 | :------------------------------ | :--------------------------------------------------------- | :------------------------------------------------------------------------------ |
-| `public`                        | `true` (unchecked: `false`)                                | Installable on any account or org.                                              |
+| `public`                        | `false` (checked: `true`)                                  | Only the owning account or org can install it unless **Public app** is checked. |
 | `request_oauth_on_install`      | `false`                                                    | Users authorize through the platform's own flow, not at install time.           |
 | User-to-server token expiration | **on**                                                     | Not a manifest field. It is the default for new apps; see "Token expiry" below. |
 | `redirect_url`                  | `<public-url>/quark8s/admin/github/callback`               | Manifest conversion callback on `workspace-gateway`.                            |

@@ -199,6 +199,22 @@ func TestBuildGitHubAppManifest(t *testing.T) {
 	if _, hasAdmin := perms["administration"]; hasAdmin {
 		t.Errorf("must not request administration permission")
 	}
+	if m["public"] != true {
+		t.Errorf("public = %v, want true when requested", m["public"])
+	}
+
+	// The admin form leaves "Public app" unchecked, so the default app is private to its owner.
+	raw, err = buildGitHubAppManifest("my-quark8s", []string{"https://t4.example.com"}, "t4.example.com", false)
+	if err != nil {
+		t.Fatalf("buildGitHubAppManifest private: %v", err)
+	}
+	m = nil
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		t.Fatal(err)
+	}
+	if m["public"] != false {
+		t.Errorf("public = %v, want false", m["public"])
+	}
 }
 
 func TestGitHubAdminSetupFlowAndHotReload(t *testing.T) {
@@ -255,6 +271,10 @@ func TestGitHubAdminSetupFlowAndHotReload(t *testing.T) {
 		!strings.Contains(w.Body.String(), "<summary>Why configure a GitHub App?</summary>") ||
 		!strings.Contains(w.Body.String(), "https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/differences-between-github-apps-and-oauth-apps") {
 		t.Fatalf("admin GET missing drawer or docs link: %d %s", w.Code, w.Body.String())
+	}
+	// Private by default: the "Public app" checkbox starts unchecked.
+	if w := req(http.MethodGet, githubAdminPath, "admin@x.com", "quark8s_admins", nil); !strings.Contains(w.Body.String(), `<input type="checkbox" name="public" value="1">`) {
+		t.Fatalf("admin GET: Public app checkbox should start unchecked: %s", w.Body.String())
 	}
 
 	// Before setup, /quark8s/github/connect returns 503 cleanly.

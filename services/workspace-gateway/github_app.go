@@ -835,7 +835,7 @@ details.drawer .links{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px}
 <form method="post" action="` + githubAppCreatePath + `">
 <div class="field"><label for="gh-name">App name (unique on GitHub)</label><input id="gh-name" name="name" value="{{.DefaultName}}" required maxlength="34" autocomplete="off"></div>
 <div class="field"><label for="gh-org">GitHub organization (optional; leave blank for your personal account)</label><input id="gh-org" name="org" value="{{.DefaultOrg}}" maxlength="39" autocomplete="off"></div>
-<label class="check"><input type="checkbox" name="public" value="1" checked> Public app (installable on any account or organization)</label>
+<label class="check"><input type="checkbox" name="public" value="1"> Public app (installable on any account or organization; unchecked, only the owning account or organization can install it)</label>
 <div style="margin-top:12px"><button class="btn primary" type="submit">Create GitHub App on GitHub</button></div>
 </form>
 </div>
