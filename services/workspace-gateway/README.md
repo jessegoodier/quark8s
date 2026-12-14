@@ -164,7 +164,7 @@ browser ─▶ Envoy Gateway `edge` ─▶ oauth2-proxy (SSO) ─▶ workspace-g
   its members, and every person seen (workspace users, plus `SEEN#<email>` visitors without a workspace, recorded at
   most hourly per replica on a settings visit) with their groups, persona, workspace status, last login and last
   activity. Only `quark8s_*` groups are recorded (`storedGroups`). Read only; a search box and a column picker (kept in localStorage) run in `groups.js` (CSP `script-src 'self'`).
-* **Resources** (`resources.go`, `prometheus.go`, `static/resources.js`; data when `PROMETHEUS_URL` is set). Admins only.
+* **Resources** (`resources.go`, `prometheus.go`, `static/resources.js`; data when `PROMETHEUS_URL` is set, by `just monitoring`, `just monitoring-minimal`, or `just kind-monitoring`). Admins only.
   `/quark8s/admin/resources` shows CPU, memory and storage over 24h/7d/30d/90d: usage by workspace (or persona, user,
   node), pod or node; a table of every workspace's peaks against its limits; node disks and volumes, with when they fill
   up. The gateway queries Prometheus with fixed PromQL and the page draws it with uPlot (vendored, `static/vendor`).

@@ -1,7 +1,7 @@
 # kube-prometheus-stack (k8s/platform/monitoring). Prometheus and Grafana have no network auth, so only Prometheus may
 # scrape the pods here, and only Grafana and workspace-gateway (/quark8s/admin/resources) may query Prometheus. People
 # reach Grafana with `just grafana` (port-forward, which NetworkPolicy doesn't see). node-exporter is hostNetwork, so no
-# policy applies to it.
+# policy applies to it. The VPC CIDR below is eks-quark8s-1's; scripts/minimal_aws.py rewrites it for a minimal cluster.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

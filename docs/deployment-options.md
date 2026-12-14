@@ -12,7 +12,8 @@
 | Container images                   | Amazon ECR                                                            | GHCR by default, with ECR and Docker Hub selectable                                                 | `kind-registry` at `localhost:5001`                                         |
 | Workspace snapshots                | Amazon S3                                                             | Amazon S3                                                                                           | RustFS                                                                      |
 | Bedrock                            | Deployed by the eks-quark8s-1 recipes.                                  | `bedrock_enabled = false` by default                                                                | Omitted                                                                     |
-| Lifecycle                          | `just up` (AWS infra), `just up-all` (full stack), `just sleep`, `just wake`, and `just ws-deploy` | `just minimal-plan`, `just minimal-up`, `just minimal-deploy` and `just minimal-netpol-probe`       | `just kind-up`, `just kind-open`, `just kind-migrate`, and `just kind-down` |
+| Monitoring                         | `just monitoring`, included in `just up-all`                            | Optional: `just monitoring-minimal` (same chart). `just grafana-minimal` forwards Grafana           | `just kind-monitoring`, included in `just kind-up-all`. `just kind-grafana` forwards Grafana |
+| Lifecycle                          | `just up` (AWS infra), `just up-all` (full stack), `just sleep`, `just wake`, and `just ws-deploy` | `just minimal-plan`, `just minimal-up`, `just minimal-deploy`, `just monitoring-minimal`, and `just minimal-netpol-probe` | `just kind-up`, `just kind-open`, `just kind-migrate`, and `just kind-down` |
 
 ## Managed AWS (`eks-quark8s-1`)
 
@@ -90,16 +91,18 @@ The encrypted JSON has this shape. Omit the `github` object to omit the integrat
 | `just minimal-plan /path/to/minimal.tfvars`                      | Preview infrastructure and registry selections.                                                                                         |
 | `just minimal-up /path/to/minimal.tfvars /path/to/bootstrap.age` | Apply Terraform, install Substrate and quark8s, then configure edge DNS and SSO. Later runs can reuse the in-cluster bootstrap secrets. |
 | `just minimal-publish ghcr your-org --github`                    | Build and publish images separately. Omit `--github` when GitHub is disabled. Add `--bedrock` for the optional FinOps image.            |
-| `just minimal-deploy`                                            | Roll out images and settings using the applied Terraform configuration. Existing actors stay on their current templates.                |
+| `just minimal-deploy`                                            | Roll out images and settings using the applied Terraform configuration. Existing actors stay on their current templates. A later deploy keeps `PROMETHEUS_URL` once monitoring is installed. |
+| `just monitoring-minimal`                                        | Install or upgrade Prometheus, Grafana, kube-state-metrics and node-exporter. Reapplies network policy for this VPC, then points workspace-gateway at Prometheus. Workspaces stay as they are. |
+| `just grafana-minimal`                                           | Forward Grafana to localhost:3000 and print the admin password. Ctrl-C stops it.                                                        |
 | `just minimal-netpol`                                            | Reapply the baseline and minimal-specific network policies.                                                                             |
-| `just minimal-netpol-probe`                                      | Verify network policy on the running cluster. Add `--with-github` and `--with-bedrock` for the enabled services.                        |
+| `just minimal-netpol-probe`                                      | Verify network policy on the running cluster. Add `--with-github`, `--with-bedrock`, and `--with-monitoring` for the enabled services. |
 
 ### Registry and Bedrock
 
 - `image_registry` accepts `ghcr` (default), `dockerhub`, and `ecr`. GHCR and Docker Hub use `registry_namespace` as the public owner. With ECR, Terraform creates the image repositories and uses the account’s ECR registry. In the publishing workflow, Docker Hub uses the `DOCKERHUB_USERNAME` variable and `DOCKERHUB_TOKEN` secret. ECR uses the `MINIMAL_ECR_PUBLISH_ROLE_ARN` secret and an IAM role that trusts the workflow via GitHub OIDC.
 - `minimal-up` pins the linux/amd64 digest of the workspace images this repo publishes, `ghcr.io/<owner>/<repo>/workspace-base:<IMAGE_VERSION>` and `workspace-agents:<IMAGE_VERSION>`. Platform images are built from this checkout and pushed to `image_registry` (`registry_namespace` for GHCR/Docker Hub, or the account ECR registry).
 - `bedrock_enabled` defaults to `false`. Set it to `true` to enable the proxy, SSO group grant and actor egress rule, tagged application inference profiles and IAM roles. Metering uses Moto. Set `bedrock_prompt_logs = true` separately to retain prompts in S3 for 90 days. Turning off Bedrock leaves the configured log bucket in place.
-- Managed (`eks-quark8s-1`) and Kind commands remain available. The minimal environment omits the optional public landing page and monitoring stack.
+- Managed (`eks-quark8s-1`) and Kind commands remain available. The minimal environment omits the optional public landing page. Monitoring is optional and uses the same chart as the managed cluster.
 
 ### Planned recovery and durability
 
