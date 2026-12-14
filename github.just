@@ -42,8 +42,12 @@ github-provider-deploy: github-test github-provider-push
 
 # Substrate's --credential-provider (just substrate-install) and the workspace (just ws-up) are separate steps.
 
-# Everything GitHub, in order: provider, gateway (onboarding), egress lockdown rule.
-github-deploy: github-provider-deploy gateway-deploy egress-netpol
+# Sync optional .env GitHub App credentials (QUARK8S_GITHUB_APP_*) to Secret/agent-system/github-app (no-op if unset).
+github-app-secret:
+    scripts/github_app_secret.py apply --context {{cluster}}
+
+# Everything GitHub, in order: optional secret sync, provider, gateway (onboarding), egress lockdown rule.
+github-deploy: github-app-secret github-provider-deploy gateway-deploy egress-netpol
 
 # Show a user's GitHub connection state (never the tokens): just github-status jane-doe
 github-status user: _aws-login

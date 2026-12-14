@@ -1,6 +1,6 @@
 # The gateway trusts the identity header oauth2-proxy sets on :8080, so ONLY oauth2-proxy pods may reach it.
 # Egress: atenet-router (actor tunnels), ate-api (provisioning), Prometheus, AWS
-# (DynamoDB, SSM, Secrets Manager) and the internet over HTTPS (GitHub OAuth and OIDC discovery and verification). Not the kube API: it holds
+# (DynamoDB, KMS) and the internet over HTTPS (GitHub OAuth, manifest conversion, and OIDC discovery/verification). Not the kube API: it holds
 # Substrate `owner`, so an SSRF here must not reach anything else in the cluster.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

@@ -95,7 +95,7 @@ verify-k8s-apis:
 # Create the eks-quark8s-1 AWS infrastructure and kubeconfig (no in-cluster workloads; use `just up-all` for the full stack).
 # github_owner, github_owner_id, github_repo_name, github_repo_id and dns_zone_id in
 # infra/terraform/envs/eks-quark8s-1/eks-quark8s-1.local.auto.tfvars configure the image repo and Route 53 zone.
-up: _aws-login tf-bootstrap tf-init tf-plan tf-apply kubeconfig verify-k8s-apis
+up: _aws-login tf-bootstrap tf-init tf-plan tf-apply kubeconfig verify-k8s-apis github-app-secret
 
 # Provision eks-quark8s-1 and deploy the full platform stack: Terraform, edge + DNS CNAMEs, Substrate mirror + install,
 # WorkerPool, FinOps proxy, GitHub credential provider, workspace-gateway, oauth2-proxy, website, monitoring,
@@ -108,8 +108,6 @@ up-all approve="": _aws-login
     [ -z "$approve" ] || [ "$approve" = "yes" ] || { echo "approve must be empty or 'yes', not '$approve'" >&2; exit 1; }
     aa="{{ if approve == "yes" { "-auto-approve" } else { "" } }}"
     # Fail fast before provisioning EKS if out-of-band Secrets Manager secrets required by Terraform and deploys are missing.
-    aws secretsmanager describe-secret --secret-id agent-platform/github-app >/dev/null \
-        || { echo "agent-platform/github-app missing: run \`scripts/github_app_setup.py create\` first (docs/github-app.md)" >&2; exit 1; }
     aws secretsmanager describe-secret --secret-id {{oauth2_proxy_sm_secret}} >/dev/null \
         || { echo "{{oauth2_proxy_sm_secret}} missing: run \`just oauth2-proxy-secret <client_id_file> <client_secret_file>\` first" >&2; exit 1; }
     just tf-bootstrap
