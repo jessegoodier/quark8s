@@ -1,0 +1,40 @@
+k8s/platform/monitoring/podmonitors.yaml
+  s_676e870d5cedcd::t_5830680498fb32 1
+docs/deployment-options.md
+  s_676e870d5cedcd::t_5830680498fb32 16,94-96,98,105
+  s_676e870d5cedcd::t_3750c031ba1c1b 15
+services/workspace-gateway/resources.go
+  s_676e870d5cedcd::t_5830680498fb32 4,795
+scripts/netpol-probe.py
+  s_676e870d5cedcd::t_5830680498fb32 375-379,411-415,422-426
+k8s/platform/monitoring/values.yaml
+  s_676e870d5cedcd::t_5830680498fb32 1-2
+docs/architecture.md
+  s_676e870d5cedcd::t_5830680498fb32 63
+k8s/platform/network-policy/monitoring.yaml
+  s_676e870d5cedcd::t_5830680498fb32 4
+services/workspace-gateway/README.md
+  s_676e870d5cedcd::t_5830680498fb32 167
+k8s/platform/workspace-gateway/deployment.yaml
+  s_676e870d5cedcd::t_5830680498fb32 117
+scripts/minimal_aws.py
+  s_676e870d5cedcd::t_5830680498fb32 36-38,514,526-557,559-560,769,787-789
+minimal.just
+  s_676e870d5cedcd::t_5830680498fb32 58-69
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "ea71a669df3b87eee7b97facd71e6f33aea6a420",
+  "prompts": {},
+  "sessions": {
+    "s_676e870d5cedcd": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "c1c982d8-4351-4e0c-8580-3a824d91b562",
+        "model": "grok-4.7"
+      },
+      "human_author": "jesse goodier <31039225+jessegoodier@users.noreply.github.com>"
+    }
+  }
+}
