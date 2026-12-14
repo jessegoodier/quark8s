@@ -5,7 +5,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -21,7 +20,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
-	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 	ateapi "go.ate.dev/substrate/api/ateapi/v1"
 )
 
@@ -32,40 +30,23 @@ func env(k, def string) string {
 	return def
 }
 
-// setupGitHub reads the app's OAuth client from a mounted secret or Secrets Manager at startup.
-func setupGitHub(cfg aws.Config, secretID, secretFile string) (*githubConnect, error) {
-	var body []byte
-	if secretFile != "" {
-		var err error
-		body, err = os.ReadFile(secretFile) //nolint:gosec // secretFile is operator-configured GITHUB_APP_SECRET_FILE
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		out, err := secretsmanager.NewFromConfig(cfg).GetSecretValue(context.Background(), &secretsmanager.GetSecretValueInput{SecretId: &secretID})
-		if err != nil {
-			return nil, err
-		}
-		body = []byte(aws.ToString(out.SecretString))
-	}
-	var s struct {
-		ClientID     string `json:"client_id"`
-		ClientSecret string `json:"client_secret"`
-		Slug         string `json:"slug"`
-	}
-	if err := json.Unmarshal(body, &s); err != nil || s.ClientID == "" || s.ClientSecret == "" {
-		return nil, errors.New("secret lacks client_id/client_secret")
-	}
-	st := &awsTokenStore{ddb: dynamodb.NewFromConfig(cfg), kms: kms.NewFromConfig(cfg),
-		table: env("USERS_TABLE", ""), keyID: env("GITHUB_TOKEN_KMS_KEY", "")}
-	if st.table == "" || st.keyID == "" {
+// setupGitHub wires dynamic GitHub App config: META#github-app in DynamoDB (configured via /quark8s/admin/github)
+// with fallback to the optional mounted Kubernetes Secret directory (GITHUB_APP_SECRET_DIR). Missing config at startup
+// is normal; the gateway starts unconfigured and activates GitHub as soon as an admin sets it up or the secret appears.
+func setupGitHub(cfg aws.Config, secretDir string) (*githubConnect, error) {
+	table, keyID := env("USERS_TABLE", ""), env("GITHUB_TOKEN_KMS_KEY", "")
+	if table == "" || keyID == "" {
 		return nil, errors.New("USERS_TABLE and GITHUB_TOKEN_KMS_KEY are required for GitHub")
 	}
-	pub, err := parsePublicURLs(env("PUBLIC_URL", "")) // required with GITHUB_APP_SECRET_ID
+	pub, err := parsePublicURLs(env("PUBLIC_URL", ""))
 	if err != nil {
 		return nil, err
 	}
-	return newGitHubConnect(s.ClientID, s.ClientSecret, s.Slug, pub, st), nil
+	ddbClient := dynamodb.NewFromConfig(cfg)
+	kmsClient := kms.NewFromConfig(cfg)
+	st := &awsTokenStore{ddb: ddbClient, kms: kmsClient, table: table, keyID: keyID}
+	appStore := newAWSGitHubAppStore(ddbClient, kmsClient, table, keyID, secretDir)
+	return newDynamicGitHubConnect(appStore, pub, st), nil
 }
 
 // idleFromEnv reads IDLE_TIMEOUT (default 30m; 0 turns idle suspend off), IDLE_TIMEOUT_MAX (4h, the ceiling for
@@ -196,8 +177,8 @@ func main() {
 		}
 		g.resources = newResourceSource(prom)
 	}
-	if id, file := os.Getenv("GITHUB_APP_SECRET_ID"), os.Getenv("GITHUB_APP_SECRET_FILE"); id != "" || file != "" {
-		gh, err := setupGitHub(cfg, id, file)
+	if os.Getenv("GITHUB_TOKEN_KMS_KEY") != "" && os.Getenv("PUBLIC_URL") != "" {
+		gh, err := setupGitHub(cfg, os.Getenv("GITHUB_APP_SECRET_DIR"))
 		if err != nil {
 			slog.Error("github", "err", err)
 			os.Exit(1)

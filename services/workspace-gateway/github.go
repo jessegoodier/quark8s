@@ -49,12 +49,11 @@ type tokenSet struct {
 }
 
 type githubConnect struct {
-	clientID, clientSecret string
-	slug                   string   // the app's github.com/apps/<slug>; "" hides the install link
+	appStore               githubAppStore
 	publicURLs             []string // the addresses this quark8s is reached at; <url>/github/callback is registered on the app
+	webURL                 string   // https://github.com
 	authorizeURL, tokenURL string   // github.com/login/oauth/{authorize,access_token}
 	apiURL                 string   // https://api.github.com
-	stateKey               []byte
 	store                  tokenStore
 	client                 *http.Client
 	now                    func() time.Time
@@ -62,15 +61,46 @@ type githubConnect struct {
 }
 
 func newGitHubConnect(clientID, clientSecret, slug string, publicURLs []string, st tokenStore) *githubConnect {
+	return newDynamicGitHubConnect(&staticGitHubAppStore{
+		cfg: &githubAppConfig{ClientID: clientID, ClientSecret: clientSecret, Slug: slug, Source: "secret"},
+	}, publicURLs, st)
+}
+
+func newDynamicGitHubConnect(appStore githubAppStore, publicURLs []string, st tokenStore) *githubConnect {
+	return &githubConnect{ //nolint:gosec // public GitHub OAuth endpoint URLs, not credentials
+		appStore:     appStore,
+		publicURLs:   publicURLs,
+		webURL:       "https://github.com",
+		authorizeURL: "https://github.com/login/oauth/authorize",
+		tokenURL:     "https://github.com/login/oauth/access_token",
+		apiURL:       "https://api.github.com",
+		store:        st,
+		client:       &http.Client{Timeout: 15 * time.Second},
+		now:          time.Now,
+	}
+}
+
+func stateKeyFromSecret(clientSecret string) []byte {
 	// Derived from the client secret: every replica gets the same key without another secret to manage.
 	m := hmac.New(sha256.New, []byte(clientSecret))
 	m.Write([]byte("workspace-gateway github oauth state v1"))
-	return &githubConnect{ //nolint:gosec // public GitHub OAuth endpoint URLs, not credentials
-		clientID: clientID, clientSecret: clientSecret, slug: slug, publicURLs: publicURLs,
-		authorizeURL: "https://github.com/login/oauth/authorize", tokenURL: "https://github.com/login/oauth/access_token",
-		apiURL: "https://api.github.com", stateKey: m.Sum(nil), store: st,
-		client: &http.Client{Timeout: 15 * time.Second}, now: time.Now,
+	return m.Sum(nil)
+}
+
+func (g *githubConnect) activeConfig(ctx context.Context) (*githubAppConfig, error) {
+	if g == nil || g.appStore == nil {
+		return nil, nil
 	}
+	return g.appStore.LoadGitHubApp(ctx)
+}
+
+func (g *githubConnect) configured(ctx context.Context) bool {
+	cfg, err := g.activeConfig(ctx)
+	if err != nil {
+		slog.Error("load github app config", "err", err)
+		return false
+	}
+	return cfg != nil
 }
 
 // parsePublicURLs reads PUBLIC_URL: one or more comma-separated http(s) addresses, the default one first. Fails closed:
@@ -88,32 +118,46 @@ func parsePublicURLs(list string) ([]string, error) {
 	return urls, nil
 }
 
-// callbackURL is where GitHub sends the browser back: the address it is using now, so it returns to the same site.
-// The Host header only chooses among publicURLs. An unknown host gets the default; a URL is never built from the request.
-func callbackURL(publicURLs []string, host string) string {
+// pickPublicURL chooses the matching configured public URL for host, defaulting to publicURLs[0].
+func pickPublicURL(publicURLs []string, host string) string {
 	chosen := publicURLs[0]
 	for _, p := range publicURLs {
 		if u, err := url.Parse(p); err == nil && strings.EqualFold(u.Host, host) {
 			chosen = p
 		}
 	}
-	return chosen + githubCallbackPath
+	return chosen
+}
+
+// callbackURL is where GitHub sends the browser back: the address it is using now, so it returns to the same site.
+// The Host header only chooses among publicURLs. An unknown host gets the default; a URL is never built from the request.
+func callbackURL(publicURLs []string, host string) string {
+	return pickPublicURL(publicURLs, host) + githubCallbackPath
 }
 
 // GitHub redirects to this exact path, which is registered on the GitHub App.
 const githubCallbackPath = "/github/callback"
 
-// installURL is GitHub's page for installing the app on any account or organization, "" when the slug is unknown.
-func (g *githubConnect) installURL() string {
-	if g == nil || g.slug == "" {
+// installURL is GitHub's page for installing the app on any account or organization, "" when unconfigured or slug is unknown.
+func (g *githubConnect) installURL(ctx context.Context) string {
+	cfg, err := g.activeConfig(ctx)
+	if err != nil || cfg == nil || cfg.Slug == "" {
 		return ""
 	}
-	return "https://github.com/apps/" + url.PathEscape(g.slug) + "/installations/new"
+	return "https://github.com/apps/" + url.PathEscape(cfg.Slug) + "/installations/new"
 }
 
 // newState returns exp||nonce plus an HMAC over the email and that payload: a callback is accepted only for the
 // SSO user who started the flow, within stateTTL. GitHub's code is single-use, so no server-side state is kept.
 func (g *githubConnect) newState(email string) string {
+	cfg, _ := g.activeConfig(context.Background())
+	if cfg == nil {
+		return ""
+	}
+	return g.newStateWithSecret(email, cfg.ClientSecret)
+}
+
+func (g *githubConnect) newStateWithSecret(email, clientSecret string) string {
 	p := make([]byte, 24)
 	exp := g.now().Add(stateTTL).Unix()
 	if exp < 0 {
@@ -121,11 +165,11 @@ func (g *githubConnect) newState(email string) string {
 	}
 	binary.BigEndian.PutUint64(p, uint64(exp))
 	_, _ = rand.Read(p[8:])
-	return base64.RawURLEncoding.EncodeToString(p) + "." + base64.RawURLEncoding.EncodeToString(g.mac(email, p))
+	return base64.RawURLEncoding.EncodeToString(p) + "." + base64.RawURLEncoding.EncodeToString(macForSecret(clientSecret, email, p))
 }
 
-func (g *githubConnect) mac(email string, payload []byte) []byte {
-	m := hmac.New(sha256.New, g.stateKey)
+func macForSecret(clientSecret, email string, payload []byte) []byte {
+	m := hmac.New(sha256.New, stateKeyFromSecret(clientSecret))
 	m.Write([]byte(email))
 	m.Write([]byte{0})
 	m.Write(payload)
@@ -133,10 +177,18 @@ func (g *githubConnect) mac(email string, payload []byte) []byte {
 }
 
 func (g *githubConnect) checkState(email, state string) error {
+	cfg, _ := g.activeConfig(context.Background())
+	if cfg == nil {
+		return errors.New("github app is not configured")
+	}
+	return g.checkStateWithSecret(email, state, cfg.ClientSecret)
+}
+
+func (g *githubConnect) checkStateWithSecret(email, state, clientSecret string) error {
 	ps, ms, ok := strings.Cut(state, ".")
 	p, err1 := base64.RawURLEncoding.DecodeString(ps)
 	m, err2 := base64.RawURLEncoding.DecodeString(ms)
-	if !ok || err1 != nil || err2 != nil || len(p) != 24 || !hmac.Equal(m, g.mac(email, p)) {
+	if !ok || err1 != nil || err2 != nil || len(p) != 24 || !hmac.Equal(m, macForSecret(clientSecret, email, p)) {
 		return errors.New("state does not match this user")
 	}
 	exp := binary.BigEndian.Uint64(p)
@@ -151,32 +203,43 @@ func (g *githubConnect) serve(w http.ResponseWriter, r *http.Request, email, use
 		page(w, http.StatusMethodNotAllowed, "GET only.")
 		return
 	}
+	cfg, err := g.activeConfig(r.Context())
+	if err != nil {
+		slog.Error("load github app config", "err", err)
+		page(w, http.StatusServiceUnavailable, "Loading the GitHub App configuration failed. Try again in a minute.")
+		return
+	}
+	if cfg == nil {
+		githubPage(w, http.StatusServiceUnavailable, "GitHub is not configured",
+			"No GitHub App is configured on this quark8s yet. Ask an admin to set it up under Admin → GitHub.", false)
+		return
+	}
 	switch r.URL.Path {
 	case githubPath:
-		q := url.Values{"client_id": {g.clientID}, "redirect_uri": {callbackURL(g.publicURLs, r.Host)}, "state": {g.newState(email)}}
+		q := url.Values{"client_id": {cfg.ClientID}, "redirect_uri": {callbackURL(g.publicURLs, r.Host)}, "state": {g.newStateWithSecret(email, cfg.ClientSecret)}}
 		w.Header().Set("Cache-Control", "no-store")
 		http.Redirect(w, r, g.authorizeURL+"?"+q.Encode(), http.StatusFound) // no scope: app permissions apply
 	case githubCallbackPath:
-		g.callback(w, r, email, user)
+		g.callback(w, r, email, user, cfg)
 	default:
 		page(w, http.StatusNotFound, "Not found.")
 	}
 }
 
-func (g *githubConnect) callback(w http.ResponseWriter, r *http.Request, email, user string) {
+func (g *githubConnect) callback(w http.ResponseWriter, r *http.Request, email, user string, cfg *githubAppConfig) {
 	q := r.URL.Query()
 	if e := q.Get("error"); e != "" {
 		slog.Info("github authorize declined", "user", user, "error", e)
 		githubPage(w, http.StatusBadRequest, "GitHub was not connected", "GitHub returned: "+e+".", true)
 		return
 	}
-	if err := g.checkState(email, q.Get("state")); err != nil {
+	if err := g.checkStateWithSecret(email, q.Get("state"), cfg.ClientSecret); err != nil {
 		slog.Warn("github callback rejected", "user", user, "err", err)
 		githubPage(w, http.StatusBadRequest, "GitHub was not connected", "This link is stale or was started by someone else.", true)
 		return
 	}
 	ctx := r.Context()
-	ts, err := g.exchange(ctx, q.Get("code"), callbackURL(g.publicURLs, r.Host))
+	ts, err := g.exchange(ctx, cfg, q.Get("code"), callbackURL(g.publicURLs, r.Host))
 	if err != nil {
 		slog.Error("github code exchange", "user", user, "err", err)
 		githubPage(w, http.StatusBadGateway, "GitHub was not connected", "The GitHub code could not be exchanged ("+err.Error()+").", true)
@@ -195,7 +258,7 @@ func (g *githubConnect) callback(w http.ResponseWriter, r *http.Request, email, 
 	}
 	switch {
 	case probe == probeNoInstall:
-		g.notInstalledPage(w, login)
+		g.notInstalledPage(w, ctx, login)
 	case probe == probeSAML:
 		githubPage(w, http.StatusOK, "GitHub connected, but blocked by single sign-on", "Signed in as "+login+". "+ssoHint(blocked), true)
 	case probe == probeOK && len(blocked) > 0:
@@ -211,10 +274,10 @@ func (g *githubConnect) callback(w http.ResponseWriter, r *http.Request, email, 
 }
 
 // notInstalledPage: the authorization worked, but the app is on no account the user can reach, so it opens no repositories.
-func (g *githubConnect) notInstalledPage(w http.ResponseWriter, login string) {
+func (g *githubConnect) notInstalledPage(w http.ResponseWriter, ctx context.Context, login string) {
 	body := "<p>" + html.EscapeString("Signed in as "+login+", but the app isn't installed anywhere you have access to yet. "+
 		"Install it on your account or an organization, and choose the repositories it may use.") + "</p>"
-	if u := g.installURL(); u != "" {
+	if u := g.installURL(ctx); u != "" {
 		body += `<p><a class="btn primary" href="` + html.EscapeString(u) + `">Install GitHub App</a></p>`
 	}
 	shell(w, http.StatusOK, "GitHub connected, app not installed", body)
@@ -241,11 +304,11 @@ func githubPage(w http.ResponseWriter, code int, title, msg string, retry bool) 
 	shell(w, code, title, body)
 }
 
-func (g *githubConnect) exchange(ctx context.Context, code, redirectURI string) (tokenSet, error) {
+func (g *githubConnect) exchange(ctx context.Context, cfg *githubAppConfig, code, redirectURI string) (tokenSet, error) {
 	if code == "" {
 		return tokenSet{}, errors.New("no code")
 	}
-	form := url.Values{"client_id": {g.clientID}, "client_secret": {g.clientSecret}, "code": {code}, "redirect_uri": {redirectURI}}
+	form := url.Values{"client_id": {cfg.ClientID}, "client_secret": {cfg.ClientSecret}, "code": {code}, "redirect_uri": {redirectURI}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.tokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
 		return tokenSet{}, err

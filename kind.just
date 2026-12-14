@@ -22,8 +22,8 @@ kind-up email="" groups="":
 
 # kind-up plus the optional add-ons: Prometheus and Grafana usage dashboards for /quark8s/admin/resources and
 # `just kind-grafana` (kind-monitoring, needs helm), then starts `kind-open` in the foreground until Ctrl-C (skipped
-# if something is already listening on QUARK8S_PORT). GitHub turns on by itself in kind-up once `just kind-github-app`
-# has run. Safe to re-run. Example: just kind-up-all jane@example.com
+# if something is already listening on QUARK8S_PORT). GitHub App setup is available at /quark8s/admin/github (or via
+# QUARK8S_GITHUB_APP_* in .env). Safe to re-run. Example: just kind-up-all jane@example.com
 [doc("kind-up plus Prometheus/Grafana usage dashboards, then serve quark8s (kind-open) until Ctrl-C.")]
 kind-up-all email="" groups="": (kind-up email groups) kind-monitoring
     #!/usr/bin/env bash
@@ -82,36 +82,6 @@ kind-monitoring:
 kind-grafana port="3000":
     @kubectl --context kind-quark8s -n monitoring get secret kube-prometheus-stack-grafana -o jsonpath='{.data.admin-password}' | base64 -d | xargs printf 'admin / %s\n'
     kubectl --context kind-quark8s -n monitoring port-forward svc/kube-prometheus-stack-grafana {{port}}:80
-
-kind_github_app_file := env("XDG_CONFIG_HOME", home_directory() / ".config") / "quark8s/github-app.json"
-
-kind_local_url := "http://localhost:" + (if env("QUARK8S_PORT", "") == "" { "8080" } else { env("QUARK8S_PORT") })
-
-# Register your own GitHub App, installable on any account or org (docs/github-app.md), then run `just kind-up` to turn
-# GitHub on. Defaults come from .env.
-#   name      the app's name, unique on GitHub
-#   url       another address you open quark8s at, besides localhost
-#   redirect  when your browser is on another machine: an HTTPS address that reaches localhost:8765 on this one.
-#             Not needed on Tailscale: when url is a *.ts.net one, the page is served on the tailnet too while it waits
-#   org       organization that owns the app (empty: your own account)
-# Example: just kind-github-app my-quark8s https://host.tailnet.ts.net:8443
-[doc("Register a GitHub App that any account or org can install: [name], [url], [redirect], [org].")]
-kind-github-app name=env("QUARK8S_GITHUB_APP", "") url=env("QUARK8S_URL", "") redirect="" org=env("QUARK8S_GITHUB_ORG", ""):
-    #!/usr/bin/env bash
-    set -euo pipefail
-    name={{ quote(name) }} url={{ quote(url) }} redirect={{ quote(redirect) }} org={{ quote(org) }}
-    [ -n "$name" ] || { echo "name the app: just kind-github-app my-quark8s (or set it with: just install)" >&2; exit 1; }
-    # A public app's homepage is shown to everyone, so it is this repo, not an address of yours.
-    # A missing origin exits 2; under pipefail that would abort before the homepage fallback below.
-    remote=$(git remote get-url origin 2>/dev/null || true)
-    home=$(printf '%s\n' "$remote" | sed -nE 's#^(https://|ssh://git@|git@)github\.com[:/](.+)$#https://github.com/\2#p' | sed 's#\.git$##')
-    [ -n "$home" ] || echo "no GitHub origin remote; the app homepage will be https://github.com" >&2
-    tailscale=""
-    if [ -z "$redirect" ] && [[ "$url" =~ ^https://[^/:]+\.ts\.net(:[0-9]+)?$ ]]; then tailscale=--tailscale; fi
-    scripts/github_app_setup.py create --name "$name" --secret-file {{ quote(kind_github_app_file) }} \
-        --public-url ${url:+"$url"} {{ quote(kind_local_url) }} --homepage "${home:-https://github.com}" \
-        --setup-url "${url:-{{ kind_local_url }}}/quark8s/settings" \
-        ${redirect:+--redirect-base "$redirect"} ${tailscale:+"$tailscale"} ${org:+--org "$org"}
 
 # Delete the cluster (macOS: and stop the VM). `just kind-down all` also deletes the registry and cached images (macOS: the VM).
 kind-down scope="":

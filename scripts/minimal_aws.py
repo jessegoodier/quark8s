@@ -105,7 +105,13 @@ def bootstrap(path):
             raise SystemExit("Bootstrap GitHub object requires client_id, client_secret and slug.")
         put_secret("oauth2-proxy", "oauth2-proxy", {key: value.encode() for key, value in oidc.items()})
         if github:
-            put_secret("minimal-github-app", "agent-system", {"app.json": json.dumps(github).encode()})
+            gh_secret = {
+                "client-id": github["client_id"].encode(),
+                "client-secret": github["client_secret"].encode(),
+            }
+            if github.get("slug"):
+                gh_secret["slug"] = github["slug"].encode()
+            put_secret("github-app", "agent-system", gh_secret)
         if "egress_ca" in body:
             ca = valid_egress_ca(body["egress_ca"])
             if ca is None:
@@ -119,7 +125,9 @@ def bootstrap(path):
                 create_in_cluster(CONTEXT, ca)
     if not get("secret", "oauth2-proxy", "oauth2-proxy"):
         raise SystemExit("Run just minimal-up with an age-encrypted bootstrap file to configure SSO.")
-    return bool(get("secret", "minimal-github-app", "agent-system"))
+    # Optional .env GitHub App credentials (QUARK8S_GITHUB_APP_*) write Secret/github-app when set.
+    run(str(ROOT / "scripts/github_app_secret.py"), "apply", "--context", CONTEXT)
+    return bool(get("secret", "github-app", "agent-system"))
 
 
 def proxy_tls():
@@ -447,14 +455,8 @@ def configure_app(docs, settings, image, with_github=False):
                         peer.get("ipBlock", {}).get("cidr") == "169.254.170.23/32" for peer in rule["to"]
                     )
                 ]
-    if with_github:
-        app["env"].append({"name": "GITHUB_APP_SECRET_FILE", "value": "/run/minimal-github/app.json"})
-        app.setdefault("volumeMounts", []).append(
-            {"name": "github-app", "mountPath": "/run/minimal-github", "readOnly": True}
-        )
-        pod["volumes"].append({"name": "github-app", "secret": {"secretName": "minimal-github-app"}})
-        # A changed OAuth secret rolls both clients in the same deployment pass.
-        secret = get("secret", "minimal-github-app", "agent-system")
+    # Base deployments already mount Secret/github-app (optional: true) at /run/github-app.
+    if with_github and (secret := get("secret", "github-app", "agent-system")):
         annotations = deployment["spec"]["template"]["metadata"].setdefault("annotations", {})
         annotations["quark8s.dev/github-app-version"] = secret["metadata"]["resourceVersion"]
 
@@ -472,10 +474,6 @@ def gateway_manifests(tfo, github, images):
     if not enabled:
         for key in ("bedrock-env.yaml", "egress-rules-bedrock.yaml"):
             del config[key]
-    if not github:
-        config["egress-policy.yaml"] = (K8S / "kind/base/egress-policy-passthrough.yaml").read_text()
-        del config["egress-rules-kiro-api-key.yaml"]  # needs github-credential-provider
-        del config["egress-rules-openrouter.yaml"]  # needs github-credential-provider
     for persona, target in personas.items():
         path = f"template-{persona}.yaml"
         # Full EKS registers the SRE template on its first image push. Minimal EKS pins its own images.
@@ -500,7 +498,6 @@ def gateway_manifests(tfo, github, images):
         PUBLIC_URL=f"https://{tfo['platform_hostname']}",
         OIDC_ISSUER_URL=tfo["oidc_issuer_url"],
         OIDC_GROUPS_CLAIM=tfo["oidc_groups_claim"],
-        GITHUB_APP_SECRET_ID=None,
         GITHUB_TOKEN_KMS_KEY=KMS_ALIAS,
         USERS_TABLE="users",
         REQUESTS_TABLE="requests",
@@ -530,8 +527,6 @@ def network_policies(tfo, github):
     disabled = set()
     if not tfo["bedrock_enabled"]:
         disabled.add("bedrock-finops-proxy")
-    if not github:
-        disabled.add("github-credential-provider")
     egress["spec"]["egress"] = [
         rule
         for rule in egress["spec"]["egress"]
@@ -604,14 +599,13 @@ def deploy(tfo, path, install):
             "--tf-dir",
             str(TF),
             "--minimal",
-            *([] if github else ["--without-github"]),
         )
-    network_policies(tfo, github)
+    network_policies(tfo, True)
     proxy_tls()
     apply(*moto_manifests())
     kubectl("-n", "agent-system", "rollout", "status", "deployment/moto", "--timeout=5m")
     seed_moto(tfo["bedrock_enabled"])
-    images = release_images(tfo, github)
+    images = release_images(tfo, True)
     _, pool = read_docs(K8S / "workspaces/workerpool.yaml")
     pool["spec"]["replicas"] = tfo["worker_desired_size"]
     repository_name = tfo["substrate_image_repo"]
@@ -620,23 +614,21 @@ def deploy(tfo, path, install):
     )
     apply(pool)
     owner()
-    services = ["workspace-gateway"]
-    if github:
-        docs = kustomize(PLATFORM / "github-credential-provider")
-        configure_app(
-            docs,
-            values(
-                AWS_ENDPOINT_URL="http://127.0.0.1:5000",
-                AWS_ACCESS_KEY_ID="minimal",
-                AWS_SECRET_ACCESS_KEY="minimal",
-                USERS_TABLE="users",
-                KMS_KEY_ID=KMS_ALIAS,
-            ),
-            images["platform/github-credential-provider"],
-            True,
-        )
-        apply(*docs)
-        services.append("github-credential-provider")
+    services = ["workspace-gateway", "github-credential-provider"]
+    docs = kustomize(PLATFORM / "github-credential-provider")
+    configure_app(
+        docs,
+        values(
+            AWS_ENDPOINT_URL="http://127.0.0.1:5000",
+            AWS_ACCESS_KEY_ID="minimal",
+            AWS_SECRET_ACCESS_KEY="minimal",
+            USERS_TABLE="users",
+            KMS_KEY_ID=KMS_ALIAS,
+        ),
+        images["platform/github-credential-provider"],
+        github,
+    )
+    apply(*docs)
     if tfo["bedrock_enabled"]:
         docs = [d for d in kustomize(PLATFORM / "bedrock-finops-proxy") if d["kind"] != "Namespace"]
         configure_app(
@@ -750,7 +742,7 @@ def main():
     elif args.command == "netpol":
         tfo = terraform_outputs()
         verify_context(tfo)
-        network_policies(tfo, bool(get("secret", "minimal-github-app", "agent-system")))
+        network_policies(tfo, True)
     else:
         deploy(terraform_outputs(), args.bootstrap, args.install)
 

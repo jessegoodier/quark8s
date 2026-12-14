@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -406,4 +408,63 @@ type itemDDB struct {
 func (d *itemDDB) GetItem(_ context.Context, in *dynamodb.GetItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error) {
 	pk := in.Key["pk"].(*types.AttributeValueMemberS).Value
 	return &dynamodb.GetItemOutput{Item: d.items[pk]}, nil
+}
+
+func TestDynamicAppSecretAndStore(t *testing.T) {
+	ctx := context.Background()
+	k := newFakeKMS()
+	dir := t.TempDir()
+
+	ddb := &itemDDB{items: map[string]map[string]types.AttributeValue{}}
+	st := &awsStore{ddb: ddb, table: "users", seal: &sealer{kms: k, keyID: "k"}, plain: map[string]cachedPair{}, keys: map[string]cachedPair{}}
+	now := time.Unix(1700000000, 0)
+	src := newDynamicAppSecret(st, dir)
+	src.now = func() time.Time { return now }
+
+	// Unconfigured: neither DDB nor secret dir exists -> clean error, no panic.
+	if _, err := src.Current(ctx); err == nil {
+		t.Fatal("expected error when unconfigured")
+	}
+
+	// GitOps split: client-secret in Secret dir, client-id via env var.
+	src.envCID = "cid-env"
+	if err := os.WriteFile(filepath.Join(dir, "client-secret"), []byte("sec-dir\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(appSecretCacheTTL + time.Second)
+	got, err := src.Current(ctx)
+	if err != nil || got.ClientID != "cid-env" || got.ClientSecret != "sec-dir" {
+		t.Fatalf("env+secret fallback: got (%+v, %v)", got, err)
+	}
+
+	// Secret dir client-id overrides env var when present.
+	if err := os.WriteFile(filepath.Join(dir, "client-id"), []byte("cid-file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "client-secret"), []byte("sec-file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err = src.Current(ctx)
+	if err != nil || got.ClientID != "cid-file" || got.ClientSecret != "sec-file" {
+		t.Fatalf("dir fallback: got (%+v, %v)", got, err)
+	}
+
+	// META#github-app takes precedence over secret file and caches decryption by ciphertext.
+	enc, err := k.Encrypt(ctx, &kms.EncryptInput{
+		KeyId:             new(string),
+		Plaintext:         []byte("sec-admin"),
+		EncryptionContext: map[string]string{"purpose": appConfigPurpose},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ddb.items[appConfigPK] = map[string]types.AttributeValue{
+		"client_id":        &types.AttributeValueMemberS{Value: "cid-admin"},
+		"client_secret_ct": &types.AttributeValueMemberB{Value: enc.CiphertextBlob},
+	}
+	now = now.Add(appSecretCacheTTL + time.Second)
+	got, err = src.Current(ctx)
+	if err != nil || got.ClientID != "cid-admin" || got.ClientSecret != "sec-admin" {
+		t.Fatalf("ddb override: got (%+v, %v)", got, err)
+	}
 }

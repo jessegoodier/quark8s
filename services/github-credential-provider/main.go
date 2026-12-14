@@ -10,7 +10,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -24,7 +23,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
-	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 
@@ -45,36 +43,6 @@ func mustEnv(k string) string {
 		os.Exit(2)
 	}
 	return v
-}
-
-// appSecret is the subset of secret agent-platform/github-app this service needs.
-type appSecret struct {
-	ClientID     string `json:"client_id"`
-	ClientSecret string `json:"client_secret"`
-}
-
-func loadAppSecret(ctx context.Context, sm *secretsmanager.Client, id, file string) (appSecret, error) {
-	var body []byte
-	if file != "" {
-		var err error
-		body, err = os.ReadFile(file) //nolint:gosec // file is operator-configured GITHUB_APP_SECRET_FILE
-		if err != nil {
-			return appSecret{}, err
-		}
-	} else {
-		out, err := sm.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{SecretId: &id})
-		if err != nil {
-			return appSecret{}, err
-		}
-		if out.SecretString != nil {
-			body = []byte(*out.SecretString)
-		}
-	}
-	var s appSecret
-	if err := json.Unmarshal(body, &s); err != nil || s.ClientID == "" || s.ClientSecret == "" {
-		return appSecret{}, errors.New("secret lacks client_id/client_secret")
-	}
-	return s, nil
 }
 
 // serverTLS presents the pod's servicedns certificate (SAN github-credential-provider.agent-system.svc, which
@@ -138,12 +106,6 @@ func main() {
 		slog.Error("aws config", "err", err)
 		os.Exit(1)
 	}
-	app, err := loadAppSecret(ctx, secretsmanager.NewFromConfig(cfg),
-		env("GITHUB_APP_SECRET_ID", "agent-platform/github-app"), os.Getenv("GITHUB_APP_SECRET_FILE"))
-	if err != nil {
-		slog.Error("github app secret", "err", err)
-		os.Exit(1)
-	}
 	tlsCfg, err := serverTLS(env("SERVER_CERT", "/run/servicedns/credential-bundle.pem"),
 		env("CLIENT_CA", "/run/podidentity/trust-bundle.pem"),
 		env("CALLER_SPIFFE_ID", "spiffe://cluster.local/ns/ate-system/sa/atenet-egress"))
@@ -155,8 +117,9 @@ func main() {
 	_, _ = rand.Read(owner)
 	st := &awsStore{ddb: dynamodb.NewFromConfig(cfg), table: mustEnv("USERS_TABLE"), plain: map[string]cachedPair{}, keys: map[string]cachedPair{},
 		seal: &sealer{kms: kms.NewFromConfig(cfg), keyID: mustEnv("KMS_KEY_ID")}}
+	appSrc := newDynamicAppSecret(st, os.Getenv("GITHUB_APP_SECRET_DIR"))
 	gh := &githubOAuth{tokenURL: env("GITHUB_TOKEN_URL", "https://github.com/login/oauth/access_token"),
-		clientID: app.ClientID, clientSecret: app.ClientSecret, client: &http.Client{Timeout: 20 * time.Second}}
+		secret: appSrc.Current, client: &http.Client{Timeout: 20 * time.Second}}
 
 	tok := newTokens(st, gh, hex.EncodeToString(owner))
 	srv := grpc.NewServer(grpc.Creds(credentials.NewTLS(tlsCfg)))
