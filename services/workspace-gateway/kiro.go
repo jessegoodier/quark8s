@@ -29,6 +29,8 @@ func ownerEgress(owner *workspace) egressOptions {
 		workspaceConfig:  owner.workspaceConfig,
 		KiroAPIKey:       !owner.KiroKeySaved.IsZero(),
 		OpenRouterAPIKey: !owner.OpenRouterKeySaved.IsZero(),
+		AnthropicAPIKey:  !owner.AnthropicKeySaved.IsZero(),
+		OpenAIAPIKey:     !owner.OpenAIKeySaved.IsZero(),
 	}
 }
 

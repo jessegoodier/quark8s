@@ -1011,11 +1011,25 @@ def sync_egress_policies() -> None:
     """Workspaces keep the egress policy they were created with, so editing the shared rules updates each of them."""
     path = ROOT / "k8s/workspaces/egress-policy.yaml"
     rules = yaml.safe_load(path.read_text())["rules"]
-    # Added by workspace-gateway for a user with a saved Kiro or OpenRouter API key; kept (and updated) while present.
-    kiro_uri = "ate-secret://github.quark8s.internal/kiro/api-key"
-    kiro = yaml.safe_load((TEMPLATES / "egress-rules-kiro-api-key.yaml").read_text())["rules"]
-    openrouter_uri = "ate-secret://github.quark8s.internal/openrouter/api-key"
-    openrouter = yaml.safe_load((TEMPLATES / "egress-rules-openrouter.yaml").read_text())["rules"]
+    # Added by workspace-gateway for a user with a saved per-user API key; kept (and updated) while present.
+    extra_rules = [
+        (
+            "ate-secret://github.quark8s.internal/kiro/api-key",
+            yaml.safe_load((TEMPLATES / "egress-rules-kiro-api-key.yaml").read_text())["rules"],
+        ),
+        (
+            "ate-secret://github.quark8s.internal/openrouter/api-key",
+            yaml.safe_load((TEMPLATES / "egress-rules-openrouter.yaml").read_text())["rules"],
+        ),
+        (
+            "ate-secret://github.quark8s.internal/anthropic/api-key",
+            yaml.safe_load((TEMPLATES / "egress-rules-anthropic.yaml").read_text())["rules"],
+        ),
+        (
+            "ate-secret://github.quark8s.internal/openai/api-key",
+            yaml.safe_load((TEMPLATES / "egress-rules-openai.yaml").read_text())["rules"],
+        ),
+    ]
     kate = [str(ATE), "--context", CONTEXT]
     for a in workspaces():
         m = a["metadata"]
@@ -1027,10 +1041,9 @@ def sync_egress_policies() -> None:
             for r in policy.get("rules", [])
             for h in r.get("https", {}).get("effects", {}).get("replaceHeaders", [])
         }
-        if kiro_uri in uris:
-            want += kiro
-        if openrouter_uri in uris:
-            want += openrouter
+        for uri, extra in extra_rules:
+            if uri in uris:
+                want += extra
         if policy["rules"] != want:
             policy["rules"] = want
             run([*kate, "update", *ref, "-f", "-"], capture=True, stdin=yaml.safe_dump(policy))

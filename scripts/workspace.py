@@ -60,6 +60,8 @@ PERSONA_OF = re.compile(
 )  # template metadata.name
 KIRO_CRED_URI = "ate-secret://github.quark8s.internal/kiro/api-key"
 OPENROUTER_CRED_URI = "ate-secret://github.quark8s.internal/openrouter/api-key"
+ANTHROPIC_CRED_URI = "ate-secret://github.quark8s.internal/anthropic/api-key"
+OPENAI_CRED_URI = "ate-secret://github.quark8s.internal/openai/api-key"
 
 
 def template_text(persona: str) -> str:
@@ -114,20 +116,27 @@ def variant(persona: str, cfg: dict) -> tuple[str, str]:
 
 
 def egress_manifest(
-    *, bedrock: bool = False, kiro_api_key: bool = False, openrouter_api_key: bool = False
+    *,
+    bedrock: bool = False,
+    kiro_api_key: bool = False,
+    openrouter_api_key: bool = False,
+    anthropic_api_key: bool = False,
+    openai_api_key: bool = False,
 ) -> str:
     """egress-policy.yaml plus the rules of egress-rules-bedrock.yaml for granted actors (as workspace-gateway does).
-    egress-rules-kiro-api-key.yaml and egress-rules-openrouter.yaml are appended only when preserved from an existing policy."""
+    Per-user API key rules are appended only when preserved from an existing policy."""
     manifest = (WS / "egress-policy.yaml").read_text()
     extra = WS / "egress-rules-bedrock.yaml"
     if bedrock:
         manifest = manifest.rstrip("\n") + "\n" + extra.read_text().split("\nrules:\n", 1)[1]
-    if kiro_api_key:
-        kiro = WS / "egress-rules-kiro-api-key.yaml"
-        manifest = manifest.rstrip("\n") + "\n" + kiro.read_text().split("\nrules:\n", 1)[1]
-    if openrouter_api_key:
-        openrouter = WS / "egress-rules-openrouter.yaml"
-        manifest = manifest.rstrip("\n") + "\n" + openrouter.read_text().split("\nrules:\n", 1)[1]
+    for enabled, name in (
+        (kiro_api_key, "egress-rules-kiro-api-key.yaml"),
+        (openrouter_api_key, "egress-rules-openrouter.yaml"),
+        (anthropic_api_key, "egress-rules-anthropic.yaml"),
+        (openai_api_key, "egress-rules-openai.yaml"),
+    ):
+        if enabled:
+            manifest = manifest.rstrip("\n") + "\n" + (WS / name).read_text().split("\nrules:\n", 1)[1]
     return manifest
 
 
@@ -251,6 +260,8 @@ def apply_egress_policy(
         bedrock=bedrock,
         kiro_api_key=has_kiro_api_key_rule(existing),
         openrouter_api_key=has_cred_rule(existing, OPENROUTER_CRED_URI),
+        anthropic_api_key=has_cred_rule(existing, ANTHROPIC_CRED_URI),
+        openai_api_key=has_cred_rule(existing, OPENAI_CRED_URI),
     )
     sh([*kate, "update", *args], stdin=with_metadata(manifest, existing["metadata"]))
     console.print(f"updated {persona} egress policy for {ns}/{actor}")

@@ -197,6 +197,12 @@ func main() {
 		if prov.hasOpenRouterRules() { // absent on clusters without github-credential-provider
 			g.openrouter = &awsAPIKeys{kind: openrouterAPIKey, ddb: ddbClient, kms: kmsClient, table: users, keyID: k}
 		}
+		if prov.hasAnthropicRules() { // absent on clusters without github-credential-provider
+			g.anthropic = &awsAPIKeys{kind: anthropicAPIKey, ddb: ddbClient, kms: kmsClient, table: users, keyID: k}
+		}
+		if prov.hasOpenAIRules() { // absent on clusters without github-credential-provider
+			g.openai = &awsAPIKeys{kind: openaiAPIKey, ddb: ddbClient, kms: kmsClient, table: users, keyID: k}
+		}
 		g.sshKeys = &awsSSHKeyStore{ddb: ddbClient, kms: kmsClient, table: users, keyID: k, now: time.Now}
 		g.fetchGHKeys = newGitHubKeyFetcher("https://api.github.com", nil)
 		g.actorRunning = func(ctx context.Context, ref actorRef) (bool, error) {

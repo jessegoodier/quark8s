@@ -25,6 +25,8 @@ import (
 //	bob_ct             B  KMS ciphertext of the user's Bob API key, context {purpose: bob-api-key, user}
 //	kiro_ct            B  KMS ciphertext of the user's Kiro API key, context {purpose: kiro-api-key, user}
 //	openrouter_ct      B  KMS ciphertext of the user's OpenRouter API key, context {purpose: openrouter-api-key, user}
+//	anthropic_ct       B  KMS ciphertext of the user's Anthropic API key, context {purpose: anthropic-api-key, user}
+//	openai_ct          B  KMS ciphertext of the user's OpenAI API key, context {purpose: openai-api-key, user}
 //	                      (all written by services/workspace-gateway/apikeys.go; same KMS key; decrypt only here)
 const (
 	tokenPurpose     = "github-user-token" //nolint:gosec // KMS encryption-context label, not a credential
@@ -43,6 +45,8 @@ var (
 	bobAPIKey        = apiKeyKind{attr: "bob", purpose: "bob-api-key"}
 	kiroAPIKey       = apiKeyKind{attr: "kiro", purpose: "kiro-api-key"}
 	openrouterAPIKey = apiKeyKind{attr: "openrouter", purpose: "openrouter-api-key"}
+	anthropicAPIKey  = apiKeyKind{attr: "anthropic", purpose: "anthropic-api-key"}
+	openaiAPIKey     = apiKeyKind{attr: "openai", purpose: "openai-api-key"}
 )
 
 var errNoAPIKey = errors.New("no api key saved")

@@ -15,6 +15,10 @@ locals {
   kiro_key_purpose = "kiro-api-key"
   # Per-user OpenRouter API keys (services/workspace-gateway/openrouter.go), sealed with the same key.
   openrouter_key_purpose = "openrouter-api-key"
+  # Per-user Anthropic API keys (services/workspace-gateway/anthropic.go), sealed with the same key.
+  anthropic_key_purpose = "anthropic-api-key"
+  # Per-user OpenAI API keys (services/workspace-gateway/openai.go), sealed with the same key.
+  openai_key_purpose = "openai-api-key"
   # Per-user manual SSH authorized_keys (services/workspace-gateway/ssh_keys.go), sealed with the same key.
   ssh_keys_purpose = "ssh-authorized-keys"
 }
@@ -92,7 +96,7 @@ data "aws_iam_policy_document" "github_gateway" {
     condition {
       test     = "StringEquals"
       variable = "kms:EncryptionContext:purpose"
-      values   = [local.github_token_purpose, local.bob_key_purpose, local.kiro_key_purpose, local.openrouter_key_purpose]
+      values   = [local.github_token_purpose, local.bob_key_purpose, local.kiro_key_purpose, local.openrouter_key_purpose, local.anthropic_key_purpose, local.openai_key_purpose]
     }
   }
   # Manual SSH public keys (ssh_keys_ct) and GitHub App config (META#github-app): workspace-gateway both seals
@@ -134,7 +138,7 @@ data "aws_iam_policy_document" "github_provider" {
     condition {
       test     = "StringEquals"
       variable = "kms:EncryptionContext:purpose"
-      values   = [local.bob_key_purpose, local.kiro_key_purpose, local.openrouter_key_purpose, local.github_app_config_purpose]
+      values   = [local.bob_key_purpose, local.kiro_key_purpose, local.openrouter_key_purpose, local.anthropic_key_purpose, local.openai_key_purpose, local.github_app_config_purpose]
     }
   }
 }

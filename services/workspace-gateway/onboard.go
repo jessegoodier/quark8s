@@ -39,6 +39,8 @@ const settingsSide = `
 {{if .Bob}}<a href="/quark8s/settings#bob"><span class="step">4</span>Bob{{if not .BobKeySaved.IsZero}}<span class="done" role="img" aria-label="done">✓</span>{{end}}</a>{{end}}
 {{if .Kiro}}<a href="/quark8s/settings#kiro"><span class="step">5</span>Kiro{{if not .KiroKeySaved.IsZero}}<span class="done" role="img" aria-label="done">✓</span>{{end}}</a>{{end}}
 {{if .OpenRouter}}<a href="/quark8s/settings#openrouter"><span class="step">6</span>OpenRouter{{if not .OpenRouterKeySaved.IsZero}}<span class="done" role="img" aria-label="done">✓</span>{{end}}</a>{{end}}
+{{if .Anthropic}}<a href="/quark8s/settings#anthropic"><span class="step">7</span>Claude{{if not .AnthropicKeySaved.IsZero}}<span class="done" role="img" aria-label="done">✓</span>{{end}}</a>{{end}}
+{{if .OpenAI}}<a href="/quark8s/settings#openai"><span class="step">8</span>Codex{{if not .OpenAIKeySaved.IsZero}}<span class="done" role="img" aria-label="done">✓</span>{{end}}</a>{{end}}
 {{if and .Idle (eq .Status "ready")}}<a href="/quark8s/settings#idle">Idle pause</a>{{end}}
 {{if .Advanced}}<h3>Advanced settings</h3>
 {{if .SSHNav}}<a href="/quark8s/settings/advanced#ssh">SSH</a>{{end}}
@@ -213,6 +215,46 @@ for Paperclip and any OpenRouter-compatible CLI or script in your workspace (suc
 </section>
 {{end}}
 
+{{if .Anthropic}}
+<section id="anthropic">
+<h2><span class="step">7</span>Claude (Anthropic) API key{{if not .AnthropicKeySaved.IsZero}}<span class="done" role="img" aria-label="done">✓</span>{{end}}<span class="tag">Optional</span></h2>
+<p class="desc">Save an Anthropic API key (<a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener noreferrer" aria-label="console.anthropic.com API keys (opens in a new tab)">console.anthropic.com/settings/keys&nbsp;↗</a>)
+so <code>claude</code> (and Claude in Quark, T3 Code and Paperclip) uses it across your workspaces. It is stored encrypted and never enters your workspace: egress replaces the <code>x-api-key</code> header on <code>api.anthropic.com</code> requests. It is not shown again.
+<b>Using a Claude subscription (Pro, Max or Team)?</b> Subscriptions cannot be connected here — sign in inside your workspace with <code>claude auth login</code> instead. Workspaces with a Bedrock grant keep using Bedrock unless you override it.</p>
+{{if eq .Status "ready"}}
+<div class="box">
+{{if not .AnthropicKeySaved.IsZero}}<p class="row"><span class="pill ready">Saved</span> <span class="muted">{{.AnthropicKeySaved.UTC.Format "2006-01-02 15:04 UTC"}}</span></p>{{end}}
+<form method="post" action="/quark8s/anthropic#anthropic">
+<div class="field"><label for="anthropickey">API key</label><input id="anthropickey" name="key" type="password" required maxlength="512" autocomplete="off" placeholder="sk-ant-…"></div>
+<button class="btn primary">{{if .AnthropicKeySaved.IsZero}}Save{{else}}Replace{{end}}</button></form>
+</div>
+{{if not .AnthropicKeySaved.IsZero}}<div class="box danger-zone row"><span><b>Remove key</b><br><span class="muted small">Egress stops injecting an Anthropic API key on api.anthropic.com requests.</span></span>
+<form method="post" action="/quark8s/anthropic#anthropic" style="margin-left:auto"><input type="hidden" name="remove" value="1">
+<button class="btn danger">Remove key</button></form></div>{{end}}
+{{else}}<div class="box muted">Available once your workspace is ready.</div>{{end}}
+</section>
+{{end}}
+
+{{if .OpenAI}}
+<section id="openai">
+<h2><span class="step">8</span>Codex (OpenAI) API key{{if not .OpenAIKeySaved.IsZero}}<span class="done" role="img" aria-label="done">✓</span>{{end}}<span class="tag">Optional</span></h2>
+<p class="desc">Save an OpenAI API key (<a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer" aria-label="platform.openai.com API keys (opens in a new tab)">platform.openai.com/api-keys&nbsp;↗</a>)
+so <code>codex</code> (and Codex in Quark, T3 Code and Paperclip) uses it across your workspaces. It is stored encrypted and never enters your workspace: egress replaces the <code>Authorization: Bearer</code> header on <code>api.openai.com</code> requests. It is not shown again.
+<b>Using a ChatGPT subscription (Plus, Pro or Team)?</b> Subscriptions cannot be connected here — sign in inside your workspace with <code>codex login --device-auth</code> instead.</p>
+{{if eq .Status "ready"}}
+<div class="box">
+{{if not .OpenAIKeySaved.IsZero}}<p class="row"><span class="pill ready">Saved</span> <span class="muted">{{.OpenAIKeySaved.UTC.Format "2006-01-02 15:04 UTC"}}</span></p>{{end}}
+<form method="post" action="/quark8s/openai#openai">
+<div class="field"><label for="openaikey">API key</label><input id="openaikey" name="key" type="password" required maxlength="512" autocomplete="off" placeholder="sk-proj-…"></div>
+<button class="btn primary">{{if .OpenAIKeySaved.IsZero}}Save{{else}}Replace{{end}}</button></form>
+</div>
+{{if not .OpenAIKeySaved.IsZero}}<div class="box danger-zone row"><span><b>Remove key</b><br><span class="muted small">Egress stops injecting an OpenAI API key on api.openai.com requests.</span></span>
+<form method="post" action="/quark8s/openai#openai" style="margin-left:auto"><input type="hidden" name="remove" value="1">
+<button class="btn danger">Remove key</button></form></div>{{end}}
+{{else}}<div class="box muted">Available once your workspace is ready.</div>{{end}}
+</section>
+{{end}}
+
 {{if and .Idle (eq .Status "ready")}}
 <section id="idle">
 <h2>Idle pause</h2>
@@ -380,6 +422,10 @@ type onboardView struct {
 	KiroKeySaved                      time.Time // zero: no key saved
 	OpenRouter                        bool      // per-user OpenRouter API keys are on (openrouter.go)
 	OpenRouterKeySaved                time.Time // zero: no key saved
+	Anthropic                         bool      // per-user Anthropic API keys are on (anthropic.go)
+	AnthropicKeySaved                 time.Time // zero: no key saved
+	OpenAI                            bool      // per-user OpenAI API keys are on (openai.go)
+	OpenAIKeySaved                    time.Time // zero: no key saved
 	Nav                               template.HTML
 
 	DesktopLink       string         // one-time pairing link for the Quark apps
@@ -545,6 +591,10 @@ func (g *gateway) onboard(w http.ResponseWriter, r *http.Request, email string) 
 		g.saveKiroKey(w, r, email)
 	case r.URL.Path == "/quark8s/openrouter" && r.Method == http.MethodPost && sameOrigin(r) && g.openrouter != nil:
 		g.saveOpenRouterKey(w, r, email)
+	case r.URL.Path == "/quark8s/anthropic" && r.Method == http.MethodPost && sameOrigin(r) && g.anthropic != nil:
+		g.saveAnthropicKey(w, r, email)
+	case r.URL.Path == "/quark8s/openai" && r.Method == http.MethodPost && sameOrigin(r) && g.openai != nil:
+		g.saveOpenAIKey(w, r, email)
 	case r.URL.Path == "/quark8s/idle" && r.Method == http.MethodPost && sameOrigin(r) && g.idle != nil:
 		g.saveIdleTimeout(w, r, email)
 	case r.URL.Path == "/quark8s/ssh-keys" && r.Method == http.MethodPost && sameOrigin(r) && g.sshOn():
@@ -614,6 +664,7 @@ func (g *gateway) renderView(w http.ResponseWriter, email string, ws *workspace,
 		v.Status, v.Ref, v.Detail = ws.Status, ws.Ref.atespace+"/"+ws.Ref.name, ws.Detail
 		v.GitName, v.GitEmail, v.GitSaved = gitIdentity(ws, email)
 		v.BobKeySaved, v.KiroKeySaved, v.OpenRouterKeySaved, v.GitHubLogin = ws.BobKeySaved, ws.KiroKeySaved, ws.OpenRouterKeySaved, githubLogin(ws)
+		v.AnthropicKeySaved, v.OpenAIKeySaved = ws.AnthropicKeySaved, ws.OpenAIKeySaved
 		v.SSHGitHubPull, v.SSHKeysCount, v.SSHKeysSyncAt, v.SSHKeysPending = ws.SSHGitHubPull, ws.SSHKeysCount, ws.SSHKeysSyncAt, ws.SSHKeysPending
 		v.SSHManualFPs, v.SSHGitHubFPs = strings.Join(ws.SSHManualFPs, ", "), strings.Join(ws.SSHGitHubFPs, ", ")
 		if v.SSHShown && ws.Status == statusReady {
@@ -655,7 +706,7 @@ func (g *gateway) renderView(w http.ResponseWriter, email string, ws *workspace,
 	if sr.advancedPage {
 		v.PersonaRules, v.DefaultPersona = g.teams.rules(), g.personas.def
 	}
-	v.Bob, v.Kiro, v.OpenRouter = g.bob != nil, g.kiro != nil, g.openrouter != nil
+	v.Bob, v.Kiro, v.OpenRouter, v.Anthropic, v.OpenAI = g.bob != nil, g.kiro != nil, g.openrouter != nil, g.anthropic != nil, g.openai != nil
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	t := onboardPage

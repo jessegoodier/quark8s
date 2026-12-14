@@ -250,6 +250,12 @@ def test_versions(image: str, v: dict[str, str], sre: bool) -> None:
         "grep -q 'kiro-cli wrapper' \"$(command -v kiro-cli)\" && test -x /usr/local/libexec/kiro-cli/kiro-cli",
     )  # fmt: skip
     check(r.returncode == 0, "kiro-cli on PATH is the API key wrapper", r.stderr.strip()[-300:])
+    r = docker(
+        "run", "--rm", f"--platform={PLATFORM}", "--entrypoint", "bash", image, "-c",
+        "grep -q 'claude wrapper' \"$(command -v claude)\" && test -x /usr/local/libexec/claude/claude"
+        " && grep -q 'codex wrapper' \"$(command -v codex)\" && test -x /usr/local/libexec/codex/codex",
+    )  # fmt: skip
+    check(r.returncode == 0, "claude and codex on PATH are the API key wrappers", r.stderr.strip()[-300:])
     check(v["BOB_VERSION"] in got.get("bob", ""), f"bob is {v['BOB_VERSION']}")
     if sre:
         check(v["PI_VERSION"] == got.get("pi", "").strip(), f"pi is {v['PI_VERSION']}")

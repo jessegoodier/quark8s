@@ -137,6 +137,10 @@ type egressOptions struct {
 	KiroAPIKey bool
 	// OpenRouterAPIKey: the user saved an OpenRouter API key (openrouter.go), so OpenRouter's hosts get it at egress.
 	OpenRouterAPIKey bool
+	// AnthropicAPIKey: the user saved an Anthropic API key (anthropic.go), so api.anthropic.com gets it at egress.
+	AnthropicAPIKey bool
+	// OpenAIAPIKey: the user saved an OpenAI API key (openai.go), so api.openai.com gets it at egress.
+	OpenAIAPIKey bool
 }
 
 // kiroRulesFile holds the Kiro API key rules, beside egress-policy.yaml.
@@ -145,6 +149,12 @@ const kiroRulesFile = "egress-rules-kiro-api-key.yaml"
 // openrouterRulesFile holds the OpenRouter API key rules, beside egress-policy.yaml.
 const openrouterRulesFile = "egress-rules-openrouter.yaml"
 
+// anthropicRulesFile holds the Anthropic API key rules, beside egress-policy.yaml.
+const anthropicRulesFile = "egress-rules-anthropic.yaml"
+
+// openaiRulesFile holds the OpenAI API key rules, beside egress-policy.yaml.
+const openaiRulesFile = "egress-rules-openai.yaml"
+
 func (p *ateProvisioner) hasKiroRules() bool {
 	_, err := os.Stat(filepath.Join(filepath.Dir(p.egressFile), kiroRulesFile))
 	return err == nil
@@ -152,6 +162,16 @@ func (p *ateProvisioner) hasKiroRules() bool {
 
 func (p *ateProvisioner) hasOpenRouterRules() bool {
 	_, err := os.Stat(filepath.Join(filepath.Dir(p.egressFile), openrouterRulesFile))
+	return err == nil
+}
+
+func (p *ateProvisioner) hasAnthropicRules() bool {
+	_, err := os.Stat(filepath.Join(filepath.Dir(p.egressFile), anthropicRulesFile))
+	return err == nil
+}
+
+func (p *ateProvisioner) hasOpenAIRules() bool {
+	_, err := os.Stat(filepath.Join(filepath.Dir(p.egressFile), openaiRulesFile))
 	return err == nil
 }
 
@@ -193,6 +213,20 @@ func (p *ateProvisioner) egressPolicy(ref actorRef, persona string, opts egressO
 			return nil, err
 		}
 		pol.Rules = append(pol.Rules, openrouter.Rules...)
+	}
+	if opts.AnthropicAPIKey {
+		anthropic, err := loadProto[ateapi.EgressPolicy](filepath.Join(filepath.Dir(p.egressFile), anthropicRulesFile))
+		if err != nil {
+			return nil, err
+		}
+		pol.Rules = append(pol.Rules, anthropic.Rules...)
+	}
+	if opts.OpenAIAPIKey {
+		openai, err := loadProto[ateapi.EgressPolicy](filepath.Join(filepath.Dir(p.egressFile), openaiRulesFile))
+		if err != nil {
+			return nil, err
+		}
+		pol.Rules = append(pol.Rules, openai.Rules...)
 	}
 	pol.Metadata = &ateapi.ResourceMetadata{Atespace: ref.atespace, Name: actorEgressPolicyName}
 	return pol, nil

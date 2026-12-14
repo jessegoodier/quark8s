@@ -1,0 +1,60 @@
+#!/bin/bash
+# codex wrapper (base image): signs Codex in with the user's saved OpenAI API key, which never enters the workspace.
+# The real binary is /usr/local/libexec/codex/codex (Containerfile).
+#
+# A user saves the key on /quark8s/settings. The gateway then adds egress rules for their workspaces
+# (k8s/workspaces/egress-rules-openai.yaml) that replace `Authorization: Bearer <anything>` on api.openai.com with the
+# real key. Codex sends that header when OPENAI_API_KEY is set, so this wrapper sets OPENAI_API_KEY=sk-placeholder,
+# but only when egress puts a working key in. Without the rules the placeholder would reach OpenAI, which answers
+# 401, and ChatGPT subscription sign-ins (`codex login --device-auth`) should be left alone. Quark, T3 Code and
+# Paperclip all invoke `codex` from PATH, so they get the same treatment.
+#
+# Whether a working key is put in is one request: GET api.openai.com/v1/models with the placeholder answers 200 only
+# then (401 without the rules, 403 from egress if the key was just removed). The answer is cached for a minute in
+# ~/.cache/quark8s/openai-api-key; network trouble counts as no key.
+#
+# Left alone (no OPENAI_API_KEY from here): an OPENAI_API_KEY you set yourself (even empty), and commands that need
+# no API key or manage ChatGPT subscription sign-in (login, logout, doctor, completion, help, ...).
+set -uo pipefail
+
+real=${CODEX_WRAPPER_REAL:-/usr/local/libexec/codex/codex}
+placeholder=sk-placeholder
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/quark8s/openai-api-key
+ttl=60
+
+# needs_sign_in: whether the command may use the saved OpenAI API key.
+needs_sign_in() {
+  case "${1-}" in
+    login | logout | doctor | completion | help | -h | --help | -V | --version) return 1 ;;
+  esac
+  return 0
+}
+
+probe() { # prints the HTTP status, 000 on network trouble
+  curl -sS -o /dev/null -w '%{http_code}' --max-time 5 \
+    -H "Authorization: Bearer $placeholder" \
+    'https://api.openai.com/v1/models' 2>/dev/null || true
+}
+
+key_injected() {
+  local now at answer dir tmp
+  now=$(date +%s)
+  if read -r at answer 2>/dev/null <"$cache" && [[ $at =~ ^[0-9]+$ ]] && ((now - at >= 0 && now - at < ttl)); then
+    [ "$answer" = yes ]
+    return
+  fi
+  answer=no
+  if [ "$(probe)" = 200 ]; then
+    answer=yes
+  fi
+  dir=$(dirname "$cache")
+  if mkdir -p "$dir" 2>/dev/null && tmp=$(mktemp "$dir/.openai-api-key.XXXXXX" 2>/dev/null); then
+    printf '%s %s\n' "$now" "$answer" >"$tmp" 2>/dev/null && mv -f "$tmp" "$cache" 2>/dev/null || rm -f "$tmp"
+  fi
+  [ "$answer" = yes ]
+}
+
+if [ -z "${OPENAI_API_KEY+set}" ] && needs_sign_in "$@" && key_injected; then
+  export OPENAI_API_KEY=$placeholder
+fi
+exec "$real" "$@"

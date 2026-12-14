@@ -26,6 +26,12 @@ paths = ['^services/workspace-gateway/openrouter_test\.go$']
 regexes = ['^sk-or-v1-synthetic0123456789abcdef$']
 
 [[allowlists]]
+description = "Synthetic Anthropic and OpenAI API keys"
+condition = "AND"
+paths = ['^services/workspace-gateway/anthropic_openai_test\.go$']
+regexes = ['^sk-ant-api03-synthetic0123456789abcdef$', '^sk-proj-synthetic0123456789abcdef$']
+
+[[allowlists]]
 description = "Synthetic Quark pairing token"
 condition = "AND"
 paths = ['^services/workspace-gateway/(onboard|ui)_test\.go$']
