@@ -60,7 +60,7 @@ flowchart LR
     Cred & GW --> KMS
 ```
 
-Also in the cluster: Prometheus/Grafana (`k8s/platform/monitoring`, `just monitoring`; admins see usage on `/quark8s/admin/resources`). The landing page (`website/`) is served behind the same edge.
+Also in the cluster: Prometheus/Grafana (`k8s/platform/monitoring`, `just monitoring`; on minimal AWS, `just monitoring-minimal`). Admins see usage on `/quark8s/admin/resources`. The landing page (`website/`) is served behind the same edge.
 
 | Component                  | Role                                                                                        | Docs                                                       |
 | -------------------------- | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |

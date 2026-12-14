@@ -114,7 +114,7 @@ spec:
             # and delete them (persona.go). Creating one stays admins only. A placeholder: nobody is in it yet.
             - name: MULTI_WORKSPACE_GROUPS
               value: quark8s_multi_workspaces
-            # /quark8s/admin/resources (resources.go): kube-prometheus-stack (`just monitoring`). Unset to turn it off.
+            # /quark8s/admin/resources (resources.go): kube-prometheus-stack (`just monitoring`, minimal: `just monitoring-minimal`). Unset to turn it off.
             - name: PROMETHEUS_URL
               value: http://kube-prometheus-stack-prometheus.monitoring.svc:9090
             # Independent 24h SSO freshness gate (idle.go): suspends workspace when sso_seen is older than this.

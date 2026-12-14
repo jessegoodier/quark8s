@@ -55,3 +55,15 @@ minimal-netpol:
 [doc("Probe the minimal AWS network policy using the installed services.")]
 minimal-netpol-probe *options:
     scripts/netpol-probe.py --context {{minimal_cluster}} --minimal {{options}}
+
+# Same chart as `just monitoring` (90 days on a gp3 volume). Network policy first: Prometheus scrapes pod and node
+# IPs in this cluster's VPC, and the managed manifests name 10.42.0.0/16. Workspaces are left as they are.
+[doc("Install/upgrade Prometheus and Grafana on the minimal cluster, for /quark8s/admin/resources.")]
+monitoring-minimal:
+    just minimal-netpol
+    just cluster={{minimal_cluster}} monitoring
+    scripts/minimal_aws.py prometheus
+
+[doc("Forward Grafana on the minimal cluster to localhost:3000 and print the admin password.")]
+grafana-minimal port="3000":
+    just cluster={{minimal_cluster}} grafana {{port}}

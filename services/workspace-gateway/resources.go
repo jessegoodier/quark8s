@@ -1,7 +1,7 @@
 package main
 
 // Admin Resources page under /quark8s/admin/resources: CPU, memory and storage from Prometheus (PROMETHEUS_URL,
-// `just monitoring`), joined with the workspaces admin.go reads. Admins only (serveAdmin checks).
+// `just monitoring`, minimal: `just monitoring-minimal`), joined with the workspaces admin.go reads. Admins only (serveAdmin checks).
 //
 //	/quark8s/admin/resources                  the page; static/resources.js draws it with uPlot
 //	.../resources/usage.json?window=&view=     memory and CPU over time, for one of usageViews
@@ -792,7 +792,7 @@ details.menu{position:relative}details.menu>summary{list-style:none}details.menu
 </style>` + adminBar(resourcesPath) + `
 <h1>Resources</h1>
 {{if not .}}<div class="flash err" role="alert">Prometheus isn't set up, so there is nothing to show. Set <code>PROMETHEUS_URL</code> on
-workspace-gateway and install it with <code>just monitoring</code> (kind: <code>just kind-monitoring</code>).</div>{{else}}
+workspace-gateway and install it with <code>just monitoring</code> (minimal: <code>just monitoring-minimal</code>, kind: <code>just kind-monitoring</code>).</div>{{else}}
 <div class="bar"><div class="seg" id="window" role="group" aria-label="Time window">
 <button type="button" data-v="24h">24h</button><button type="button" data-v="7d">7d</button><button type="button" data-v="30d">30d</button><button type="button" data-v="90d">90d</button></div>
 <span class="muted small" id="history"></span><span class="muted small" id="updated" style="margin-left:auto" aria-live="polite"></span>
