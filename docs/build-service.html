@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>quark8s build service</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --background: #101719;
+      --foreground: #edf2ec;
+      --muted-text: #a7b6b4;
+      --line: #35484a;
+      --surface: #172124;
+      --raised: #1e2d30;
+      --flow: #9ad9ef;
+      --push: #c5e7a2;
+      --untrusted: #f6c88e;
+      --sandbox: #f2a3a3;
+      --radius: 12px;
+      --mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; background: var(--background); color: var(--foreground); font: 1rem/1.55 system-ui, sans-serif; }
+    main { width: min(100% - 3rem, 72rem); margin: auto; padding-block: clamp(2rem, 6vw, 4.5rem) 3rem; }
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-size: clamp(2rem, 6vw, 3.75rem); font-weight: 650; letter-spacing: -.055em; line-height: 1.05; }
+    h2 { font-size: clamp(1.375rem, 3vw, 1.875rem); letter-spacing: -.025em; margin-bottom: .75rem; }
+    h3 { font-size: 1.02rem; margin-bottom: .4rem; }
+    p, li { max-width: 76ch; }
+    code { font-family: var(--mono); font-size: .86em; overflow-wrap: anywhere; }
+    pre { margin: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface);
+      padding: .9rem 1.1rem; overflow-x: auto; font: .84rem/1.6 var(--mono); }
+    pre code { font-size: inherit; overflow-wrap: normal; }
+    a { color: var(--flow); text-underline-offset: .24em; }
+    a:focus-visible { outline: 2px solid var(--flow); outline-offset: 4px; }
+    header p { color: var(--muted-text); margin-top: .85rem; }
+    .status { display: inline-block; margin-top: 1rem; border: 1px solid var(--untrusted); color: var(--untrusted);
+      border-radius: 999px; padding: .1rem .7rem; font: 500 .8rem/1.6 var(--mono); }
+    section { margin-top: 2.6rem; }
+    .lead { color: var(--muted-text); margin-bottom: 1rem; }
+
+    .rule { border: 1px solid var(--line); border-left: 3px solid var(--push); border-radius: var(--radius);
+      background: var(--surface); padding: 1.1rem 1.3rem; margin-top: 2rem; }
+    .rule strong { font-size: 1.12rem; }
+    .rule p { color: var(--muted-text); margin-top: .4rem; }
+
+    .figure { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); padding: .8rem;
+      overflow-x: auto; }
+    .figure svg { display: block; width: 100%; min-width: 760px; height: auto; }
+    .zone { fill: none; stroke: var(--line); stroke-dasharray: 4 4; }
+    .zone-label { fill: var(--muted-text); font: 600 12px var(--mono); letter-spacing: .04em; text-transform: uppercase; }
+    .box { fill: var(--raised); stroke: var(--line); }
+    .box.new { stroke: var(--flow); }
+    .box.sandbox { fill: #2a1d1f; stroke: var(--sandbox); stroke-dasharray: 5 3; }
+    .box.ext { fill: var(--background); }
+    .t { fill: var(--foreground); font: 600 14px system-ui, sans-serif; }
+    .s { fill: var(--muted-text); font: 11.5px system-ui, sans-serif; }
+    .wire { fill: none; stroke: var(--flow); stroke-width: 1.6; }
+    .wire.untrusted { stroke: var(--untrusted); }
+    .wire.push { stroke: var(--push); }
+    .wire.ctl { stroke: var(--muted-text); stroke-dasharray: 5 4; }
+    .badge circle { fill: var(--background); stroke: var(--flow); }
+    .badge.untrusted circle { stroke: var(--untrusted); }
+    .badge.push circle { stroke: var(--push); }
+    .badge text { fill: var(--foreground); font: 700 11px var(--mono); text-anchor: middle; dominant-baseline: central; }
+    .wl { fill: var(--muted-text); font: 11px var(--mono); }
+    .legend { display: flex; flex-wrap: wrap; gap: .4rem 1.3rem; margin-top: .7rem; font-size: .82rem; color: var(--muted-text); }
+    .legend span::before { content: ""; display: inline-block; width: 1.4rem; height: 0; border-top: 2px solid var(--c);
+      vertical-align: middle; margin-right: .4rem; }
+    .legend .dash::before { border-top-style: dashed; }
+
+    ol.steps { list-style: none; padding: 0; margin: 0; counter-reset: step; display: grid; gap: .55rem; }
+    ol.steps li { counter-increment: step; display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: .8rem;
+      border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); padding: .8rem 1rem; max-width: none; }
+    ol.steps li::before { content: counter(step); font: 700 .85rem/2rem var(--mono); text-align: center; width: 2rem; height: 2rem;
+      border-radius: 50%; border: 1px solid var(--c, var(--flow)); color: var(--foreground); }
+    ol.steps .who { font-weight: 600; }
+    ol.steps .auth { display: block; color: var(--muted-text); font-size: .88rem; margin-top: .2rem; }
+    ol.steps .auth b { color: var(--c, var(--flow)); font-weight: 600; }
+
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 21rem), 1fr)); gap: .8rem; }
+    .card { border: 1px solid var(--line); border-top: 2px solid var(--c, var(--flow)); border-radius: var(--radius);
+      background: var(--surface); padding: 1rem 1.1rem; }
+    .card .tag { font: 500 .72rem/1.4 var(--mono); color: var(--c, var(--flow)); text-transform: uppercase; letter-spacing: .05em; }
+    .card h3 { margin-top: .3rem; }
+    .card dl { margin: .5rem 0 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .25rem .7rem; font-size: .9rem; }
+    .card dt { color: var(--muted-text); }
+    .card dd { margin: 0; }
+    .card ul { margin: .45rem 0 0; padding-left: 1.1rem; font-size: .92rem; }
+    .card li { margin-top: .25rem; }
+
+    .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); }
+    table { border-collapse: collapse; width: 100%; min-width: 40rem; font-size: .9rem; background: var(--surface); }
+    th, td { text-align: left; vertical-align: top; padding: .6rem .8rem; border-bottom: 1px solid var(--line); }
+    th { color: var(--muted-text); font-weight: 600; background: var(--raised); }
+    tr:last-child td { border-bottom: 0; }
+    td:first-child { font-weight: 600; white-space: nowrap; }
+
+    footer { margin-top: 2.6rem; font-size: .84rem; color: var(--muted-text); }
+    footer a { color: inherit; }
+
+    @media (max-width: 760px) { main { width: calc(100% - 2rem); } }
+    @media print {
+      :root { color-scheme: light; --background: white; --foreground: #172124; --muted-text: #35484a; --line: #9aadaa;
+        --surface: white; --raised: #edf2f1; --flow: #075271; --push: #365b28; --untrusted: #794b14; --sandbox: #8a2f2f; }
+      .box.sandbox { fill: #fbeeee; }
+      main { width: 100%; padding: 0; }
+      section, .card, ol.steps li { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>quark8s build service</h1>
+    <p>Container image builds from workspaces, on shared BuildKit builders with a warm cache and native amd64 and arm64
+      nodes, pushing to an in-cluster Harbor. The workspace runs only the buildx client and holds no registry credential.</p>
+    <span class="status">proposed · not built</span>
+  </header>
+
+  <div class="rule">
+    <strong>A builder is shared only by people who already trust each other, and nothing it builds ships to production.</strong>
+    <p>BuildKit has no tenancy: everyone who reaches a daemon shares its cache, and that cache can be poisoned. So each
+      build group (a team) gets its own pair of daemons and Harbor project, and images that ship are still built in CI
+      from reviewed code.</p>
+  </div>
+
+  <section aria-labelledby="why-heading">
+    <h2 id="why-heading">Why</h2>
+    <p class="lead">Every choice in this design is judged on three things.</p>
+    <div class="grid">
+      <div class="card"><span class="tag">performance</span><h3>Faster builds</h3>
+        <ul><li>native amd64 and arm64 nodes: no QEMU emulation</li>
+          <li>warm NVMe cache per group: unchanged steps don't run again</li>
+          <li>Harbor in the same cluster: pushes, pulls and cache stay in the VPC</li></ul></div>
+      <div class="card" style="--c: var(--push)"><span class="tag">resources</span><h3>Less memory, better use of nodes</h3>
+        <ul><li>workspace memory is reserved, not overcommitted: 19 × 6 GiB fill a worker</li>
+          <li>build-peak memory in every workspace would cost 2 to 3 more workers</li>
+          <li>one builder pair serves a whole group; builds are short bursts</li>
+          <li>builds no longer compete with agents for overcommitted worker CPU</li>
+          <li>layers stored once; base images pulled once per cluster</li></ul></div>
+      <div class="card" style="--c: var(--sandbox)"><span class="tag">security</span><h3>Safer builds</h3>
+        <ul><li>build steps run on dedicated nodes, away from workspaces and snapshots</li>
+          <li>per-group builders and projects: no cross-team cache poisoning</li>
+          <li>no registry credential in the workspace: injected at egress</li>
+          <li>scan on push, SBOM and provenance, quotas, audit log</li></ul></div>
+    </div>
+    <div class="table-wrap" style="margin-top: .8rem">
+      <table>
+        <thead><tr><th>Workspace memory limit</th><th>Workspaces per worker</th><th>Workers for 57</th><th>Extra cost, on demand</th></tr></thead>
+        <tbody>
+          <tr><td>6 GiB (today)</td><td>19</td><td>3</td><td>baseline</td></tr>
+          <tr><td>8 GiB</td><td>14</td><td>5</td><td>+2 r7a.4xlarge, ~$1,780/month</td></tr>
+          <tr><td>10 GiB</td><td>11</td><td>6</td><td>+3 r7a.4xlarge, ~$2,670/month</td></tr>
+          <tr><td>Shared builders</td><td>19</td><td>3</td><td>one builder pair per group, ~$660 to ~$1,220/month, plus Harbor</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section aria-labelledby="use-heading">
+    <h2 id="use-heading">What a user runs</h2>
+    <p class="lead">No Docker daemon in the workspace. buildx's <code>remote</code> driver talks to the builders, sends
+      each platform to its native node, then pushes one multi-arch index.</p>
+<pre><code>workspace-build-login          # actor JWT → 12 h client certificate for this user's build group
+docker buildx build --builder quark8s --platform linux/amd64,linux/arm64 \
+  --sbom=true --provenance=mode=max \
+  -t harbor.&lt;domain&gt;/&lt;group&gt;/&lt;name&gt;:&lt;tag&gt; --push .</code></pre>
+  </section>
+
+  <section aria-labelledby="arch-heading">
+    <h2 id="arch-heading">Components and flow</h2>
+    <div class="figure">
+      <svg viewBox="0 0 1080 490" role="img" aria-labelledby="svg-title svg-desc">
+        <title id="svg-title">Build service architecture</title>
+        <desc id="svg-desc">The workspace's buildx client gets a client certificate from build-gateway with an actor JWT,
+          then connects over mTLS through atenet-egress, which passes the TLS through by SNI. build-gateway checks the
+          certificate and relays to the user's group builder for the requested architecture on tainted builder nodes.
+          The builders run steps against the public internet and push layers and cache to Harbor in the cluster. buildx
+          gets Harbor tokens and pushes the multi-arch index through atenet-egress, which injects the robot credential.</desc>
+        <defs>
+          <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0 0L10 5L0 10z" style="fill: var(--flow)"/></marker>
+          <marker id="ar-u" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0 0L10 5L0 10z" style="fill: var(--untrusted)"/></marker>
+          <marker id="ar-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0 0L10 5L0 10z" style="fill: var(--push)"/></marker>
+          <marker id="ar-c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0 0L10 5L0 10z" style="fill: var(--muted-text)"/></marker>
+        </defs>
+
+        <!-- zones -->
+        <rect class="zone" x="8" y="20" width="200" height="460" rx="10"/>
+        <text class="zone-label" x="20" y="42">Workspace · gVisor</text>
+        <rect class="zone" x="216" y="20" width="170" height="460" rx="10"/>
+        <text class="zone-label" x="228" y="42">ate-system</text>
+        <rect class="zone" x="394" y="20" width="216" height="460" rx="10"/>
+        <text class="zone-label" x="406" y="42">agent-system</text>
+        <rect class="zone" x="618" y="20" width="240" height="460" rx="10"/>
+        <text class="zone-label" x="630" y="42">Builder nodes · tainted</text>
+        <rect class="zone" x="866" y="20" width="206" height="460" rx="10"/>
+        <text class="zone-label" x="878" y="42">Egress targets</text>
+
+        <!-- wires (drawn under boxes) -->
+        <!-- lane A: build connection (mTLS, passthrough) -->
+        <path class="wire untrusted" d="M196 100H222" marker-end="url(#ar-u)"/>
+        <path class="wire untrusted" d="M374 100H400" marker-end="url(#ar-u)"/>
+        <!-- lane B: certificate request (actor JWT) -->
+        <path class="wire" d="M196 145H222" marker-end="url(#ar)"/>
+        <path class="wire" d="M374 145H400" marker-end="url(#ar)"/>
+        <!-- lane C: multi-arch index push -->
+        <path class="wire push" d="M196 220H222" marker-end="url(#ar-p)"/>
+        <path class="wire push" d="M374 220H386V440H969V368" marker-end="url(#ar-p)"/>
+        <!-- gateway to builders -->
+        <path class="wire" d="M598 95H624" marker-end="url(#ar)"/>
+        <path class="wire" d="M598 140H610V205H624" marker-end="url(#ar)"/>
+        <!-- gateway lookup -->
+        <path class="wire ctl" d="M502 160V294" marker-end="url(#ar-c)"/>
+        <!-- builders out -->
+        <path class="wire" d="M846 120H858V92H872" marker-end="url(#ar)"/>
+        <path class="wire push" d="M846 225H858V300H872" marker-end="url(#ar-p)"/>
+
+        <!-- boxes -->
+        <rect class="box sandbox" x="20" y="70" width="176" height="180" rx="8"/>
+        <text class="t" x="32" y="96">workspace actor</text>
+        <text class="s" x="32" y="118">buildx · remote driver</text>
+        <text class="s" x="32" y="136">12 h client cert</text>
+        <text class="s" x="32" y="154">no container runtime</text>
+        <text class="s" x="32" y="172">no registry credential</text>
+
+        <rect class="box" x="228" y="70" width="146" height="180" rx="8"/>
+        <text class="t" x="240" y="96">atenet-egress</text>
+        <text class="s" x="240" y="118">TLS passthrough</text>
+        <text class="s" x="240" y="134">by SNI, bytes unread</text>
+        <text class="s" x="240" y="160">http rule: placeholder</text>
+        <text class="s" x="240" y="176">→ actor JWT</text>
+        <text class="s" x="240" y="202">https rule (Harbor):</text>
+        <text class="s" x="240" y="218">placeholder → robot</text>
+
+        <rect class="box new" x="406" y="70" width="192" height="90" rx="8"/>
+        <text class="t" x="418" y="96">build-gateway</text>
+        <text class="s" x="418" y="116">issues and verifies certs</text>
+        <text class="s" x="418" y="134">user → group → builder</text>
+        <text class="s" x="418" y="150">relays bytes over mTLS</text>
+
+        <rect class="box" x="406" y="296" width="192" height="64" rx="8"/>
+        <text class="t" x="418" y="322">DynamoDB users</text>
+        <text class="s" x="418" y="342">groups · build access</text>
+
+        <rect class="box new" x="630" y="60" width="216" height="76" rx="8"/>
+        <text class="t" x="642" y="86">buildkitd · amd64</text>
+        <text class="s" x="642" y="106">one per group · NVMe cache</text>
+        <text class="s" x="642" y="124">user namespace · no SA token</text>
+
+        <rect class="box new" x="630" y="168" width="216" height="76" rx="8"/>
+        <text class="t" x="642" y="194">buildkitd · arm64</text>
+        <text class="s" x="642" y="214">one per group · NVMe cache</text>
+        <text class="s" x="642" y="232">user namespace · no SA token</text>
+
+        <rect class="box ext" x="878" y="60" width="182" height="64" rx="8"/>
+        <text class="t" x="890" y="86">public internet</text>
+        <text class="s" x="890" y="106">apt · npm · PyPI · :80 :443</text>
+
+        <rect class="box new" x="878" y="268" width="182" height="100" rx="8"/>
+        <text class="t" x="890" y="294">Harbor · in cluster</text>
+        <text class="s" x="890" y="314">project per group · quota</text>
+        <text class="s" x="890" y="332">proxy cache · Trivy</text>
+        <text class="s" x="890" y="350">S3 storage · RDS database</text>
+
+        <!-- wire labels -->
+        <text class="wl" x="520" y="232">group lookup</text>
+        <text class="wl" x="470" y="430">token request · multi-arch index</text>
+        <text class="wl" x="742" y="290">layers · cache</text>
+
+        <!-- step badges -->
+        <g class="badge"><circle cx="209" cy="145" r="10"/><text x="209" y="145">1</text></g>
+        <g class="badge untrusted"><circle cx="209" cy="100" r="10"/><text x="209" y="100">2</text></g>
+        <g class="badge untrusted"><circle cx="387" cy="100" r="10"/><text x="387" y="100">3</text></g>
+        <g class="badge"><circle cx="611" cy="95" r="10"/><text x="611" y="95">4</text></g>
+        <g class="badge"><circle cx="858" cy="106" r="10"/><text x="858" y="106">5</text></g>
+        <g class="badge push"><circle cx="858" cy="262" r="10"/><text x="858" y="262">6</text></g>
+        <g class="badge push"><circle cx="680" cy="440" r="10"/><text x="680" y="440">7</text></g>
+      </svg>
+    </div>
+    <div class="legend" aria-hidden="true">
+      <span style="--c: var(--untrusted)">build connection (untrusted build input)</span>
+      <span style="--c: var(--flow)">data flow</span>
+      <span class="dash" style="--c: var(--muted-text)">lookup</span>
+      <span style="--c: var(--push)">registry push</span>
+      <span style="--c: var(--flow)">blue outline = new component</span>
+      <span class="dash" style="--c: var(--sandbox)">sandbox</span>
+    </div>
+  </section>
+
+  <section aria-labelledby="flow-heading">
+    <h2 id="flow-heading">Flow, hop by hop</h2>
+    <ol class="steps">
+      <li><div><span class="who">workspace → atenet-egress → build-gateway <code>/v1/cert</code></span>
+        The workspace sends a CSR with a placeholder <code>Authorization</code> header. Its key never leaves the workspace.
+        <span class="auth"><b>Auth:</b> egress swaps the placeholder for an actor JWT (audience <code>build-gateway</code>); the gateway checks the user, build group, admin gate and SSO freshness, then signs a 12 h client cert.</span></div></li>
+      <li style="--c: var(--untrusted)"><div><span class="who">buildx → atenet-egress</span>
+        buildx dials <code>build-amd64</code> or <code>build-arm64</code> on <code>:8443</code>. The existing
+        <code>tlsPassthrough "*"</code> rule relays the TLS by SNI without reading it.
+        <span class="auth"><b>Why not a header?</b> Substrate replaces a header only if the request already has one, and buildx's remote driver sends none.</span></div></li>
+      <li style="--c: var(--untrusted)"><div><span class="who">atenet-egress → build-gateway</span>
+        The gateway terminates the client's TLS.
+        <span class="auth"><b>Auth:</b> client cert from the build CA; access re-checked on every connection (cached 1 min); per-user and per-group connection caps.</span></div></li>
+      <li><div><span class="who">build-gateway → buildkitd (group, architecture)</span>
+        The certificate picks the group, the SNI picks the architecture. The gateway relays bytes; it doesn't parse gRPC.
+        <span class="auth"><b>Auth:</b> mTLS with the gateway's own cert; the daemons trust nothing else.</span></div></li>
+      <li><div><span class="who">buildkitd → public internet</span>
+        <code>RUN</code> steps fetch packages and downloads. They don't pass through atenet-egress, so no GitHub token is injected.
+        <span class="auth"><b>Network:</b> public TCP 80 and 443 only; no VPC, Service CIDR, IMDS, Pod Identity or kube API.</span></div></li>
+      <li style="--c: var(--push)"><div><span class="who">buildkitd → Harbor</span>
+        Each daemon pushes its platform's layers and manifest and exports registry cache, inside the cluster. Base images come through Harbor's proxy cache.
+        <span class="auth"><b>Auth:</b> a Harbor bearer token (~30 min, the group's project only), fetched by the client and handed over through BuildKit's session. The daemon holds no credential.</span></div></li>
+      <li style="--c: var(--push)"><div><span class="who">buildx → atenet-egress → Harbor</span>
+        buildx asks Harbor for that token, then pushes the multi-arch index that joins the two platform manifests.
+        <span class="auth"><b>Auth:</b> the workspace sends <code>Basic placeholder</code>; egress swaps in the user's Harbor robot from the credential provider, the same way it injects GitHub tokens.</span></div></li>
+    </ol>
+  </section>
+
+  <section aria-labelledby="comp-heading">
+    <h2 id="comp-heading">Components</h2>
+    <p class="lead">One new service and the builders (blue), with small changes to existing pieces. What each holds is chosen so a compromise of one is small.</p>
+    <div class="grid">
+      <div class="card"><span class="tag">new</span><h3>build-gateway</h3>
+        <dl><dt>Holds</dt><dd>the build CA key, the cert the daemons trust, a Harbor robot that only manages build robots, KMS encrypt</dd>
+          <dt>Reached by</dt><dd>atenet-egress only</dd>
+          <dt>Cannot</dt><dd>reach ate-api or any actor; decrypt stored secrets</dd></dl></div>
+      <div class="card"><span class="tag">new · runs untrusted code</span><h3>buildkitd per group and arch</h3>
+        <dl><dt>Holds</dt><dd>that group's cache</dd>
+          <dt>Reached by</dt><dd>build-gateway only</dd>
+          <dt>Cannot</dt><dd>reach the cluster, the VPC, IMDS or Pod Identity; only Harbor</dd></dl></div>
+      <div class="card"><span class="tag">new · system nodes</span><h3>Harbor</h3>
+        <dl><dt>Holds</dt><dd>images, cache, SBOMs and provenance per group</dd>
+          <dt>Storage</dt><dd>S3 through the gateway endpoint; database on the existing RDS</dd>
+          <dt>Gives</dt><dd>quotas, retention, immutability, scan on push, proxy cache, audit log</dd></dl></div>
+      <div class="card"><span class="tag">new</span><h3>Builder node groups</h3>
+        <ul><li><code>builders-amd64</code>, <code>builders-arm64</code>, NVMe instance store as the BuildKit root</li>
+          <li>own taint, so <code>atelet</code> (which can read every workspace snapshot) and workspaces never land there</li>
+          <li>IMDSv2, hop limit 1</li></ul></div>
+      <div class="card" style="--c: var(--sandbox)"><span class="tag">changed · sandbox</span><h3>Workspace image</h3>
+        <ul><li>buildx, <code>workspace-build-login</code>, a placeholder Harbor login</li>
+          <li>still no container runtime: <code>--load</code> and <code>docker run</code> don't work</li></ul></div>
+      <div class="card" style="--c: var(--muted-text)"><span class="tag">changed</span><h3>Egress policy and NetworkPolicy</h3>
+        <ul><li><code>http</code> rule for <code>build-gateway:8080</code> with an actor JWT</li>
+          <li><code>https</code> rule for Harbor: robot credential injected from the credential provider</li>
+          <li>atenet-egress may dial <code>build-gateway</code> and Harbor</li>
+          <li>new <code>build-system</code> and <code>harbor</code> namespaces, default deny</li></ul></div>
+      <div class="card" style="--c: var(--muted-text)"><span class="tag">changed</span><h3>workspace-gateway</h3>
+        <ul><li><code>BUILD_GROUPS</code>: SSO group → build group</li>
+          <li><code>/quark8s/admin/builds</code>: groups, builders, recent builds, kill switch (<code>isAdmin</code>)</li></ul></div>
+    </div>
+  </section>
+
+  <section aria-labelledby="sec-heading">
+    <h2 id="sec-heading">Security mechanisms</h2>
+    <div class="grid">
+      <div class="card" style="--c: var(--untrusted)"><span class="tag">tenancy</span><h3>Why one builder per group</h3>
+        <ul><li>proxy settings are left out of a step's cache key, so one user can plant a cached layer another reuses</li>
+          <li>cache mounts default to one directory for everyone</li>
+          <li>build history (args, logs) is readable by every client</li>
+          <li>so: share within a group, ship from CI</li></ul></div>
+      <div class="card"><span class="tag">identity</span><h3>Who may build</h3>
+        <ul><li>actor JWT to get a cert; <code>u-</code> atespaces only</li>
+          <li>build group from SSO groups; admins only at first, like SSH</li>
+          <li>SSO visit within 24 h</li>
+          <li>access re-checked on every connection</li></ul></div>
+      <div class="card" style="--c: var(--sandbox)"><span class="tag">containment</span><h3>Builder nodes</h3>
+        <ul><li><code>hostUsers: false</code>: root only in its own user namespace</li>
+          <li>no ServiceAccount token, no Pod Identity</li>
+          <li>a node compromise reaches the node role and one group's cache, not snapshots or the control plane</li></ul></div>
+      <div class="card" style="--c: var(--push)"><span class="tag">registry</span><h3>Harbor</h3>
+        <ul><li>no registry credential in the workspace: per-user robot injected at egress, secret rotated every 12 h</li>
+          <li>bearer tokens scoped to the group's project, ~30 min</li>
+          <li>scan on push; block pulls above a severity; SBOM and provenance stored with the image</li>
+          <li>quotas, retention, tag immutability; quark8s never deploys from it</li></ul></div>
+      <div class="card"><span class="tag">platform</span><h3>Caller identity on every hop</h3>
+        <ul><li>actor JWT for certs and registry tokens</li>
+          <li>mTLS end to end through egress</li>
+          <li>mTLS gateway → daemon, pinned CA</li>
+          <li>default-deny NetworkPolicy, probe rows for allows and denies</li></ul></div>
+      <div class="card" style="--c: var(--muted-text)"><span class="tag">operations</span><h3>Audit and stop</h3>
+        <ul><li>every connection logged: user, group, arch, duration, bytes; every push and pull in Harbor's audit log</li>
+          <li>BuildKit garbage collection keeps the cache within the disk</li>
+          <li>one kill switch, checked at issuance and on every connection</li></ul></div>
+    </div>
+  </section>
+
+  <section aria-labelledby="threat-heading">
+    <h2 id="threat-heading">Threats and answers</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Threat</th><th>What stops it</th></tr></thead>
+        <tbody>
+          <tr><td>Another team poisons my build cache</td><td>separate daemons per group; nothing from a builder ships</td></tr>
+          <tr><td>A workspace connects to another group's builder</td><td>the gateway picks the builder from the certificate, not from the client</td></tr>
+          <tr><td>Removed user keeps building</td><td>access re-checked on every connection, cached 1 minute</td></tr>
+          <tr><td>Stolen client cert from a snapshot</td><td>12 h lifetime; only works from inside the cluster, through the gateway</td></tr>
+          <tr><td><code>RUN</code> step escapes to the node</td><td>user namespace; builder-only nodes; no atelet, no SA token, no Pod Identity</td></tr>
+          <tr><td><code>RUN</code> step probes the cluster</td><td>builder NetworkPolicy: public internet only</td></tr>
+          <tr><td>Registry credential stolen from a workspace</td><td>there is none: the robot secret is injected at egress; the workspace holds only ~30 min bearer tokens for its group's project</td></tr>
+          <tr><td>Vulnerable base image used by a build</td><td>Trivy scan on push; pulls above a chosen severity refused</td></tr>
+          <tr><td>One group fills the registry</td><td>per-project quota, retention and garbage collection</td></tr>
+          <tr><td>Secrets in build history</td><td>use <code>--secret</code>, never build args; history is visible within the group</td></tr>
+          <tr><td>Docker Hub rate limits behind one NAT IP</td><td>Harbor proxy-cache projects</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section aria-labelledby="fast-heading">
+    <h2 id="fast-heading">What makes it fast</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Layer</th><th>Effect</th></tr></thead>
+        <tbody>
+          <tr><td>Native nodes</td><td>no QEMU: arm64 builds as fast as amd64</td></tr>
+          <tr><td>Warm NVMe cache</td><td>one daemon per (group, arch), so every build hits the same cache</td></tr>
+          <tr><td>Shared in-flight work</td><td>two people building the same base run its steps once</td></tr>
+          <tr><td>Registry cache</td><td>a cold daemon after <code>just sleep</code> starts warm</td></tr>
+          <tr><td>In-cluster registry</td><td>pushes, pulls and cache imports a hop from the builders, no NAT</td></tr>
+          <tr><td>Proxy cache</td><td>base images pulled once per cluster, then served locally</td></tr>
+          <tr><td>Incremental context</td><td>only changed files are sent; still through atenet-egress (measure it)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section aria-labelledby="rollout-heading">
+    <h2 id="rollout-heading">Rollout</h2>
+    <ol class="steps">
+      <li><div><span class="who">Spike</span> one amd64 daemon, Harbor from its chart, a hand-issued cert: prove a long build survives atenet-egress, user namespaces work on AL2023 and Harbor credential injection works; measure warm builds against CI and Harbor's memory</div></li>
+      <li><div><span class="who">amd64, admins only</span> one build group</div></li>
+      <li><div><span class="who">arm64</span> and multi-platform builds</div></li>
+      <li><div><span class="who">More groups</span> registry cache, proxy cache, scanning policies</div></li>
+      <li><div><span class="who">Later</span> scale to zero, build-side private dependencies, per-user ephemeral builders</div></li>
+    </ol>
+  </section>
+
+  <footer>
+    Full design, policy tables, costs and open questions: <a href="build-service.md">build-service.md</a>
+    · <a href="architecture.md">architecture.md</a> · <a href="../images/README.md">images/README.md</a>
+  </footer>
+</main>
+</body>
+</html>
