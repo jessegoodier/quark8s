@@ -124,7 +124,7 @@ func TestAdminDashboard(t *testing.T) {
 	for _, want := range []string{"2 / 2", "admin@example.com", "octocat", "$1.50 / $25.00", "$0.00 / $10.00",
 		"$3.50", "claude-sonnet-5-5", "&lt;script&gt;boom", "1 running", "full", "1,234 output tokens", "90%",
 		"quark8s_admins", "→ engineering", "workspace-engineering-v1", "running", "migrate pending",
-		"ate-workspaces/w-1 on ip-10-0-0-1", "workspace/agents@sha256:", "<summary>Details</summary>",
+		"ate-workspaces/w-1 on ip-10-0-0-1", "workspace/base@sha256:", "<summary>Details</summary>",
 		"→ base", "suspended", "aaa_everyone, quark8s_admins", "groups give engineering", "groups not seen yet",
 		"<h2>Extra workspaces</h2>", `<td class="mono">kc-eng</td>`} {
 		if !strings.Contains(body, want) {

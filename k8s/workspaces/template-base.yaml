@@ -13,14 +13,14 @@
 #   * /home/dev is a durableDir. Substrate has NO size limit on durableDirs (upstream #3602); atelet creates the dir mode 0777.
 metadata:
   atespace: u-jesse
-  name: workspace-base-v26
+  name: workspace-base-v27
 workerSelector:
   matchLabels:
     workload: workspace
 containers:
 - name: workspace
   # Pinned by scripts/image-push.py; the trailing comment is the image tag.
-  image: QUARK8S_ECR_REGISTRY/workspace/base@sha256:46548be8ffd66b8cdfc62bcb6fbe29dad5a557890d095abbcc0e5b6f41389704  # workspace/base:0.3.10
+  image: QUARK8S_ECR_REGISTRY/workspace/base@sha256:bef33ddf8d4679bb1ce24fea19300f0768f736d3326c79aef76227e031036d98  # workspace/base:0.4.13
   # Image ENTRYPOINT: workspace-entrypoint -> workspace-web on :8080 (selected orchestrator and VSCodium)
   wakeupProbe:
     httpGet:
