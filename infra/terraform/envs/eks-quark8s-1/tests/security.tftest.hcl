@@ -120,7 +120,8 @@ run "bedrock_enabled_security_invariants" {
   command = plan
 
   variables {
-    enable_bedrock = true
+    enable_bedrock      = true
+    oidc_allowed_groups = ["quark8s_admins", "quark8s_users", "quark8s_profile_engineering", "quark8s_profile_bedrock_users"]
   }
 
   assert {
@@ -149,6 +150,7 @@ run "bedrock_budget_hard_stop_is_least_privilege" {
 
   variables {
     enable_bedrock             = true
+    oidc_allowed_groups        = ["quark8s_admins", "quark8s_users", "quark8s_profile_engineering", "quark8s_profile_bedrock_users"]
     bedrock_monthly_budget_usd = 500
     bedrock_budget_alert_email = "finops@example.com"
   }
@@ -221,6 +223,7 @@ run "bedrock_budget_requires_email" {
 
   variables {
     enable_bedrock             = true
+    oidc_allowed_groups        = ["quark8s_admins", "quark8s_users", "quark8s_profile_engineering", "quark8s_profile_bedrock_users"]
     bedrock_monthly_budget_usd = 500
     bedrock_budget_alert_email = ""
   }
@@ -228,4 +231,79 @@ run "bedrock_budget_requires_email" {
   expect_failures = [
     aws_budgets_budget.bedrock,
   ]
+}
+
+# Gateway group policy (oidc.tf): roles come only from their own variables, and every role's group can sign in.
+run "group_policy_defaults" {
+  command = plan
+
+  assert {
+    condition     = output.admin_groups == tolist(["quark8s_admins"]) && output.multi_workspace_groups == tolist(["quark8s_multi_workspaces"]) && output.persona_groups == tolist(["quark8s_profile_engineering=engineering"])
+    error_message = "Default gateway group policy must match k8s/platform/workspace-gateway/deployment.yaml."
+  }
+
+  assert {
+    condition     = !contains(output.oidc_allowed_groups, "quark8s_profile_bedrock_users")
+    error_message = "With Bedrock off by default, the Bedrock group must not be able to sign in by default."
+  }
+}
+
+run "admin_group_must_sign_in" {
+  command = plan
+
+  variables {
+    admin_groups = ["quark8s_admins_typo"]
+  }
+
+  expect_failures = [var.admin_groups]
+}
+
+run "admin_groups_never_empty" {
+  command = plan
+
+  variables {
+    admin_groups = []
+  }
+
+  expect_failures = [var.admin_groups]
+}
+
+run "multi_workspace_groups_never_empty" {
+  command = plan
+
+  variables {
+    multi_workspace_groups = []
+  }
+
+  expect_failures = [var.multi_workspace_groups]
+}
+
+run "persona_group_must_sign_in" {
+  command = plan
+
+  variables {
+    persona_groups = ["quark8s_profile_typo=engineering"]
+  }
+
+  expect_failures = [var.persona_groups]
+}
+
+run "persona_rule_needs_a_persona" {
+  command = plan
+
+  variables {
+    persona_groups = ["quark8s_profile_engineering"]
+  }
+
+  expect_failures = [var.persona_groups]
+}
+
+run "bedrock_group_must_sign_in_when_bedrock_is_on" {
+  command = plan
+
+  variables {
+    enable_bedrock = true
+  }
+
+  expect_failures = [var.bedrock_groups]
 }

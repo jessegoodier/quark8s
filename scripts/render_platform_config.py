@@ -22,9 +22,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OAUTH2_VALUES = ROOT / "k8s/platform/oauth2-proxy/values.yaml"
-BEDROCK_GROUP_SUFFIX = "_profile_bedrock_users"
-ADMIN_GROUP_SUFFIX = "_admins"
-ENGINEERING_GROUP_SUFFIX = "_profile_engineering"
+GROUP_NAME = re.compile(r"[A-Za-z0-9_-]+")
+PERSONA_RULE = re.compile(r"(?P<group>[A-Za-z0-9_-]+)=(?P<persona>[a-z0-9-]+)")
 
 SUPPORTED_KEYS = {
     "platform_hostname",
@@ -33,6 +32,10 @@ SUPPORTED_KEYS = {
     "oidc_email_domains",
     "oidc_groups_claim",
     "oidc_allowed_groups",
+    "admin_groups",
+    "multi_workspace_groups",
+    "persona_groups",
+    "bedrock_groups",
     "enable_bedrock",
 }
 
@@ -162,12 +165,9 @@ def render_oauth2_proxy(values_doc: dict, cfg: dict) -> dict:
     if claim := cfg.get("oidc_groups_claim"):
         config_file = assign(config_file, "oidc_groups_claim", quoted(claim))
 
+    # Exactly the groups oidc_allowed_groups lists: this setting only decides who may sign in.
     groups = cfg.get("oidc_allowed_groups")
     if groups is not None:
-        if cfg.get("enable_bedrock") is False:
-            filtered = [g for g in groups if not g.endswith(BEDROCK_GROUP_SUFFIX)]
-            if filtered:
-                groups = filtered
         config_file = assign(
             config_file,
             "allowed_groups",
@@ -178,7 +178,87 @@ def render_oauth2_proxy(values_doc: dict, cfg: dict) -> dict:
     return doc
 
 
+def bedrock_enabled(cfg: dict) -> bool:
+    """Bedrock is off unless enable_bedrock is true.
+
+    Unknown is an error rather than "off": state applied before enable_bedrock existed has no such output, and
+    treating that as off would quietly take Bedrock away from an environment that runs it.
+    """
+    value = cfg.get("enable_bedrock")
+    if value is None:
+        raise SystemExit(
+            "enable_bedrock is unknown: set it in tfvars, or run `just tf-plan && just tf-apply` so Terraform outputs it."
+        )
+    return value is True
+
+
+def group_policy_problems(cfg: dict) -> list[str]:
+    """Group settings Terraform's validation would reject (oidc.tf).
+
+    Checked again here because values from a tfvars file that was never applied have not been through Terraform.
+    """
+    problems = []
+    allowed = cfg.get("oidc_allowed_groups")
+
+    def must_sign_in(setting: str, group: str) -> None:
+        # A role for a group nobody can sign in with grants nothing and is almost always a typo.
+        if allowed is not None and group not in allowed:
+            problems.append(f"{setting}: {group} is not in oidc_allowed_groups")
+
+    for setting in ("oidc_allowed_groups", "admin_groups", "multi_workspace_groups", "bedrock_groups"):
+        for group in cfg.get(setting) or []:
+            if not GROUP_NAME.fullmatch(group):
+                problems.append(f"{setting}: {group!r} is not a group name")
+    # The gateway reads an empty ADMIN_GROUPS or MULTI_WORKSPACE_GROUPS as unset and uses its built-in default.
+    for setting in ("admin_groups", "multi_workspace_groups"):
+        if setting in cfg and not cfg[setting]:
+            problems.append(f"{setting}: needs at least one group")
+    for group in cfg.get("admin_groups") or []:
+        must_sign_in("admin_groups", group)
+    for rule in cfg.get("persona_groups") or []:
+        if match := PERSONA_RULE.fullmatch(rule):
+            must_sign_in("persona_groups", match["group"])
+        else:
+            problems.append(f"persona_groups: {rule!r} is not <group>=<persona>")
+    if cfg.get("enable_bedrock") is True:
+        for group in cfg.get("bedrock_groups") or []:
+            must_sign_in("bedrock_groups", group)
+    return problems
+
+
+def check_group_policy(cfg: dict) -> None:
+    if problems := group_policy_problems(cfg):
+        raise SystemExit("invalid group settings:\n  " + "\n  ".join(problems))
+
+
+def gateway_env(cfg: dict) -> dict[str, str | None]:
+    """The gateway env vars this environment sets, each from one Terraform variable. None removes the variable."""
+    env: dict[str, str | None] = {}
+    if host := cfg.get("platform_hostname"):
+        env["PUBLIC_URL"] = f"https://{host}"
+    if issuer := cfg.get("oidc_issuer_url"):
+        env["OIDC_ISSUER_URL"] = issuer
+    if claim := cfg.get("oidc_groups_claim"):
+        env["OIDC_GROUPS_CLAIM"] = claim
+    if "admin_groups" in cfg:
+        env["ADMIN_GROUPS"] = ",".join(cfg["admin_groups"])
+    if "multi_workspace_groups" in cfg:
+        env["MULTI_WORKSPACE_GROUPS"] = ",".join(cfg["multi_workspace_groups"])
+    if "persona_groups" in cfg:
+        # Kept in order: the first matching rule picks the persona. Empty: everyone gets the default persona.
+        env["PERSONA_GROUPS"] = ",".join(cfg["persona_groups"]) or None
+    if bedrock_enabled(cfg):
+        if "bedrock_groups" in cfg:
+            env["BEDROCK_GROUPS"] = ",".join(cfg["bedrock_groups"]) or None
+    else:
+        # Bedrock is a separate grant, off by default: no Bedrock groups means nobody is granted, and without the
+        # proxy's tables the admin page shows no spend.
+        env |= {"BEDROCK_GROUPS": None, "LEDGER_TABLE": None, "REALTIME_TABLE": None}
+    return env
+
+
 def render_gateway(docs: list[dict], cfg: dict) -> list[dict]:
+    overrides = gateway_env(cfg)
     rendered = []
     for doc in docs:
         if doc is None:
@@ -186,27 +266,6 @@ def render_gateway(docs: list[dict], cfg: dict) -> list[dict]:
         if doc.get("kind") == "Deployment" and doc.get("metadata", {}).get("name") == "workspace-gateway":
             containers = doc["spec"]["template"]["spec"]["containers"]
             gateway = next(c for c in containers if c.get("name") == "gateway")
-            overrides: dict[str, str | None] = {}
-            if host := cfg.get("platform_hostname"):
-                overrides["PUBLIC_URL"] = f"https://{host}"
-            if issuer := cfg.get("oidc_issuer_url"):
-                overrides["OIDC_ISSUER_URL"] = issuer
-            if claim := cfg.get("oidc_groups_claim"):
-                overrides["OIDC_GROUPS_CLAIM"] = claim
-            if groups := cfg.get("oidc_allowed_groups"):
-                if admin_groups := [g for g in groups if g.endswith(ADMIN_GROUP_SUFFIX)]:
-                    overrides["ADMIN_GROUPS"] = ",".join(admin_groups)
-                    prefix = admin_groups[0].removesuffix(ADMIN_GROUP_SUFFIX)
-                    overrides["MULTI_WORKSPACE_GROUPS"] = f"{prefix}_multi_workspaces"
-                if eng_groups := [g for g in groups if g.endswith(ENGINEERING_GROUP_SUFFIX)]:
-                    overrides["PERSONA_GROUPS"] = ",".join(f"{g}=engineering" for g in eng_groups)
-                if bedrock_groups := [g for g in groups if g.endswith(BEDROCK_GROUP_SUFFIX)]:
-                    overrides["BEDROCK_GROUPS"] = ",".join(bedrock_groups)
-            if cfg.get("enable_bedrock") is False:
-                overrides["BEDROCK_GROUPS"] = None
-                overrides["LEDGER_TABLE"] = None
-                overrides["REALTIME_TABLE"] = None
-
             env = []
             seen = set()
             for entry in gateway.get("env", []):
@@ -248,18 +307,26 @@ def selftest() -> None:
         oidc_email_domains = ["corp.example.org"]
         oidc_groups_claim  = "corpGroups"
         oidc_allowed_groups = [
-          "acme_admins",
+          "acme_leads",
           "acme_users", # comment inside list
+          "db_admins",
           "acme_profile_bedrock_users",
-          "acme_profile_engineering",
+          "acme_builders",
         ]
+        admin_groups           = ["acme_leads"]
+        multi_workspace_groups = ["acme_many"]
+        persona_groups         = ["acme_builders=engineering"]
+        bedrock_groups         = ["acme_profile_bedrock_users"]
         """
     )
     assert parsed["platform_domain"] == "corp.example.org"
     assert parsed["platform_hostname"] == "ws.corp.example.org"
     assert parsed["enable_bedrock"] is False
     assert parsed["oidc_email_domains"] == ["corp.example.org"]
-    assert len(parsed["oidc_allowed_groups"]) == 4
+    assert len(parsed["oidc_allowed_groups"]) == 5
+    assert parsed["admin_groups"] == ["acme_leads"]
+    assert parsed["persona_groups"] == ["acme_builders=engineering"]
+    assert group_policy_problems(parsed) == []
 
     oauth2_base = yaml.safe_load(DEFAULT_OAUTH2_VALUES.read_text())
     oauth2_out = render_oauth2_proxy(oauth2_base, parsed)
@@ -269,13 +336,11 @@ def selftest() -> None:
     assert 'oidc_issuer_url = "https://sso.corp.example.org/oidc/endpoint/default"' in cfg_text
     assert 'email_domains = [ "corp.example.org" ]' in cfg_text
     assert 'oidc_groups_claim = "corpGroups"' in cfg_text
-    assert 'allowed_groups = [ "acme_admins", "acme_users", "acme_profile_engineering" ]' in cfg_text
-
+    # Sign-in is exactly oidc_allowed_groups, with Bedrock on or off.
+    allowed = 'allowed_groups = [ "acme_leads", "acme_users", "db_admins", "acme_profile_bedrock_users", "acme_builders" ]'
+    assert allowed in cfg_text
     oauth2_br = render_oauth2_proxy(oauth2_base, {**parsed, "enable_bedrock": True})
-    assert (
-        'allowed_groups = [ "acme_admins", "acme_users", "acme_profile_bedrock_users", "acme_profile_engineering" ]'
-        in oauth2_br["config"]["configFile"]
-    )
+    assert allowed in oauth2_br["config"]["configFile"]
 
     gw_docs = [
         {
@@ -311,17 +376,72 @@ def selftest() -> None:
             },
         }
     ]
-    gw_out = render_gateway(gw_docs, parsed)
-    env_map = {e["name"]: e["value"] for e in gw_out[0]["spec"]["template"]["spec"]["containers"][0]["env"]}
+
+    def gateway_env_map(cfg: dict) -> dict:
+        docs = render_gateway(yaml.safe_load(yaml.safe_dump(gw_docs)), cfg)
+        return {e["name"]: e["value"] for e in docs[0]["spec"]["template"]["spec"]["containers"][0]["env"]}
+
+    env_map = gateway_env_map(parsed)
     assert env_map["PUBLIC_URL"] == "https://ws.corp.example.org"
     assert env_map["OIDC_ISSUER_URL"] == "https://sso.corp.example.org/oidc/endpoint/default"
     assert env_map["OIDC_GROUPS_CLAIM"] == "corpGroups"
-    assert env_map["ADMIN_GROUPS"] == "acme_admins"
-    assert env_map["PERSONA_GROUPS"] == "acme_profile_engineering=engineering"
-    assert env_map["MULTI_WORKSPACE_GROUPS"] == "acme_multi_workspaces"
+    # Roles come only from their own settings: db_admins can sign in but is not an admin, and
+    # acme_profile_bedrock_users gets nothing from its name.
+    assert env_map["ADMIN_GROUPS"] == "acme_leads"
+    assert env_map["MULTI_WORKSPACE_GROUPS"] == "acme_many"
+    assert env_map["PERSONA_GROUPS"] == "acme_builders=engineering"
+    # Bedrock off: no Bedrock grant, no proxy tables.
     assert "BEDROCK_GROUPS" not in env_map
     assert "LEDGER_TABLE" not in env_map
     assert "REALTIME_TABLE" not in env_map
+
+    env_br = gateway_env_map({**parsed, "enable_bedrock": True})
+    assert env_br["BEDROCK_GROUPS"] == "acme_profile_bedrock_users"
+    assert env_br["LEDGER_TABLE"] == "eks-quark8s-1-ledger"
+    assert env_br["REALTIME_TABLE"] == "eks-quark8s-1-realtime"
+    # Bedrock on with an empty grant list: nobody is granted.
+    assert "BEDROCK_GROUPS" not in gateway_env_map({**parsed, "enable_bedrock": True, "bedrock_groups": []})
+    # Rules stay in order; an empty list removes PERSONA_GROUPS (everyone gets the default persona).
+    two_rules = {**parsed, "persona_groups": ["acme_leads=engineering", "acme_builders=engineering"]}
+    assert gateway_env_map(two_rules)["PERSONA_GROUPS"] == "acme_leads=engineering,acme_builders=engineering"
+    assert "PERSONA_GROUPS" not in gateway_env_map({**parsed, "persona_groups": []})
+    # Settings this environment does not set keep the manifest's value.
+    sparse = {"enable_bedrock": True}
+    assert gateway_env_map(sparse)["ADMIN_GROUPS"] == "quark8s_admins"
+    assert gateway_env_map(sparse)["BEDROCK_GROUPS"] == "quark8s_profile_bedrock_users"
+
+    # Unknown enable_bedrock fails instead of quietly turning Bedrock off.
+    try:
+        gateway_env({k: v for k, v in parsed.items() if k != "enable_bedrock"})
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError("unknown enable_bedrock must fail")
+
+    # Group policy: each deny boundary, then the matching allow.
+    def problems(**changes) -> list[str]:
+        return group_policy_problems({**parsed, **changes})
+
+    assert problems(admin_groups=["acme_users"]) == []
+    assert problems(admin_groups=["acme_typo"]) == ["admin_groups: acme_typo is not in oidc_allowed_groups"]
+    assert problems(admin_groups=[]) == ["admin_groups: needs at least one group"]
+    assert problems(multi_workspace_groups=[]) == ["multi_workspace_groups: needs at least one group"]
+    assert problems(admin_groups=["acme leads"])[0] == "admin_groups: 'acme leads' is not a group name"
+    assert problems(persona_groups=[]) == []
+    assert problems(persona_groups=["acme_builders"]) == [
+        "persona_groups: 'acme_builders' is not <group>=<persona>"
+    ]
+    assert problems(persona_groups=["acme_typo=engineering"]) == [
+        "persona_groups: acme_typo is not in oidc_allowed_groups"
+    ]
+    # Bedrock groups must be able to sign in only when Bedrock is on.
+    assert problems(bedrock_groups=["acme_br"]) == []
+    assert problems(enable_bedrock=True, bedrock_groups=["acme_br"]) == [
+        "bedrock_groups: acme_br is not in oidc_allowed_groups"
+    ]
+    assert problems(enable_bedrock=True) == []
+    # Multi-workspace members sign in through another group, so theirs need not be listed.
+    assert problems(multi_workspace_groups=["acme_unlisted"]) == []
 
     web_docs = [
         {
@@ -365,6 +485,7 @@ def main() -> None:
         return
 
     cfg = resolve_config(Path(args.tf_dir), args.vars_file)
+    check_group_policy(cfg)
     if args.command == "oauth2-proxy":
         base = yaml.safe_load(Path(args.values).read_text())
         yaml.dump(render_oauth2_proxy(base, cfg), sys.stdout, Dumper=BlockDumper, sort_keys=False, width=4096)

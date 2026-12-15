@@ -91,6 +91,31 @@ _check-tf-vars:
     set -euo pipefail
     [ -z "${TF_VARS:-}" ] || [ -f "$TF_VARS" ] || { echo "tf_vars file not found: $TF_VARS" >&2; exit 1; }
 
+# Bedrock is off unless enable_bedrock = true. An environment that already runs it must opt in, or this plan would
+# delete its proxy and invoker roles, Pod Identity association and budget. The prompt-log bucket's prevent_destroy
+# would stop that plan too, but with an error that does not say why. `BEDROCK_REMOVE=yes just ...` removes it on purpose.
+[private]
+_bedrock-guard: _check-tf-vars _aws-login
+    #!/usr/bin/env bash
+    set -euo pipefail
+    {{ if _tf_vars_abs != "" { "var_file=(-var-file='" + _tf_vars_abs + "')" } else { "var_file=()" } }}
+    enabled=$(echo 'var.enable_bedrock' | terraform -chdir={{tf_dir}} console "${var_file[@]}")
+    if [ "$enabled" = "true" ] || [ "${BEDROCK_REMOVE:-}" = "yes" ]; then
+        exit 0
+    fi
+    state=$(terraform -chdir={{tf_dir}} state list)
+    # Either address: state applied before enable_bedrock existed has no [0] yet (finops.tf moves it).
+    if grep -Eqx 'aws_iam_role\.bedrock_invoker(\[0\])?' <<<"$state"; then
+        echo "Bedrock is set up in {{cluster}}'s state, but enable_bedrock is not true." >&2
+        echo "To keep it, add to your tfvars: enable_bedrock = true, and list bedrock_groups in oidc_allowed_groups." >&2
+        echo "To remove it on purpose, rerun with BEDROCK_REMOVE=yes (the prompt-log bucket keeps prevent_destroy)." >&2
+        exit 1
+    fi
+
+# Checks every Terraform plan or apply runs first.
+[private]
+_tf-preflight: _bedrock-guard _ecr-adopt
+
 # An ECR repository that already exists is reused: the next plan imports it and leaves its images in place.
 # A mutable one cannot be reused. It is not deleted unless the operator types yes at the prompt.
 [private]
@@ -162,7 +187,7 @@ tf-init *flags: _check-tf-vars _aws-login
         {{flags}}
 
 # Plans keep the current awake/asleep state; only `sleep` and `wake` change it.
-tf-plan: _check-tf-vars _aws-login _ecr-adopt
+tf-plan: _check-tf-vars _aws-login _tf-preflight
     #!/usr/bin/env bash
     set -euo pipefail
     var_file=()
@@ -220,7 +245,7 @@ up-all approve="": _check-tf-vars _aws-login
         || { echo "{{oauth2_proxy_sm_secret}} missing: run \`just oauth2-proxy-secret <client_id_file> <client_secret_file>\` first" >&2; exit 1; }
     just tf-bootstrap
     just tf-init
-    just _ecr-adopt
+    just _tf-preflight
     terraform -chdir={{tf_dir}} apply "${var_file[@]}" -var hibernate=false $aa
     rm -f {{tf_dir}}/zz_ecr_import.tf
     just _deploy-cluster "$approve" true
@@ -251,7 +276,9 @@ _deploy-cluster approve="" mirror="false": _aws-login
     just substrate egress-netpol gateway-ate-owner
     registry="${QUARK8S_ECR_REGISTRY:-$(terraform -chdir={{tf_dir}} output -raw ecr_registry)}"
     sed "s|QUARK8S_ECR_REGISTRY|$registry|g" k8s/workspaces/workerpool.yaml | kubectl --context {{cluster}} apply -f -
-    if [ "$(terraform -chdir={{tf_dir}} output -raw enable_bedrock)" = "true" ]; then
+    # A separate assignment, so a missing output (state applied before enable_bedrock existed) stops here.
+    enable_bedrock=$(terraform -chdir={{tf_dir}} output -raw enable_bedrock)
+    if [ "$enable_bedrock" = "true" ]; then
         just finops-deploy
     fi
     just github-deploy oauth2-proxy website-deploy monitoring
@@ -293,7 +320,7 @@ sleep: _aws-login
     # 3. Destroy the compute.
     var_file=()
     [ -n "${TF_VARS:-}" ] && var_file=(-var-file="$TF_VARS")
-    just _ecr-adopt
+    just _tf-preflight
     terraform -chdir={{tf_dir}} apply "${var_file[@]}" -var hibernate=true
     rm -f {{tf_dir}}/zz_ecr_import.tf
     echo "asleep. \`just wake\` restores it."
@@ -310,7 +337,7 @@ wake approve="": _check-tf-vars _aws-login
     aa="{{ if approve == "yes" { "-auto-approve" } else { "" } }}"
     var_file=()
     [ -n "${TF_VARS:-}" ] && var_file=(-var-file="$TF_VARS")
-    just _ecr-adopt
+    just _tf-preflight
     terraform -chdir={{tf_dir}} apply "${var_file[@]}" -var hibernate=false $aa
     rm -f {{tf_dir}}/zz_ecr_import.tf
     just _deploy-cluster "$approve" false

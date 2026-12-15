@@ -102,6 +102,8 @@ spec:
             # - name: DEFAULT_PERSONA # default: base
             # New workspaces: the first matching group (X-Forwarded-Groups from oauth2-proxy) listed here picks the persona;
             # no match: DEFAULT_PERSONA (docs/personas.md). A group must also be in oauth2-proxy's allowed_groups to get in at all.
+            # eks-quark8s-1 replaces these four group settings with its Terraform variables (oidc.tf, docs/personas.md);
+            # with enable_bedrock false it removes BEDROCK_GROUPS, LEDGER_TABLE and REALTIME_TABLE.
             - name: PERSONA_GROUPS
               value: quark8s_profile_engineering=engineering
             - name: BEDROCK_GROUPS

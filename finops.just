@@ -32,7 +32,9 @@ finops-push: _aws-login
 finops-deploy: finops-test finops-push
     #!/usr/bin/env bash
     set -euo pipefail
-    if [ "$(terraform -chdir={{tf_dir}} output -raw enable_bedrock)" != "true" ]; then
+    # A separate assignment, so a missing output (state applied before enable_bedrock existed) fails instead of skipping.
+    enable_bedrock=$(terraform -chdir={{tf_dir}} output -raw enable_bedrock)
+    if [ "$enable_bedrock" != "true" ]; then
         echo "enable_bedrock is false; skipping bedrock-finops-proxy deploy" >&2
         exit 0
     fi
