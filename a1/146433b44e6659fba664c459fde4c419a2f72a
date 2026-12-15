@@ -1,0 +1,20 @@
+services/workspace-gateway/extra.go
+  h_cca6aa2712613d 275
+services/workspace-gateway/onboard.go
+  h_cca6aa2712613d 816-822,831
+services/workspace-gateway/persona_test.go
+  h_cca6aa2712613d 4,117-125
+services/workspace-gateway/provision.go
+  h_cca6aa2712613d 614-617,622-623,644-646
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a1146433b44e6659fba664c459fde4c419a2f72a",
+  "prompts": {},
+  "humans": {
+    "h_cca6aa2712613d": {
+      "author": "jesse goodier <31039225+jessegoodier@users.noreply.github.com>"
+    }
+  }
+}
