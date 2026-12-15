@@ -1,0 +1,45 @@
+scripts/render_platform_config.py
+  h_cca6aa2712613d 1-354
+infra/terraform/envs/eks-quark8s-1/github_actions.tf
+  h_cca6aa2712613d 8
+k8s/platform/oauth2-proxy/values.yaml
+  h_cca6aa2712613d 8
+justfile
+  s_47ddd4815e741a::t_268801b9c4db97 88,94-98,101-104,106-131,133,151
+  s_47ddd4815e741a::t_0282bcb80bb70d 21,93,100,105,132,134-150,256
+  s_47ddd4815e741a::t_edc3d04dc11d6f 305
+  s_47ddd4815e741a::t_bc8d684fe5af12 91,99,167,174
+  s_47ddd4815e741a::t_27e6dec966d4b5 90,166,173
+  s_47ddd4815e741a::t_1825aefbd3e9d8 18-20
+  s_47ddd4815e741a::t_fb82809ea8e6f7 22-24
+  s_47ddd4815e741a::t_6cd51217bd6292 89
+  s_47ddd4815e741a::t_42f945676474b0 92
+  s_47ddd4815e741a::t_69b9a22061b7c9 152-153
+  s_47ddd4815e741a::t_6732b8555f0a09 165
+  s_47ddd4815e741a::t_5e835a3f406cb8 168-170
+  s_47ddd4815e741a::t_4bee804930c5ed 254-255
+  s_47ddd4815e741a::t_a257a3cdfa9ae6 257
+.gitignore
+  s_47ddd4815e741a::t_b5207cf0c5f82d 6-7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e468b21e09852535d0757a070506a3a10232ab50",
+  "prompts": {},
+  "humans": {
+    "h_cca6aa2712613d": {
+      "author": "jesse goodier <31039225+jessegoodier@users.noreply.github.com>"
+    }
+  },
+  "sessions": {
+    "s_47ddd4815e741a": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "d6315271-3061-4b12-bac6-7aa26c254bca",
+        "model": "grok-4.7"
+      },
+      "human_author": "jesse goodier <31039225+jessegoodier@users.noreply.github.com>"
+    }
+  }
+}
