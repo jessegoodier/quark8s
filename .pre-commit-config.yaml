@@ -2,13 +2,13 @@
 exclude: ^k8s/substrate/vendor/|^services/[^/]+/static/vendor/|\.patch$
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: 9026c9127e153371d7a78dfcb0c45ae2046a3d10  # frozen: v0.17.6
+    rev: 38633d9dcfcefeec97cfd6ca7d3466f08dd696d4  # frozen: v0.17.7
     hooks:
       - id: ruff-check
         args: [--fix]
       - id: ruff-format
   - repo: https://github.com/antonbabenko/pre-commit-terraform
-    rev: dffa0ea7d094c199ffff7baa428deaf423d1a700  # frozen: v1.109.6
+    rev: 52c56ec8f239981bed34adb0ef9bfc07d80639df  # frozen: v1.110.0
     hooks:
       - id: terraform_fmt
       - id: terraform_validate

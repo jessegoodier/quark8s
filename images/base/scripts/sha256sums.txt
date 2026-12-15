@@ -15,8 +15,8 @@ e89128ab7eee13d3d641b40098146ad7d4171f70bbb11a358838dc019a9dede3  https://github
 9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758  https://github.com/golangci/golangci-lint/releases/download/v2.16.0/golangci-lint-2.16.0-linux-amd64.tar.gz
 98442d0a565fbd25a8e1393e9a830c8f118215210713065668109bada9e507a4  https://github.com/jdx/mise/releases/download/v2026.12.7/mise-v2026.12.7-linux-arm64.tar.gz
 a2d323c21b4e5386fe556aef130f2268620ad0a2fc4c7aff664e4275868a749f  https://github.com/jdx/mise/releases/download/v2026.12.7/mise-v2026.12.7-linux-x64.tar.gz
-09a25baa0e136b8633949e03117fc82cb9e50d10910f988ef17a1305539ebce4  https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_linux_amd64.tar.gz
-980de87c439acb5172707560dd137e9fe4a1628af5aaf6f33b293f04c71d4e9d  https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_linux_arm64.tar.gz
+9712220c831772cd6f82598900dafb30542ba525d0345d8b0b7eda5fe7bd12ee  https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64.tar.gz
+8c6ab9c3986a59dc25ae18ae26218e06f8195539879057cc1455acaaf197e9c0  https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_arm64.tar.gz
 44663d582c950774ef9fb1507349d96102dd3e71f5b728a88e20acf67b447c04  https://github.com/pingdotgg/t3code/releases/download/v0.1.16/t3-0.1.16-linux-arm64.tar.gz
 f1ba7ef3a640126cfdffd328e2ddbc3d634aa251189889f10b2242a481d413ca  https://github.com/pingdotgg/t3code/releases/download/v0.1.16/t3-0.1.16-linux-x64.tar.gz
 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
@@ -25,7 +25,7 @@ f1ba7ef3a640126cfdffd328e2ddbc3d634aa251189889f10b2242a481d413ca  https://github
 8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6  https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-x64.tar.xz
 3cdb295c8aa0565ff782e8e3e482a83caba67110857ac3b74aad4312407898a6  https://registry.npmjs.org/shell-quote/-/shell-quote-1.12.0.tgz
 c6720e7bb10839d1bc01261741b12ec0e5f46d16f15f5e5691ce6bae561d85f6  https://registry.npmjs.org/tar/-/tar-7.5.24.tgz
-d6fe4df96294b0de190eb5361708a8fa55ad3a7e301dc9e7f91414d33fbcdc7a  https://registry.npmjs.org/tar/-/tar-8.1.7.tgz
+555084fc18930439b3b2f880e52bffbcc4d3c2ad864c7181db551f2d9949e7ec  https://registry.npmjs.org/tar/-/tar-8.1.8.tgz
 9819815615cee4bb63cdab40ae6cc46b5956970c001ba6b27670338de42c1979  https://registry.npmjs.org/undici/-/undici-8.14.1.tgz
 7140edf243cddb2cfa0a7754277d01cf9420c86530a5ecf427a76ef3fb50ab88  https://registry.npmjs.org/ws/-/ws-8.23.2.tgz
 9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282  https://static.rust-lang.org/rustup/archive/1.29.3/aarch64-unknown-linux-gnu/rustup-init
