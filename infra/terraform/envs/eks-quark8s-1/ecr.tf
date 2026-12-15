@@ -15,6 +15,8 @@ locals {
 
 # All IMMUTABLE, including substrate/*: the mirror is a one-shot `crane copy` per tag and ate-setup pins by digest,
 # so immutability protects the pin. The mirror script must skip tags that already exist (compare digests) instead of re-pushing.
+# `just` adopts a repository that already exists (`_ecr-adopt`) instead of creating it again. This resource never
+# deletes one: prevent_destroy blocks that, and a mutable repository is left for the operator to delete after a prompt.
 resource "aws_ecr_repository" "this" {
   for_each             = local.ecr_repos
   name                 = each.key

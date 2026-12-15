@@ -51,6 +51,7 @@ gateway-deploy: gateway-test gateway-push _aws-login
         -e "s|GATEWAY_LEDGER_TABLE|$(terraform -chdir={{tf_dir}} output -json finops_tables | jq -r .ledger)|" \
         -e "s|GATEWAY_REALTIME_TABLE|$(terraform -chdir={{tf_dir}} output -json finops_tables | jq -r .realtime)|" \
         -e "s|GATEWAY_GITHUB_TOKEN_KMS_KEY|$(terraform -chdir={{tf_dir}} output -raw github_token_kms_key_arn)|" \
+        | scripts/render_platform_config.py gateway --tf-dir {{tf_dir}} \
         | kubectl --context {{cluster}} apply -f -
     kubectl --context {{cluster}} -n agent-system rollout status deployment/workspace-gateway --timeout 5m
 

@@ -19,6 +19,7 @@ import base64
 import fcntl
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -29,11 +30,18 @@ import tempfile
 import time
 from pathlib import Path
 
-# Fixed, so that both clusters' tunnels can be open at once.
+# Fixed defaults for the standard clusters so both tunnels can be open at once; custom cluster_name overrides default to 16443.
 PORTS = {"eks-quark8s-1": 16443, "eks-quark8s-min-1": 16444}
+CLUSTER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$")
 STATE = Path.home() / ".cache/quark8s"
 ONLINE_TIMEOUT = 180  # a new bastion takes about a minute to register with SSM
 OPEN_TIMEOUT = 30
+
+
+def cluster_port(cluster: str) -> int:
+    if not CLUSTER_NAME.fullmatch(cluster):
+        raise SystemExit(f"invalid cluster name: {cluster!r}")
+    return PORTS.get(cluster, 16443)
 
 
 def log(message: str) -> None:
@@ -105,7 +113,7 @@ def online_bastion(a: argparse.Namespace) -> str:
 
 
 def ensure_tunnel(a: argparse.Namespace) -> None:
-    port = PORTS[a.cluster]
+    port = cluster_port(a.cluster)
     STATE.mkdir(parents=True, exist_ok=True)
     pid_file, log_file = STATE / f"tunnel-{a.cluster}.pid", STATE / f"tunnel-{a.cluster}.log"
     with (STATE / f"tunnel-{a.cluster}.lock").open("w") as lock:
@@ -166,7 +174,7 @@ def write_kubeconfig(a: argparse.Namespace, host: str, ca_data: str) -> None:
         ca.write(base64.b64decode(ca_data))
         ca.flush()
         config(
-            "set-cluster", a.cluster, f"--server=https://127.0.0.1:{PORTS[a.cluster]}", f"--tls-server-name={host}",
+            "set-cluster", a.cluster, f"--server=https://127.0.0.1:{cluster_port(a.cluster)}", f"--tls-server-name={host}",
             f"--certificate-authority={ca.name}", "--embed-certs=true",
         )  # fmt: skip
     plugin_args = (
@@ -186,7 +194,7 @@ def main() -> None:
     for run in (kubeconfig, token):
         command = commands.add_parser(run.__name__)
         command.set_defaults(run=run)
-        command.add_argument("--cluster", required=True, choices=PORTS)
+        command.add_argument("--cluster", required=True)
         command.add_argument("--profile", required=True)
         command.add_argument("--region", required=True)
         if run is token:

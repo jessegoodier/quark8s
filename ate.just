@@ -2,8 +2,8 @@
 # justfile, which pins AWS_PROFILE/AWS_REGION. Every input comes from `terraform output`; see k8s/substrate/README.md.
 
 # One-off: create the Substrate DB roles/schema on RDS from inside the cluster (idempotent).
-substrate-db:
-    scripts/bootstrap_substrate_db.py --context {{cluster}}
+substrate-db: _aws-login
+    scripts/bootstrap_substrate_db.py --context {{cluster}} --profile {{AWS_PROFILE}} --region {{AWS_REGION}} --tf-dir {{tf_dir}}
 
 # Copy the pinned release's images (ghcr -> ECR) and gVisor tarballs (-> S3), each only if it matches release.json.
 substrate-mirror: _aws-login
@@ -15,16 +15,16 @@ substrate-mirror: _aws-login
 # The egress MITM CA is restored from Secrets Manager first (ate-setup keeps an existing one) and backed up after, so a
 # wake keeps the CA that resumed workspaces already trust (scripts/egress_ca.py says why).
 substrate-install: _aws-login
-    scripts/egress_ca.py restore --context {{cluster}}
-    scripts/install_substrate.py --context {{cluster}}
-    scripts/egress_ca.py backup --context {{cluster}}
+    scripts/egress_ca.py restore --context {{cluster}} --profile {{AWS_PROFILE}} --region {{AWS_REGION}}
+    scripts/install_substrate.py --context {{cluster}} --profile {{AWS_PROFILE}} --region {{AWS_REGION}} --tf-dir {{tf_dir}}
+    scripts/egress_ca.py backup --context {{cluster}} --profile {{AWS_PROFILE}} --region {{AWS_REGION}}
 
 # Full reproduction from a Terraform-built cluster with mirrored images/assets.
 substrate: substrate-db substrate-install
 
 # Counter demo: create actor, hit it, sync suspend, check S3, resume, check state.
 substrate-demo:
-    scripts/substrate_counter_demo.py --context {{cluster}}
+    scripts/substrate_counter_demo.py --context {{cluster}} --profile {{AWS_PROFILE}} --region {{AWS_REGION}}
 
 # ---- Workspace actor lifecycle and fleet operations (k8s/workspaces/) ----
 

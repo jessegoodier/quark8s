@@ -40,7 +40,7 @@ variable "bedrock_budget_cost_tag" {
 }
 
 locals {
-  bedrock_budget_enabled = var.bedrock_monthly_budget_usd != null
+  bedrock_budget_enabled = var.enable_bedrock && var.bedrock_monthly_budget_usd != null
   bedrock_budget_name    = "${var.cluster_name}-bedrock"
   bedrock_stop_name      = "${var.cluster_name}-bedrock-stop"
   bedrock_action_name    = "${var.cluster_name}-bedrock-budget-action"

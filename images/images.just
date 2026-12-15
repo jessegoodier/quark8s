@@ -42,5 +42,5 @@ images-base-test *args:
 images-update: images-bump images-base-test
 
 # Push the tested tags to ECR (skipped if present) and pin their digests + new template names in the persona templates.
-images-base-push:
-    scripts/image-push.py
+images-base-push: _aws-login
+    scripts/image-push.py --profile {{AWS_PROFILE}} --region {{AWS_REGION}}

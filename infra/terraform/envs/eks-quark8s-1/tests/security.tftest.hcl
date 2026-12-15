@@ -106,7 +106,25 @@ run "default_security_invariants" {
   }
 
   assert {
-    condition     = aws_iam_role.bedrock_invoker.max_session_duration == 3600 && aws_iam_role.bedrock_invoker.force_detach_policies == true
+    condition     = length(aws_iam_role.bedrock_invoker) == 0 && length(aws_iam_role.finops_proxy) == 0 && length(aws_s3_bucket.prompt_logs) == 0 && length(output.bedrock_model_profiles) == 0
+    error_message = "Bedrock IAM, prompt-log bucket, and inference profile lookups must stay disabled when enable_bedrock is false."
+  }
+
+  assert {
+    condition     = length(aws_budgets_budget.bedrock) == 0 && length(aws_budgets_budget_action.bedrock_stop) == 0 && length(aws_iam_policy.bedrock_stop) == 0
+    error_message = "Bedrock budget hard-stop resources must stay disabled when enable_bedrock is false."
+  }
+}
+
+run "bedrock_enabled_security_invariants" {
+  command = plan
+
+  variables {
+    enable_bedrock = true
+  }
+
+  assert {
+    condition     = aws_iam_role.bedrock_invoker[0].max_session_duration == 3600 && aws_iam_role.bedrock_invoker[0].force_detach_policies == true
     error_message = "bedrock_invoker must cap session duration at 1h and allow detaching emergency stop policies on destroy."
   }
 
@@ -116,7 +134,7 @@ run "default_security_invariants" {
   }
 
   assert {
-    condition     = aws_s3_bucket_public_access_block.prompt_logs.block_public_acls && aws_s3_bucket_public_access_block.prompt_logs.block_public_policy && aws_s3_bucket_public_access_block.prompt_logs.ignore_public_acls && aws_s3_bucket_public_access_block.prompt_logs.restrict_public_buckets
+    condition     = aws_s3_bucket_public_access_block.prompt_logs[0].block_public_acls && aws_s3_bucket_public_access_block.prompt_logs[0].block_public_policy && aws_s3_bucket_public_access_block.prompt_logs[0].ignore_public_acls && aws_s3_bucket_public_access_block.prompt_logs[0].restrict_public_buckets
     error_message = "Prompt log bucket must block all public access."
   }
 
@@ -130,6 +148,7 @@ run "bedrock_budget_hard_stop_is_least_privilege" {
   command = plan
 
   variables {
+    enable_bedrock             = true
     bedrock_monthly_budget_usd = 500
     bedrock_budget_alert_email = "finops@example.com"
   }
@@ -181,10 +200,27 @@ run "bedrock_budget_hard_stop_is_least_privilege" {
   }
 }
 
+run "no_github_push_role_without_a_repo" {
+  command = plan
+
+  variables {
+    github_owner     = ""
+    github_owner_id  = ""
+    github_repo_name = ""
+    github_repo_id   = ""
+  }
+
+  assert {
+    condition     = length(aws_iam_role.github_images) == 0 && length(data.aws_iam_openid_connect_provider.github) == 0
+    error_message = "The ECR push role must not exist unless all four github_* variables name a repository."
+  }
+}
+
 run "bedrock_budget_requires_email" {
   command = plan
 
   variables {
+    enable_bedrock             = true
     bedrock_monthly_budget_usd = 500
     bedrock_budget_alert_email = ""
   }

@@ -138,6 +138,10 @@ output "aws_lb_controller_role_arn" {
   value = module.aws_lb_controller_pod_identity.iam_role_arn
 }
 
+output "platform_domain" {
+  value = var.platform_domain
+}
+
 output "platform_hostname" {
   value = var.platform_hostname
 }

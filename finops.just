@@ -32,6 +32,10 @@ finops-push: _aws-login
 finops-deploy: finops-test finops-push
     #!/usr/bin/env bash
     set -euo pipefail
+    if [ "$(terraform -chdir={{tf_dir}} output -raw enable_bedrock)" != "true" ]; then
+        echo "enable_bedrock is false; skipping bedrock-finops-proxy deploy" >&2
+        exit 0
+    fi
     tf() { terraform -chdir={{tf_dir}} output -json "$1"; }
     image="$(terraform -chdir={{tf_dir}} output -raw ecr_registry)/{{finops_repo}}:{{finops_tag}}"
     kubectl kustomize k8s/platform/bedrock-finops-proxy | sed \

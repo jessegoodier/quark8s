@@ -82,6 +82,7 @@ _oauth2-proxy-secret-put:
 oauth2-proxy: oauth2-proxy-secret-sync
     helm repo add oauth2-proxy https://oauth2-proxy.github.io/manifests >/dev/null 2>&1 || true
     helm repo update oauth2-proxy >/dev/null
-    helm --kube-context {{cluster}} upgrade --install oauth2-proxy oauth2-proxy/oauth2-proxy \
-        --version {{oauth2_proxy_chart_version}} -n oauth2-proxy --create-namespace \
-        -f k8s/platform/oauth2-proxy/values.yaml --wait
+    scripts/render_platform_config.py oauth2-proxy --tf-dir {{tf_dir}} \
+        | helm --kube-context {{cluster}} upgrade --install oauth2-proxy oauth2-proxy/oauth2-proxy \
+            --version {{oauth2_proxy_chart_version}} -n oauth2-proxy --create-namespace \
+            -f - --wait

@@ -5,34 +5,52 @@
 
 variable "github_owner" {
   type        = string
-  description = "GitHub user or organization login embedded in the image-build OIDC subject. Set in eks-quark8s-1.local.auto.tfvars."
+  default     = ""
+  description = "GitHub user or organization login embedded in the image-build OIDC subject. Leave empty, with the other three github_* variables, to skip the ECR push role."
 }
 
 variable "github_owner_id" {
   type        = string
-  description = "That owner's numeric ID (repository_owner_id). Set in eks-quark8s-1.local.auto.tfvars."
+  default     = ""
+  description = "That owner's numeric ID (repository_owner_id). Leave empty, with the other three github_* variables, to skip the ECR push role."
 }
 
 variable "github_repo_name" {
   type        = string
-  description = "Name of the repo trusted to push workspace images. Set in eks-quark8s-1.local.auto.tfvars."
+  default     = ""
+  description = "Name of the repo trusted to push workspace images. Leave empty, with the other three github_* variables, to skip the ECR push role."
 }
 
 variable "github_repo_id" {
   type        = string
-  description = "That repo's numeric ID (repository_id). Set in eks-quark8s-1.local.auto.tfvars."
+  default     = ""
+  description = "That repo's numeric ID (repository_id). Leave empty, with the other three github_* variables, to skip the ECR push role."
+}
+
+locals {
+  # All four identify one repo. A partial set would trust a subject that does not name a real repository.
+  github_image_push = var.github_owner != "" && var.github_owner_id != "" && var.github_repo_name != "" && var.github_repo_id != ""
+}
+
+check "github_image_push_complete" {
+  assert {
+    condition     = local.github_image_push || (var.github_owner == "" && var.github_owner_id == "" && var.github_repo_name == "" && var.github_repo_id == "")
+    error_message = "Set github_owner, github_owner_id, github_repo_name, and github_repo_id together, or leave all four empty to skip the ECR push role."
+  }
 }
 
 data "aws_iam_openid_connect_provider" "github" {
-  url = "https://token.actions.githubusercontent.com"
+  count = local.github_image_push ? 1 : 0
+  url   = "https://token.actions.githubusercontent.com"
 }
 
 data "aws_iam_policy_document" "github_images_trust" {
+  count = local.github_image_push ? 1 : 0
   statement {
     actions = ["sts:AssumeRoleWithWebIdentity"]
     principals {
       type        = "Federated"
-      identifiers = [data.aws_iam_openid_connect_provider.github.arn]
+      identifiers = [data.aws_iam_openid_connect_provider.github[0].arn]
     }
     condition {
       test     = "StringEquals"
@@ -50,13 +68,20 @@ data "aws_iam_policy_document" "github_images_trust" {
   }
 }
 
+moved {
+  from = aws_iam_role.github_images
+  to   = aws_iam_role.github_images[0]
+}
+
 resource "aws_iam_role" "github_images" {
+  count                = local.github_image_push ? 1 : 0
   name                 = "${var.cluster_name}-github-images"
-  assume_role_policy   = data.aws_iam_policy_document.github_images_trust.json
+  assume_role_policy   = data.aws_iam_policy_document.github_images_trust[0].json
   max_session_duration = 7200 # base build + smoke test + push
 }
 
 data "aws_iam_policy_document" "github_images" {
+  count = local.github_image_push ? 1 : 0
   statement {
     sid       = "EcrLogin"
     actions   = ["ecr:GetAuthorizationToken"]
@@ -72,11 +97,17 @@ data "aws_iam_policy_document" "github_images" {
   }
 }
 
+moved {
+  from = aws_iam_role_policy.github_images
+  to   = aws_iam_role_policy.github_images[0]
+}
+
 resource "aws_iam_role_policy" "github_images" {
-  role   = aws_iam_role.github_images.id
-  policy = data.aws_iam_policy_document.github_images.json
+  count  = local.github_image_push ? 1 : 0
+  role   = aws_iam_role.github_images[0].id
+  policy = data.aws_iam_policy_document.github_images[0].json
 }
 
 output "github_images_role_arn" {
-  value = aws_iam_role.github_images.arn
+  value = one(aws_iam_role.github_images[*].arn)
 }
