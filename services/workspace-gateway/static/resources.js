@@ -202,6 +202,21 @@
         now == null ? 'Nothing running now' : fmt(now) + unit + ' now', peak != null && limit ? peak / limit : null);
       tiles.push(use('Workspace memory, peak', T.MemNow, T.MemPeak, T.MemLimit, bytes, ''));
       tiles.push(use('Workspace CPU, peak', T.CPUNow, T.CPUPeak, T.CPULimit, cores, ' cores'));
+      const nodeHours = Object.values(T.NodeHours ?? {}).reduce((a, h) => a + h, 0);
+      if (nodeHours > 0) {
+        const hrs = h => num(h, h < 10 ? 1 : 0);
+        const types = Object.entries(T.NodeHours).sort((a, b) => b[1] - a[1]).map(([t, h]) => `${hrs(h)} h ${t || 'unknown type'}`).join(', ');
+        const priced = nodeHours - (T.NodeUnpricedHours ?? 0) > 1e-6;
+        const days = ((wsData.N - 1) * wsData.Step) / 86400;
+        if (priced) {
+          tiles.push(tile('Node cost, est.', '$' + T.NodeUSD.toFixed(2), days >= 1 ? `$${(T.NodeUSD / days).toFixed(2)}/day` : 'on-demand',
+            types + (T.NodeUnpricedHours > 0 ? ` · ${hrs(T.NodeUnpricedHours)} h not priced` : '') + ' · on-demand list price'));
+        } else {
+          tiles.push(tile('Node cost, est.', '–', 'not priced', types));
+        }
+      }
+      if (T.NodeCPUBusy != null) tiles.push(tile('Node CPU busy', pct(T.NodeCPUBusy * 100), 'average',
+        T.NodeCPURequested == null ? 'of all node cores' : pct(T.NodeCPURequested * 100) + ' of allocatable requested by pods now', T.NodeCPUBusy));
       const tight = registered.filter(r => fitOf(r) === 'near limit');
       tiles.push(tile('Near their memory limit', String(tight.length), tight.length === 1 ? 'workspace' : 'workspaces',
         tight.length ? tight.slice(0, 3).map(r => r.User).join(', ') : 'Nobody peaked above 90%'));

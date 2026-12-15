@@ -154,7 +154,7 @@ browser ─▶ Envoy Gateway `edge` ─▶ oauth2-proxy (SSO) ─▶ workspace-g
 * **quark8s pages live under `/quark8s/`** and share the theme in `ui.go`. Old `/quark8s/` links redirect to their
   new paths with their query strings. Forms preserve their method and body through a 308 redirect.
   `/github/callback` stays at the URL registered on the GitHub App.
-* **Admin** (`admin.go`, on when `LEDGER_TABLE` and `REALTIME_TABLE` are set). `GET /quark8s/admin` is a dashboard and
+* **Admin** (`admin.go`, always on; Bedrock spend sections appear when `LEDGER_TABLE` and `REALTIME_TABLE` are set). `GET /quark8s/admin` is a dashboard and
   `GET /quark8s/admin/stats.json` the same data: workspaces used against `WORKSPACE_CAP` and their status, GitHub links,
   Bedrock spend today and per day for 7 days (UTC), per model and per user against each daily limit, requests in
   flight, the newest 50 request-log rows, and this replica's settings. It reads the tables directly (Scan on users
@@ -165,11 +165,15 @@ browser ─▶ Envoy Gateway `edge` ─▶ oauth2-proxy (SSO) ─▶ workspace-g
   most hourly per replica on a settings visit) with their groups, persona, workspace status, last login and last
   activity. Only `quark8s_*` groups are recorded (`storedGroups`). Read only; a search box and a column picker (kept in localStorage) run in `groups.js` (CSP `script-src 'self'`).
 * **Resources** (`resources.go`, `prometheus.go`, `static/resources.js`; data when `PROMETHEUS_URL` is set, by `just monitoring`, `just monitoring-minimal`, or `just kind-monitoring`). Admins only.
-  `/quark8s/admin/resources` shows CPU, memory and storage over 24h/7d/30d/90d: usage by workspace (or persona, user,
+  `/quark8s/admin/resources` shows CPU, memory, estimated on-demand node cost, node CPU utilization/requests, and storage over 24h/7d/30d/90d: usage by workspace (or persona, user,
   node), pod or node; a table of every workspace's peaks against its limits; node disks and volumes, with when they fill
   up. The gateway queries Prometheus with fixed PromQL and the page draws it with uPlot (vendored, `static/vendor`).
   Workspace usage is atelet's (`k8s/platform/monitoring/podmonitors.yaml`), which is per user and persona: a user's two
   workspaces of one persona share a row.
+* **Dashboard usage** (`usage.go`, `dashboard.go`). `/quark8s/dashboard` shows the signed-in user's own "Your usage today"
+  card since 00:00 UTC across all their workspaces: awake hours and CPU core-hours from Prometheus (when `PROMETHEUS_URL` is
+  set), plus Bedrock spend against their daily limit from `REALTIME_TABLE` (when Bedrock is enabled for the cluster and at
+  least one of their workspaces). Any unavailable or failing source is omitted without failing the page.
 * **Quark desktop/phone apps** (`onboard.go`, on when `APP_WORKSPACE_HOST` is set; unset until the VPC-level VPN gives the
   apps a private path to workspaces). `POST /quark8s/pair-desktop` (admins) currently only
   says app pairing is not available with Quark yet: Quark has no pairing tokens (quark-repo-todo.md Q12-Q14). All

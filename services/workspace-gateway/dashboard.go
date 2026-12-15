@@ -50,8 +50,9 @@ type dashboardView struct {
 	Cards                         []dashboardCard
 	Persona                       string // the main workspace's, for the changelog
 	Changes                       []changeView
-	Refresh                       bool // a workspace is being created or updated
-	Updates                       bool // this gateway updates workspaces (upgrader is set)
+	Refresh                       bool       // a workspace is being created or updated
+	Updates                       bool       // this gateway updates workspaces (upgrader is set)
+	Usage                         *userUsage // usage.go; nil: nothing to show
 }
 
 // updateView is the review-and-confirm page.
@@ -102,6 +103,7 @@ details.drawer.new{border-color:rgba(187,128,9,.5)}
 .tip-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .tip{position:absolute;left:50%;bottom:calc(100% + 8px);transform:translateX(-50%);width:max-content;max-width:280px;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg-inset);color:var(--fg);font:400 12px/1.45 var(--font);white-space:normal;text-align:left;box-shadow:0 4px 12px rgba(0,0,0,.45);opacity:0;visibility:hidden;pointer-events:none;transition:opacity .12s;z-index:20}
 .tip-wrap:hover .tip,.tip-wrap:focus-within .tip{opacity:1;visibility:visible}
+.usage .facts{border-top:0}.usage .meter{height:6px;background:var(--border-muted);border-radius:3px;margin-top:6px;overflow:hidden}.usage .meter>span{display:block;height:100%;background:var(--accent)}
 h2.sub{font-size:20px;font-weight:400;margin:24px 0 8px;padding-bottom:8px;border-bottom:1px solid var(--border-muted)}
 @media (max-width:760px){.facts div{border-right:0;border-bottom:1px solid var(--border-muted)}.facts div:last-child{border-bottom:0}.tip{left:auto;right:-8px;transform:none;max-width:min(260px,calc(100vw - 48px))}}
 `
@@ -119,7 +121,7 @@ const changeDrawers = `{{define "drawers"}}{{range .}}
 // versionTip explains the backend settings version (vNUMBER) next to the target version.
 const versionTip = `{{define "versionTip"}}<span class="tip-wrap"><button type="button" class="tip-btn" aria-label="About this version"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path d="M8 7v4" stroke-linecap="round"/><circle cx="8" cy="4.75" r=".75" fill="currentColor" stroke="none"/></svg></button><span class="tip" role="tooltip">This is the backend settings version. If the image is current, you can generally ignore backend settings changes unless your workspace is experiencing a problem.</span></span>{{end}}`
 
-var dashboardPage = template.Must(template.New("d").Parse(changeDrawers + versionTip + pageHead + `<title>Dashboard · quark8s</title>
+var dashboardPage = template.Must(template.New("d").Funcs(adminFuncs).Parse(changeDrawers + versionTip + pageHead + `<title>Dashboard · quark8s</title>
 {{if .Refresh}}<meta http-equiv="refresh" content="5">{{end}}
 <style>` + dashboardCSS + choiceCSS + `</style>{{.Nav}}
 <div class="user"><div class="avatar" aria-hidden="true">{{.Initial}}</div><div><b>{{.Email}}</b><span>Your workspaces</span></div></div>
@@ -158,6 +160,18 @@ var dashboardPage = template.Must(template.New("d").Parse(changeDrawers + versio
 </article>
 {{end}}
 </div>
+{{with .Usage}}
+<section id="usage" class="usage">
+<h2>Your usage today</h2>
+<p class="desc">Since 00:00 UTC, all your workspaces together.</p>
+<div class="box ws-card"><dl class="facts">
+{{if .Prometheus}}<div><dt>Awake</dt><dd>{{printf "%.1f" .AwakeHours}} h <span class="muted">running, not suspended</span></dd></div>
+<div><dt>CPU</dt><dd>{{printf "%.2f" .CPUHours}} core-hours</dd></div>{{end}}
+{{if .Bedrock}}<div><dt>Bedrock spend</dt><dd>{{usd .SpendUSD}} <span class="muted">of {{usd .LimitUSD}} daily limit</span>
+<div class="meter" role="meter" aria-label="Share of today's Bedrock limit" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{pct .SpendUSD .LimitUSD}}"><span style="width:{{pct .SpendUSD .LimitUSD}}%"></span></div></dd></div>{{end}}
+</dl></div>
+</section>
+{{end}}
 {{if .Changes}}
 <section id="whats-new">
 <h2>What's new</h2>
@@ -261,6 +275,7 @@ func (g *gateway) renderDashboard(w http.ResponseWriter, r *http.Request, email 
 			v.Changes = append(v.Changes, changeView{changeEntry: e, New: pending[e.Version],
 				Running: e.Version == primary.Image, Open: i == 0})
 		}
+		v.Usage = g.usageToday(r.Context(), ws, extras...)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")

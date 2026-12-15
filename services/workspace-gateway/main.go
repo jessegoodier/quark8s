@@ -237,16 +237,18 @@ func main() {
 	g.sshHost, g.sshPort, g.sshPolicy = os.Getenv("SSH_HOST"), env("SSH_PORT", "22"), reg
 	// Unset until the VPC-level VPN gives the apps a private path to workspaces.
 	g.appHost = os.Getenv("APP_WORKSPACE_HOST")
-	// /quark8s/admin (admin.go) reads bedrock-finops-proxy's tables too; off unless both are set.
-	if ledger, rt := os.Getenv("LEDGER_TABLE"), os.Getenv("REALTIME_TABLE"); ledger != "" && rt != "" {
-		dl, err := strconv.ParseFloat(env("DEFAULT_DAILY_LIMIT_USD", "10"), 64)
-		if err != nil {
-			slog.Error("bad DEFAULT_DAILY_LIMIT_USD")
-			os.Exit(2)
-		}
-		g.admin = &adminSource{ddb: dynamodb.NewFromConfig(cfg), users: users, reqs: reqs, ledger: ledger, realtime: rt,
-			cap: limit, defaultLimit: dl, now: time.Now, templateDir: prov.templateDir, actor: prov.Actor}
+	// /quark8s/admin (admin.go) always runs; it reads bedrock-finops-proxy's tables too when both are set.
+	ledgerTable, spendTable := os.Getenv("LEDGER_TABLE"), os.Getenv("REALTIME_TABLE")
+	if ledgerTable == "" || spendTable == "" {
+		ledgerTable, spendTable = "", ""
 	}
+	dl, err := strconv.ParseFloat(env("DEFAULT_DAILY_LIMIT_USD", "10"), 64)
+	if err != nil {
+		slog.Error("bad DEFAULT_DAILY_LIMIT_USD")
+		os.Exit(2)
+	}
+	g.admin = &adminSource{ddb: dynamodb.NewFromConfig(cfg), users: users, reqs: reqs, ledger: ledgerTable, realtime: spendTable,
+		cap: limit, defaultLimit: dl, now: time.Now, templateDir: prov.templateDir, actor: prov.Actor}
 
 	idle, err := idleFromEnv()
 	if err != nil {

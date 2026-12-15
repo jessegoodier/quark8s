@@ -1,7 +1,7 @@
 package main
 
 // Admin dashboard under /quark8s/admin: workspaces, GitHub links, Bedrock spend and the request log, read straight
-// from the finops tables (finops.tf). GET /quark8s/admin is the page, GET /quark8s/admin/stats.json the same data as
+// from the finops tables (finops.tf). Without Bedrock (no LEDGER_TABLE/REALTIME_TABLE) it shows everything but spend. GET /quark8s/admin is the page, GET /quark8s/admin/stats.json the same data as
 // JSON. The old /admin paths redirect here (gateway.go).
 // Only admins (ADMIN_GROUPS, persona.go) may open it.
 // The users-table projection never includes github_ct, bob_ct, kiro_ct, openrouter_ct, anthropic_ct or openai_ct (the encrypted tokens and API keys).
@@ -61,6 +61,7 @@ type adminStats struct {
 	Started       time.Time
 	Cap, Claimed  int
 	GitHubEnabled bool
+	Bedrock       bool           // bedrock-finops-proxy's tables are set (LEDGER_TABLE, REALTIME_TABLE); false: no spend
 	Status        map[string]int // ws_status -> count
 	GitHubLinked  int
 	ActiveNow     int // workspaces with a Bedrock request in flight
@@ -189,7 +190,7 @@ func (a *adminSource) forget() {
 
 func (a *adminSource) collect(ctx context.Context) *adminStats {
 	now := a.now().UTC()
-	st := &adminStats{Generated: a.now(), Cap: a.cap, Status: map[string]int{}}
+	st := &adminStats{Generated: a.now(), Cap: a.cap, Status: map[string]int{}, Bedrock: a.ledger != "" && a.realtime != ""}
 	problem := func(src string, err error) {
 		slog.Error("admin", "source", src, "err", err)
 		st.Problems = append(st.Problems, src+": "+err.Error())
@@ -219,9 +220,11 @@ func (a *adminSource) collect(ctx context.Context) *adminStats {
 		}()
 	}
 	// The readers share st.Users: each writes only its own fields and reads only User/atespace/actor, set above.
-	run("realtime", func() error { return a.readRealtime(ctx, st.Users, today) })
 	var led ledgerAgg
-	run("ledger", func() error { return a.readLedger(ctx, st.Users, from, &led) })
+	if st.Bedrock {
+		run("realtime", func() error { return a.readRealtime(ctx, st.Users, today) })
+		run("ledger", func() error { return a.readLedger(ctx, st.Users, from, &led) })
+	}
 	var events []adminEvent
 	run("requests", func() (err error) { events, err = a.readEvents(ctx, st.Users); return })
 	if a.actor != nil {
@@ -670,19 +673,19 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;margin:0}dt{color:va
 <div class="card kpi"><div class="label">Workspaces</div><div class="value">{{.Claimed}} / {{.Cap}}</div>
 <div class="sub">{{index .Status "ready"}} ready · {{index .Status "creating"}} creating · {{index .Status "failed"}} failed</div>
 <div class="meter"><span style="width:{{ipct .Claimed .Cap}}%"></span></div></div>
-<div class="card kpi"><div class="label">Active now</div><div class="value">{{.ActiveNow}}</div>
+{{if .Bedrock}}<div class="card kpi"><div class="label">Active now</div><div class="value">{{.ActiveNow}}</div>
 <div class="sub">Bedrock request in flight</div></div>
-<div class="card kpi"><div class="label">GitHub linked</div><div class="value">{{.GitHubLinked}} / {{len .Users}}</div>
+{{end}}<div class="card kpi"><div class="label">GitHub linked</div><div class="value">{{.GitHubLinked}} / {{len .Users}}</div>
 <div class="sub">{{if .GitHubEnabled}}app connected{{else}}GitHub onboarding off{{end}}</div></div>
-<div class="card kpi"><div class="label">Spend today (UTC)</div><div class="value">{{usd .SpendToday}}</div>
+{{if .Bedrock}}<div class="card kpi"><div class="label">Spend today (UTC)</div><div class="value">{{usd .SpendToday}}</div>
 <div class="sub">{{usd .Spend7d}} over {{len .Days}} days</div></div>
 <div class="card kpi"><div class="label">Bedrock calls, {{len .Days}}d</div><div class="value">{{count .Requests7d}}</div>
 <div class="sub">{{.Errors7d}} errors · {{count .Tokens7d.Output}} output tokens</div></div>
 <div class="card kpi"><div class="label">Cache read share</div><div class="value">{{pct (float .Tokens7d.CacheRead) (float (inputs .Tokens7d))}}%</div>
-<div class="sub">of {{count (inputs .Tokens7d)}} input tokens</div></div>
+<div class="sub">of {{count (inputs .Tokens7d)}} input tokens</div></div>{{end}}
 </section>
 
-<section class="cols">
+{{if .Bedrock}}<section class="cols">
 <div class="card"><h2>Daily spend (UTC)</h2>
 <div class="chart">{{range .Days}}<div class="bar" title="{{.Day}}: {{usd .USD}}, {{.Requests}} calls"><small>{{usd .USD}}</small><span style="height:{{.Pct}}%"></span></div>{{end}}</div>
 <div class="days">{{range .Days}}<div>{{short .Day}}</div>{{end}}</div></div>
@@ -690,11 +693,12 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;margin:0}dt{color:va
 {{if .Models}}<table><tr><th>Model</th><th class="n">Calls</th><th class="n">Spend</th></tr>
 {{range .Models}}<tr><td>{{.Model}}</td><td class="n">{{count .Requests}}</td><td class="n">{{usd .USD}}</td></tr>{{end}}</table>
 {{else}}<p class="muted">No Bedrock calls yet.</p>{{end}}</div>
-</section>
+</section>{{else}}<div class="card"><h2>Bedrock</h2><p class="muted">Bedrock is off on this cluster (no LEDGER_TABLE and
+REALTIME_TABLE), so there is no spend to show. CPU and memory are on <a href="` + resourcesPath + `">Resources</a>.</p></div>{{end}}
 
 <section class="card"><h2>Workspaces</h2><div class="scroll">
-<table><tr><th>User</th><th>Groups → persona</th><th>Workstation</th><th>Status</th><th>GitHub</th><th class="n">Today / limit</th><th class="n">{{len .Days}}d spend</th>
-<th class="n">Calls</th><th>Last Bedrock call</th><th>Updated</th></tr>
+<table><tr><th>User</th><th>Groups → persona</th><th>Workstation</th><th>Status</th><th>GitHub</th>{{if .Bedrock}}<th class="n">Today / limit</th><th class="n">{{len .Days}}d spend</th>
+<th class="n">Calls</th><th>Last Bedrock call</th>{{end}}<th>Updated</th></tr>
 {{range .Users}}<tr class="main">
 <td><b>{{.User}}</b><div class="muted">{{.Email}}</div></td>
 <td>{{if not .Groups}}<span class="muted">groups not seen yet</span>{{else if .TeamGroups}}{{range $i, $g := .TeamGroups}}{{if $i}}, {{end}}{{$g}}{{end}}{{else}}<span class="muted">no persona group</span>{{end}}
@@ -704,11 +708,11 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;margin:0}dt{color:va
 <td><span class="pill {{.Status}}">{{.Status}}</span>{{if .Detail}}<div class="detail">{{.Detail}}</div>{{end}}</td>
 <td>{{if .GitHubLogin}}{{.GitHubLogin}} <span class="pill {{.GitHubStatus}}">{{.GitHubStatus}}</span>
 {{if not .GitHubRefreshExp.IsZero}}<div class="muted">refresh expires {{ago .GitHubRefreshExp}}</div>{{end}}{{else}}<span class="muted">not linked</span>{{end}}</td>
-<td class="n">{{usd .TodayUSD}} / {{usd .LimitUSD}}<div class="meter"><span style="width:{{pct .TodayUSD .LimitUSD}}%"></span></div></td>
+{{if $.Bedrock}}<td class="n">{{usd .TodayUSD}} / {{usd .LimitUSD}}<div class="meter"><span style="width:{{pct .TodayUSD .LimitUSD}}%"></span></div></td>
 <td class="n">{{usd .WeekUSD}}</td><td class="n">{{count .Requests7d}}</td>
-<td>{{if gt .InFlight 0}}<span class="live"></span>{{.InFlight}} running{{else}}{{ago .LastActive}}{{end}}</td>
+<td>{{if gt .InFlight 0}}<span class="live"></span>{{.InFlight}} running{{else}}{{ago .LastActive}}{{end}}</td>{{end}}
 <td title="{{stamp .Updated}}">{{ago .Updated}}</td></tr>
-<tr class="drawer"><td colspan="10"><details class="drawer"><summary>Details</summary><dl>
+<tr class="drawer"><td colspan="{{if $.Bedrock}}10{{else}}6{{end}}"><details class="drawer"><summary>Details</summary><dl>
 <dt>Email</dt><dd>{{.Email}}</dd><dt>User id</dt><dd>{{.User}}</dd>
 <dt>Assigned persona</dt><dd>{{.Persona}}</dd><dt>Groups give</dt><dd>{{or .GroupPersona "-"}}</dd>
 <dt>SSO groups</dt><dd class="groups">{{if .Groups}}{{range $i, $g := .Groups}}{{if $i}}, {{end}}{{$g}}{{end}}<div class="muted">seen {{ago .GroupsSeen}}</div>{{else}}not seen yet{{end}}</dd><dt>Persona groups</dt><dd>{{if .TeamGroups}}{{range $i, $g := .TeamGroups}}{{if $i}}, {{end}}{{$g}}{{end}}{{else}}-{{end}}</dd>
@@ -718,9 +722,9 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;margin:0}dt{color:va
 <dt>Image (current)</dt><dd>{{or .CurrentImage "-"}}</dd><dt>Worker</dt><dd>{{or .Pod "-"}}{{if .Node}} on {{.Node}}{{end}}</dd>
 <dt>Status</dt><dd>{{.Status}}{{if .Detail}}: {{.Detail}}{{end}}</dd><dt>Updated</dt><dd>{{stamp .Updated}}</dd>
 <dt>Git name</dt><dd>{{or .GitName "-"}}</dd><dt>GitHub</dt><dd>{{or .GitHubLogin "not linked"}}{{if .GitHubStatus}} ({{.GitHubStatus}}){{end}}{{if not .GitHubRefreshExp.IsZero}}, refresh expires {{stamp .GitHubRefreshExp}}{{end}}</dd>
-<dt>Spend</dt><dd>{{usd .TodayUSD}} today of {{usd .LimitUSD}} · {{usd .WeekUSD}} over {{len $.Days}} days</dd><dt>Bedrock</dt><dd>{{count .Requests7d}} calls · last {{stamp .LastActive}}{{if gt .InFlight 0}} · {{.InFlight}} running{{end}}</dd>
+{{if $.Bedrock}}<dt>Spend</dt><dd>{{usd .TodayUSD}} today of {{usd .LimitUSD}} · {{usd .WeekUSD}} over {{len $.Days}} days</dd><dt>Bedrock</dt><dd>{{count .Requests7d}} calls · last {{stamp .LastActive}}{{if gt .InFlight 0}} · {{.InFlight}} running{{end}}</dd>{{end}}
 </dl></details></td></tr>
-{{else}}<tr><td colspan="10" class="muted">No workspaces yet.</td></tr>{{end}}
+{{else}}<tr><td colspan="{{if $.Bedrock}}10{{else}}6{{end}}" class="muted">No workspaces yet.</td></tr>{{end}}
 </table></div></section>
 
 {{if .Extras}}<section class="card"><h2>Extra workspaces</h2><div class="scroll">
@@ -743,8 +747,8 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;margin:0}dt{color:va
 <dt>Up since</dt><dd>{{stamp .Started}} ({{ago .Started}})</dd>
 <dt>Workspace cap</dt><dd>{{.Cap}}</dd>
 <dt>GitHub onboarding</dt><dd>{{if .GitHubEnabled}}on{{else}}off{{end}}</dd>
-<dt>Tokens, {{len .Days}}d</dt><dd>{{count .Tokens7d.Input}} in · {{count .Tokens7d.Output}} out<br>
-{{count .Tokens7d.CacheRead}} cache read · {{count .Tokens7d.CacheWrite}} cache write</dd>
+{{if .Bedrock}}<dt>Tokens, {{len .Days}}d</dt><dd>{{count .Tokens7d.Input}} in · {{count .Tokens7d.Output}} out<br>
+{{count .Tokens7d.CacheRead}} cache read · {{count .Tokens7d.CacheWrite}} cache write</dd>{{end}}
 </dl><p class="muted">Data is cached for 30 s per replica.</p></div>
 </section>
 </div>` + pageEnd))
