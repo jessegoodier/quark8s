@@ -72,6 +72,37 @@ const (
 	diskMatch = `{fstype!~"tmpfs|ramfs|vfat|efivarfs",mountpoint!~"/boot.*"}`
 )
 
+// nodeUSDPerHour is the on-demand Linux price in us-east-1 of each instance type our clusters use (variables.tf), from the
+// AWS Pricing API (effective 2026-12-01, read 2026-12-14).
+// shortcut: hardcoded on-demand prices, no Savings Plans/RIs/Spot or other regions; read the Pricing API when those matter.
+var nodeUSDPerHour = map[string]float64{
+	"m7i.xlarge":  0.2016,
+	"r7a.4xlarge": 1.2172,
+	"r7i.8xlarge": 2.1168,
+}
+
+// Node hours by instance type, from kube-state-metrics' node labels (metricLabelsAllowlist in
+// k8s/platform/monitoring/values.yaml), sampled every 5 minutes as for the hours a workspace ran.
+// max by (node, ...) deduplicates overlapping scrapes during a kube-state-metrics rollout.
+const (
+	nodeHoursBy    = `sum by (label_node_kubernetes_io_instance_type) (count_over_time((max by (node, label_node_kubernetes_io_instance_type) (kube_node_labels))[%s:5m])) / 12`
+	nodeCPUBusy    = `sum(increase(node_cpu_seconds_total{mode!~"idle|iowait|steal"}[%s])) / sum(increase(node_cpu_seconds_total[%s]))`
+	nodeCPUReqExpr = `sum(max by (namespace, pod, container) (kube_pod_container_resource_requests{resource="cpu"}) * on (namespace, pod) group_left () (max by (namespace, pod) (kube_pod_status_phase{phase="Running"}) == 1))`
+)
+
+// nodeCost prices node hours by instance type. unpriced counts the hours of types missing from nodeUSDPerHour,
+// including nodes whose type label isn't recorded.
+func nodeCost(hours map[string]float64) (usd, unpriced float64) {
+	for t, h := range hours {
+		if p, ok := nodeUSDPerHour[t]; ok {
+			usd += p * h
+		} else {
+			unpriced += h
+		}
+	}
+	return usd, unpriced
+}
+
 var (
 	wsMem = fmt.Sprintf(wsLabels, "ate_actor_stats_memory_working_set_bytes")
 	wsCPU = fmt.Sprintf(wsLabels, "rate(ate_actor_stats_cpu_time_seconds_total[%s])")
@@ -368,6 +399,11 @@ type workspacesData struct {
 	Total struct {
 		MemNow, MemPeak, MemLimit, CPUNow, CPUPeak, CPULimit *float64
 		Workers                                              map[string]float64 // worker state -> pods
+		// The nodes over the window: hours by instance type, their on-demand cost (nodeCost), and the share of their
+		// CPU that was busy on average and that pods request now.
+		NodeHours                     map[string]float64
+		NodeUSD, NodeUnpricedHours    float64
+		NodeCPUBusy, NodeCPURequested *float64
 	}
 }
 
@@ -461,6 +497,17 @@ func (s *resourceSource) workspaces(ctx context.Context, w time.Duration, g *gat
 		}
 		return err
 	})
+	ga.run("node hours", func() error {
+		rs, err := s.prom.query(ctx, fmt.Sprintf(nodeHoursBy, over))
+		t.NodeHours = map[string]float64{}
+		for _, r := range rs {
+			t.NodeHours[r.labels["label_node_kubernetes_io_instance_type"]] += *r.values[0]
+		}
+		t.NodeUSD, t.NodeUnpricedHours = nodeCost(t.NodeHours)
+		return err
+	})
+	total("node cpu busy", fmt.Sprintf(nodeCPUBusy, over, over), &t.NodeCPUBusy)
+	total("node cpu requested", nodeCPUReqExpr+" / "+allocCPU, &t.NodeCPURequested)
 	var trends []promSeries
 	tg := grid{step: max(int64(sp.window.Seconds())/sparkPoints, 60), n: sparkPoints}
 	tg.start = s.now().Unix() - tg.step*int64(tg.n-1)

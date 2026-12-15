@@ -38,6 +38,8 @@ quark8s is in early development. Local kind clusters are tested end to end; the 
 - **Role-specific workspaces:** build, test, and wire the `frontend-dev`, `backend-dev`, and `sre-ops` images into CI, persona templates, and local kind
 - **Fleet scaling:** batched workspace migrations (avoiding `staleUpdate` timeouts), shared per-persona templates, LRU credential caching in `bedrock-finops-proxy`, optional Valkey/ElastiCache realtime store, and non-streaming Bedrock `Converse` support
 - **Unattended run limits:** cap wall-clock duration and spend per unattended run
+- **Direct API key metering:** per-user Anthropic, OpenAI and OpenRouter keys (and Bob, Kiro) bypass `bedrock-finops-proxy`, so nothing counts their calls or spend. Count requests per user and provider where the egress proxy swaps in the real key, then add tokens and cost from the responses' usage fields, on the dashboard's "Your usage today" and `/quark8s/admin`
+- **Activity history from the request log:** the request log already records claims, updates, failures and `full` (cap reached) denials, but `/quark8s/admin` shows only the newest 50. Add daily counts (sign-ins, new workspaces, failed creates, cap-reached denials) to size `WORKSPACE_CAP` against real demand. On the minimal cluster that log lives in Moto and disappears on a restart, so it needs a durable store there first
 - **T3 policy load check:** have the image smoke test run `t3 policy show` in the running workspace to prove `t3 serve` loaded `/etc/t3code/policy.json`, not just that the file is valid
 
 ## Later
@@ -46,5 +48,5 @@ quark8s is in early development. Local kind clusters are tested end to end; the 
 - **T3 app pairing:** pair the T3 Code desktop and mobile apps with a workspace (the image's T3 policy allows browsers only today)
 - **SSH for everyone:** open SSH gateway access beyond admins with granular team controls
 - **Multiple workspaces:** let any user run multiple workspaces side by side (e.g., per-workspace subdomains). T3's session cookie is per hostname, so T3 in an extra workspace needs its own hostname (or a new sign-in on every switch)
-- **Additional LLM providers:** metering and policy enforcement for non-Bedrock enterprise model endpoints
+- **Additional LLM providers:** metering and policy enforcement for non-Bedrock enterprise model endpoints (builds on direct API key metering)
 - **Notifications:** Slack or email alerts when unattended runs finish, wait for approval, or reach limits

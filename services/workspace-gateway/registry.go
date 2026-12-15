@@ -63,6 +63,7 @@ type workspace struct {
 	AnthropicKeySaved              time.Time     // when the Anthropic API key was saved (anthropic.go); zero: none
 	OpenAIKeySaved                 time.Time     // when the OpenAI API key was saved (openai.go); zero: none
 	IdleTimeout                    time.Duration // the user's idle timeout (idle.go); 0: IDLE_TIMEOUT
+	DailyLimitUSD                  float64       // the user's Bedrock daily limit (bedrock-finops-proxy); 0: the default
 	IdleSuspended                  time.Time     // last idle suspend; zero: never
 	SSOSeen                        time.Time     // last corporate SSO visit (oauth2-proxy); zero: never recorded
 	// SSH authorized_keys metadata (ssh_keys.go); manual keys live KMS-encrypted in ssh_keys_ct.
@@ -205,6 +206,7 @@ func (d *ddbRegistry) user(ctx context.Context, user string) (*workspace, string
 		GitHubID: num(u.Item, "github_id")}
 	ws.Updated = time.Unix(num(u.Item, "ws_updated"), 0)
 	ws.IdleTimeout = time.Duration(num(u.Item, "idle_timeout_min")) * time.Minute
+	ws.DailyLimitUSD = numF(u.Item, "daily_limit_usd")
 	ws.IdleSuspended = unix(u.Item, "idle_suspended")
 	ws.SSOSeen = unix(u.Item, "sso_seen")
 	ws.SSHGitHubPull = boolAttr(u.Item, "ssh_github_pull")
