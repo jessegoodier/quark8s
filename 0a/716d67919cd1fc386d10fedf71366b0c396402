@@ -1,0 +1,56 @@
+services/workspace-gateway/usage_test.go
+  s_637178cdded63c::t_497b8f0597c632 48
+  s_637178cdded63c::t_21f50bdd65748d 113-126
+  s_637178cdded63c::t_cd481c509f9301 1-47,49-112
+  s_637178cdded63c::t_ed6f336a7c94f6 127-129
+k8s/platform/monitoring/values.yaml
+  s_637178cdded63c::t_630538b5f7a8a5 55-56,58
+  s_637178cdded63c::t_a2d5498015085a 53-54,57
+services/workspace-gateway/resources.go
+  s_637178cdded63c::t_65a4b290a0503f 505
+  s_637178cdded63c::t_094e96d5bdc5d0 75-105,402-406,500-504
+  s_637178cdded63c::t_41301ffca61728 506-508
+services/workspace-gateway/main.go
+  s_637178cdded63c::t_b291d1306be90f 241-243,250
+  s_637178cdded63c::t_295f7ae565ee62 240,245-248,251
+  s_637178cdded63c::t_682fcde394fc8b 244
+ROADMAP.md
+  s_637178cdded63c::t_4c078b5407b74b 41-42,51
+services/workspace-gateway/registry.go
+  s_637178cdded63c::t_497b8f0597c632 66,209
+services/workspace-gateway/static/resources.js
+  s_637178cdded63c::t_65a4b290a0503f 205-213
+  s_637178cdded63c::t_9a389d230a3a4f 214-216
+services/workspace-gateway/dashboard.go
+  s_637178cdded63c::t_da2fdd45b7ee1b 106
+  s_637178cdded63c::t_49f7d5ba0e2f15 55,124,163-174,278
+  s_637178cdded63c::t_039661fda640b8 53-54
+services/workspace-gateway/usage.go
+  s_637178cdded63c::t_49f7d5ba0e2f15 9,24-27,41-42,44-46,48,52-56,69
+  s_637178cdded63c::t_34923f8af51368 1-8,10-23,28-40,43,47,49-51,57-58,60-62,67-68,70-74,78,80,82-83,85-86,88,90
+  s_637178cdded63c::t_497b8f0597c632 59,63-66,75-77,79,81,84,87,89
+  s_637178cdded63c::t_bedb2db27dfb44 91-93
+services/workspace-gateway/admin.go
+  s_637178cdded63c::t_9f99ffcb9821b1 4,64,193,224-227,676,678,680,685,688,696-697,700-701,711,713,715,725,727,750-751
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "0a716d67919cd1fc386d10fedf71366b0c396402",
+  "prompts": {},
+  "humans": {
+    "h_cca6aa2712613d": {
+      "author": "jesse goodier <31039225+jessegoodier@users.noreply.github.com>"
+    }
+  },
+  "sessions": {
+    "s_637178cdded63c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "253bb38b-d84c-4452-a22f-c2bc8878ff7c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "jesse goodier <31039225+jessegoodier@users.noreply.github.com>"
+    }
+  }
+}
