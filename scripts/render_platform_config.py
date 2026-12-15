@@ -294,7 +294,10 @@ def selftest() -> None:
                                     },
                                     {"name": "OIDC_GROUPS_CLAIM", "value": "group_claims"},
                                     {"name": "PUBLIC_URL", "value": "https://ws.quark8s.example.com"},
-                                    {"name": "PERSONA_GROUPS", "value": "quark8s_profile_engineering=engineering"},
+                                    {
+                                        "name": "PERSONA_GROUPS",
+                                        "value": "quark8s_profile_engineering=engineering",
+                                    },
                                     {"name": "ADMIN_GROUPS", "value": "quark8s_admins"},
                                     {"name": "MULTI_WORKSPACE_GROUPS", "value": "quark8s_multi_workspaces"},
                                     {"name": "BEDROCK_GROUPS", "value": "quark8s_profile_bedrock_users"},
