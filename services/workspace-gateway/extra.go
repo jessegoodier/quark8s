@@ -272,7 +272,7 @@ func (g *gateway) openExtra(w http.ResponseWriter, r *http.Request, email string
 	dest, err := g.openDestination(ctx, x)
 	if err != nil {
 		slog.Warn("t3 pair extra", "user", x.User, "name", name, "err", err)
-		g.render(w, email, owner, "Could not sign your browser into T3. Try again.")
+		g.render(w, email, owner, t3PairErrorMessage(err))
 		return
 	}
 	g.logOpen(ctx, x, email, "pair-extra", name)

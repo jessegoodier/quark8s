@@ -611,12 +611,16 @@ func (p *ateProvisioner) AuthorizedKeys(ctx context.Context, ref actorRef, keys 
 	return p.post(ctx, ref, "/authorized-keys", body)
 }
 
+// errT3PairUnsupported means the workspace's pairing server returned 404 for /t3-pair (an image built before T3
+// pairing was added). Retrying won't help; the workspace needs an updated image.
+var errT3PairUnsupported = errors.New("workspace image does not support /t3-pair")
+
 func (p *ateProvisioner) T3Pair(ctx context.Context, ref actorRef) (string, error) {
 	var err error
 	for i := 0; i < 3; i++ {
 		var cred string
-		if cred, err = p.t3PairOnce(ctx, ref); err == nil {
-			return cred, nil
+		if cred, err = p.t3PairOnce(ctx, ref); err == nil || errors.Is(err, errT3PairUnsupported) {
+			return cred, err
 		}
 		select {
 		case <-ctx.Done():
@@ -637,6 +641,9 @@ func (p *ateProvisioner) t3PairOnce(ctx context.Context, ref actorRef) (string, 
 		return "", err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return "", fmt.Errorf("workspace endpoint /t3-pair: HTTP 404: %w", errT3PairUnsupported)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("workspace endpoint /t3-pair: HTTP %d", resp.StatusCode)
 	}

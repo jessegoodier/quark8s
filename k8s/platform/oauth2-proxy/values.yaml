@@ -5,9 +5,9 @@ config:
   existingSecret: oauth2-proxy
   configFile: |-
     provider = "oidc"
-    # Sample values. eks-quark8s-1 applies this file as written (`just oauth2-proxy`).
-    # The minimal profile overwrites the issuer, callback, email domains, groups claim, and
-    # allowed groups from its tfvars (`scripts/minimal_aws.py`).
+    # Sample values. `just oauth2-proxy` renders the issuer, callback, email domains, groups claim,
+    # and allowed groups from Terraform outputs/tfvars (`scripts/render_platform_config.py`);
+    # the minimal profile renders them via `scripts/minimal_aws.py`.
     oidc_issuer_url = "https://idp.example.com/oidc/endpoint/default"
     redirect_url = "https://t4-stage.quark8s.example.com/oauth2/callback"
     # Include groups: with an explicit scope, oauth2-proxy does not add it for allowed_groups the way it does when scope is unset.

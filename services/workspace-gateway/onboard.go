@@ -813,6 +813,13 @@ func (g *gateway) openDestination(ctx context.Context, ws *workspace) (string, e
 	return "/pair#token=" + url.QueryEscape(token), nil
 }
 
+func t3PairErrorMessage(err error) string {
+	if errors.Is(err, errT3PairUnsupported) {
+		return "This workspace image does not support T3 Code pairing. Update the workspace image and try again."
+	}
+	return "Could not sign your browser into T3. Try again."
+}
+
 func (g *gateway) pairBrowser(w http.ResponseWriter, r *http.Request, email string) {
 	ws, ok := g.readyForOpen(w, r, email)
 	if !ok {
@@ -821,7 +828,7 @@ func (g *gateway) pairBrowser(w http.ResponseWriter, r *http.Request, email stri
 	dest, err := g.openDestination(r.Context(), ws)
 	if err != nil {
 		slog.Warn("t3 pair", "user", ws.User, "err", err)
-		g.render(w, email, ws, "Could not sign your browser into T3. Try again.")
+		g.render(w, email, ws, t3PairErrorMessage(err))
 		return
 	}
 	clearExtraCookie(w) // the main workspace is what "/" must reach

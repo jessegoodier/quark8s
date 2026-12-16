@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"regexp"
@@ -112,5 +113,14 @@ func TestT3Pairing(t *testing.T) {
 	}
 	if len(prov.t3Refs) != 1 || prov.t3Refs[0] != (actorRef{atespace: "u-jane-doe", name: actorName}) {
 		t.Fatalf("T3Pair called with %v", prov.t3Refs)
+	}
+
+	prov.t3Err = fmt.Errorf("workspace endpoint /t3-pair: HTTP 404: %w", errT3PairUnsupported)
+	rec = onboardReq(g, http.MethodPost, "/quark8s/pair", email, "https://t4.example")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("pairBrowser 404 status = %d, want 200", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "does not support T3 Code pairing") {
+		t.Fatalf("pairBrowser 404 body did not explain unsupported image: %s", rec.Body.String())
 	}
 }

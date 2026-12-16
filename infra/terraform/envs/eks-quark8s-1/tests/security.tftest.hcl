@@ -106,7 +106,26 @@ run "default_security_invariants" {
   }
 
   assert {
-    condition     = aws_iam_role.bedrock_invoker.max_session_duration == 3600 && aws_iam_role.bedrock_invoker.force_detach_policies == true
+    condition     = length(aws_iam_role.bedrock_invoker) == 0 && length(aws_iam_role.finops_proxy) == 0 && length(aws_s3_bucket.prompt_logs) == 0 && length(output.bedrock_model_profiles) == 0
+    error_message = "Bedrock IAM, prompt-log bucket, and inference profile lookups must stay disabled when enable_bedrock is false."
+  }
+
+  assert {
+    condition     = length(aws_budgets_budget.bedrock) == 0 && length(aws_budgets_budget_action.bedrock_stop) == 0 && length(aws_iam_policy.bedrock_stop) == 0
+    error_message = "Bedrock budget hard-stop resources must stay disabled when enable_bedrock is false."
+  }
+}
+
+run "bedrock_enabled_security_invariants" {
+  command = plan
+
+  variables {
+    enable_bedrock      = true
+    oidc_allowed_groups = ["quark8s_admins", "quark8s_users", "quark8s_profile_engineering", "quark8s_profile_bedrock_users"]
+  }
+
+  assert {
+    condition     = aws_iam_role.bedrock_invoker[0].max_session_duration == 3600 && aws_iam_role.bedrock_invoker[0].force_detach_policies == true
     error_message = "bedrock_invoker must cap session duration at 1h and allow detaching emergency stop policies on destroy."
   }
 
@@ -116,7 +135,7 @@ run "default_security_invariants" {
   }
 
   assert {
-    condition     = aws_s3_bucket_public_access_block.prompt_logs.block_public_acls && aws_s3_bucket_public_access_block.prompt_logs.block_public_policy && aws_s3_bucket_public_access_block.prompt_logs.ignore_public_acls && aws_s3_bucket_public_access_block.prompt_logs.restrict_public_buckets
+    condition     = aws_s3_bucket_public_access_block.prompt_logs[0].block_public_acls && aws_s3_bucket_public_access_block.prompt_logs[0].block_public_policy && aws_s3_bucket_public_access_block.prompt_logs[0].ignore_public_acls && aws_s3_bucket_public_access_block.prompt_logs[0].restrict_public_buckets
     error_message = "Prompt log bucket must block all public access."
   }
 
@@ -130,6 +149,8 @@ run "bedrock_budget_hard_stop_is_least_privilege" {
   command = plan
 
   variables {
+    enable_bedrock             = true
+    oidc_allowed_groups        = ["quark8s_admins", "quark8s_users", "quark8s_profile_engineering", "quark8s_profile_bedrock_users"]
     bedrock_monthly_budget_usd = 500
     bedrock_budget_alert_email = "finops@example.com"
   }
@@ -181,10 +202,28 @@ run "bedrock_budget_hard_stop_is_least_privilege" {
   }
 }
 
+run "no_github_push_role_without_a_repo" {
+  command = plan
+
+  variables {
+    github_owner     = ""
+    github_owner_id  = ""
+    github_repo_name = ""
+    github_repo_id   = ""
+  }
+
+  assert {
+    condition     = length(aws_iam_role.github_images) == 0 && length(data.aws_iam_openid_connect_provider.github) == 0
+    error_message = "The ECR push role must not exist unless all four github_* variables name a repository."
+  }
+}
+
 run "bedrock_budget_requires_email" {
   command = plan
 
   variables {
+    enable_bedrock             = true
+    oidc_allowed_groups        = ["quark8s_admins", "quark8s_users", "quark8s_profile_engineering", "quark8s_profile_bedrock_users"]
     bedrock_monthly_budget_usd = 500
     bedrock_budget_alert_email = ""
   }
@@ -192,4 +231,79 @@ run "bedrock_budget_requires_email" {
   expect_failures = [
     aws_budgets_budget.bedrock,
   ]
+}
+
+# Gateway group policy (oidc.tf): roles come only from their own variables, and every role's group can sign in.
+run "group_policy_defaults" {
+  command = plan
+
+  assert {
+    condition     = output.admin_groups == tolist(["quark8s_admins"]) && output.multi_workspace_groups == tolist(["quark8s_multi_workspaces"]) && output.persona_groups == tolist(["quark8s_profile_engineering=engineering"])
+    error_message = "Default gateway group policy must match k8s/platform/workspace-gateway/deployment.yaml."
+  }
+
+  assert {
+    condition     = !contains(output.oidc_allowed_groups, "quark8s_profile_bedrock_users")
+    error_message = "With Bedrock off by default, the Bedrock group must not be able to sign in by default."
+  }
+}
+
+run "admin_group_must_sign_in" {
+  command = plan
+
+  variables {
+    admin_groups = ["quark8s_admins_typo"]
+  }
+
+  expect_failures = [var.admin_groups]
+}
+
+run "admin_groups_never_empty" {
+  command = plan
+
+  variables {
+    admin_groups = []
+  }
+
+  expect_failures = [var.admin_groups]
+}
+
+run "multi_workspace_groups_never_empty" {
+  command = plan
+
+  variables {
+    multi_workspace_groups = []
+  }
+
+  expect_failures = [var.multi_workspace_groups]
+}
+
+run "persona_group_must_sign_in" {
+  command = plan
+
+  variables {
+    persona_groups = ["quark8s_profile_typo=engineering"]
+  }
+
+  expect_failures = [var.persona_groups]
+}
+
+run "persona_rule_needs_a_persona" {
+  command = plan
+
+  variables {
+    persona_groups = ["quark8s_profile_engineering"]
+  }
+
+  expect_failures = [var.persona_groups]
+}
+
+run "bedrock_group_must_sign_in_when_bedrock_is_on" {
+  command = plan
+
+  variables {
+    enable_bedrock = true
+  }
+
+  expect_failures = [var.bedrock_groups]
 }

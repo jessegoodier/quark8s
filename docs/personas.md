@@ -42,7 +42,9 @@ After switching back to Paperclip, open it once so the gateway can read its sche
 On AWS, membership in a configured `BEDROCK_GROUPS` group (currently `quark8s_profile_bedrock_users`)
 at workspace creation enables Claude Code through the metered proxy. The gateway stores this grant per workspace.
 An engineer in both groups gets engineering tools and Bedrock with any orchestrator. Admin rights alone grant no Bedrock.
-Kind omits Bedrock. Minimal EKS requires `bedrock_enabled`.
+Bedrock is off unless you turn it on: kind omits it, minimal EKS requires `bedrock_enabled`, and managed EKS
+(eks-quark8s-1) requires `enable_bedrock = true` with every `bedrock_groups` group also in `oidc_allowed_groups`.
+With it off, the gateway gets no `BEDROCK_GROUPS`, so nobody is granted.
 
 Changing group membership affects future claims. Existing grants persist across retries, image updates and
 orchestrator switches. To revoke an existing grant, remove the group and retire the granted workspace.
@@ -122,12 +124,19 @@ Remove its rules from `QUARK8S_PERSONAS` too: `kind-up` refuses a rule for a per
 
 ## Hosted on AWS
 
-Here the rules are shared by everyone, so they are in git and reviewed, not in anyone's `.env`:
+Here the rules are shared by everyone, so they are reviewed Terraform variables, not anyone's `.env`. On managed EKS
+(eks-quark8s-1) each is one variable in [oidc.tf](../infra/terraform/envs/eks-quark8s-1/oidc.tf), with defaults there
+and per-environment values in its `*.local.auto.tfvars`. `just gateway-deploy` and `just oauth2-proxy` render them
+into the manifests as written (`scripts/render_platform_config.py`); nothing is inferred from a group's name.
 
-- **Rules:** `PERSONA_GROUPS` in [k8s/platform/workspace-gateway/deployment.yaml](../k8s/platform/workspace-gateway/deployment.yaml).
-- **Who can sign in:** every group in a rule must also be in `allowed_groups` in
-  [k8s/platform/oauth2-proxy/values.yaml](../k8s/platform/oauth2-proxy/values.yaml). A test checks this.
-- **Who is an admin:** `ADMIN_GROUPS`, next to `PERSONA_GROUPS`.
+- **Rules:** `persona_groups` (the gateway's `PERSONA_GROUPS`), ordered `group=persona` pairs.
+- **Who can sign in:** `oidc_allowed_groups` (oauth2-proxy's `allowed_groups`). Every group in a rule, every admin
+  group and, with Bedrock on, every Bedrock group must also be listed; Terraform and the render script both check.
+- **Who is an admin:** `admin_groups` (`ADMIN_GROUPS`). Who may use extra workspaces: `multi_workspace_groups`.
+- **Who gets Bedrock:** `bedrock_groups` (`BEDROCK_GROUPS`), only with `enable_bedrock = true`.
+
+The values in [deployment.yaml](../k8s/platform/workspace-gateway/deployment.yaml) and
+[values.yaml](../k8s/platform/oauth2-proxy/values.yaml) are the samples the render starts from.
 
 Groups and their members are managed in your SSO, not in quark8s. **Admin → Groups** shows who was in what when they last
 visited.

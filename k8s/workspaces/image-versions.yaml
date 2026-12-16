@@ -4,3 +4,6 @@
 workspace-base-v26: 0.3.10
 workspace-bedrock-users-v1: 0.3.10
 workspace-engineering-v13: 0.3.10
+workspace-base-v27: 0.4.13
+workspace-engineering-v14: 0.4.13
+workspace-sre-v1: 0.4.13

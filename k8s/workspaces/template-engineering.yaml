@@ -3,14 +3,14 @@
 # How personas work and who gets this one: docs/personas.md.
 metadata:
   atespace: u-jesse
-  name: workspace-engineering-v13
+  name: workspace-engineering-v14
 workerSelector:
   matchLabels:
     workload: workspace
 containers:
 - name: workspace
   # Pinned by scripts/image-push.py; the trailing comment is the image tag.
-  image: QUARK8S_ECR_REGISTRY/workspace/agents@sha256:6519fc9b706caae5f7714bb1a8af3505b64d0d8038055988213aa59d7882dabf  # workspace/agents:0.3.10
+  image: QUARK8S_ECR_REGISTRY/workspace/base@sha256:bef33ddf8d4679bb1ce24fea19300f0768f736d3326c79aef76227e031036d98  # workspace/base:0.4.13
   # Image ENTRYPOINT: workspace-entrypoint -> workspace-web on :8080 (selected orchestrator and VSCodium)
   wakeupProbe:
     httpGet:

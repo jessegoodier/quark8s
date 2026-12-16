@@ -33,6 +33,7 @@ github-provider-deploy: github-test github-provider-push
     #!/usr/bin/env bash
     set -euo pipefail
     image="$(terraform -chdir={{tf_dir}} output -raw ecr_registry)/{{github_repo}}:{{github_tag}}"
+    kubectl --context {{cluster}} apply -f k8s/platform/bedrock-finops-proxy/namespace.yaml # agent-system + ate.dev/api-access
     kubectl kustomize k8s/platform/github-credential-provider | sed \
         -e "s|GITHUB_PROVIDER_IMAGE|$image|" \
         -e "s|GITHUB_USERS_TABLE|$(terraform -chdir={{tf_dir}} output -json finops_tables | jq -r .users)|" \
