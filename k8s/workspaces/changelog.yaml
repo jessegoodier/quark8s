@@ -13,6 +13,16 @@
 # title and add anything a user would notice before merging. The gateway refuses to load a malformed file and shows
 # versions without notes instead.
 
+- version: 0.4.15
+  date: "2026-12-16"
+  title: Agent and tool updates
+  changes:
+    - Claude Code 2.1.347 → 2.1.348.
+    - Codex 0.177.4 → 0.178.0.
+    - Kiro CLI 3.10.3 → 3.11.0.
+    - mise 2026.12.7 → 2026.12.8.
+    - Chrome for Testing 159.0.8154.59 → 159.0.8154.107.
+
 - version: 0.4.14
   date: "2026-12-15"
   title: Agent and tool updates

@@ -13,8 +13,8 @@ e89128ab7eee13d3d641b40098146ad7d4171f70bbb11a358838dc019a9dede3  https://github
 3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270  https://github.com/cli/cli/releases/download/v2.107.0/gh_2.107.0_linux_amd64.tar.gz
 2aa49071b5cc4665ae6f3af7d513f874fa9a648daf0aa4107f0630444ffbca1f  https://github.com/cli/cli/releases/download/v2.107.0/gh_2.107.0_linux_arm64.tar.gz
 9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758  https://github.com/golangci/golangci-lint/releases/download/v2.16.0/golangci-lint-2.16.0-linux-amd64.tar.gz
-98442d0a565fbd25a8e1393e9a830c8f118215210713065668109bada9e507a4  https://github.com/jdx/mise/releases/download/v2026.12.7/mise-v2026.12.7-linux-arm64.tar.gz
-a2d323c21b4e5386fe556aef130f2268620ad0a2fc4c7aff664e4275868a749f  https://github.com/jdx/mise/releases/download/v2026.12.7/mise-v2026.12.7-linux-x64.tar.gz
+15068f25d579d688ed2a80e5a7488074c3119b62ac626d76de634938791b10a8  https://github.com/jdx/mise/releases/download/v2026.12.8/mise-v2026.12.8-linux-arm64.tar.gz
+b0f0dc658641dce5fad063ede414ce040a5c2be4d4355c6f0635df882464abbe  https://github.com/jdx/mise/releases/download/v2026.12.8/mise-v2026.12.8-linux-x64.tar.gz
 9712220c831772cd6f82598900dafb30542ba525d0345d8b0b7eda5fe7bd12ee  https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64.tar.gz
 8c6ab9c3986a59dc25ae18ae26218e06f8195539879057cc1455acaaf197e9c0  https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_arm64.tar.gz
 44663d582c950774ef9fb1507349d96102dd3e71f5b728a88e20acf67b447c04  https://github.com/pingdotgg/t3code/releases/download/v0.1.16/t3-0.1.16-linux-arm64.tar.gz
@@ -30,5 +30,5 @@ c6720e7bb10839d1bc01261741b12ec0e5f46d16f15f5e5691ce6bae561d85f6  https://regist
 7140edf243cddb2cfa0a7754277d01cf9420c86530a5ecf427a76ef3fb50ab88  https://registry.npmjs.org/ws/-/ws-8.23.2.tgz
 9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282  https://static.rust-lang.org/rustup/archive/1.29.3/aarch64-unknown-linux-gnu/rustup-init
 b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55  https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init
-fe56e982b4c76a71884a0ebc624ad8c0e47a8b64675bca90e588036adfac3fe9  https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.59/linux-arm64/chrome-linux-arm64.zip
-90a50ae501264dcba9ebacf3986475a8ca4fc42c455d06e431da85bea4cca423  https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.59/linux64/chrome-linux64.zip
+622b5569caf0799a88ce7bea5c962c885f2bf61f9519d2e51dae33c9a9f5b2d4  https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.107/linux-arm64/chrome-linux-arm64.zip
+76051ef38b0273029d6593f9a6667e626dc7b7ae1651d036c62986782777bc6c  https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.107/linux64/chrome-linux64.zip
