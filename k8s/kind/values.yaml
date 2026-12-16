@@ -15,9 +15,6 @@ workspaces:
   cap: 2
   cpuMillicores: 2000
   memoryBytes: 4294967296
-# No mirror needed: the upstream images, which the chart's defaults copy.
-images:
-  postgres: { repository: docker.io/library/postgres }
 postgres:
   storage: 1Gi
   backup: { storage: 1Gi }

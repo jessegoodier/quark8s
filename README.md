@@ -34,7 +34,7 @@ Your current Docker and kubectl contexts are restored afterwards. Use `kubectl -
 ```sh
 just install                    # asks for your settings, saves them in .env, and offers to run kind-up
 just kind-up                    # creates the cluster, builds the services from this checkout and pulls the workspace images
-just kind-up-all                # kind-up + Prometheus/Grafana usage dashboards + kind-open until Ctrl-C
+just kind-up-all                # kind-up with the published chart and images + Prometheus/Grafana usage dashboards + kind-open until Ctrl-C
 just kind-open                  # http://localhost:8080/quark8s/dashboard (Chrome or Firefox), until Ctrl-C
 just kind-as jane@example.com quark8s_users   # until the next kind-up, sign every browser in as someone else (here: not an admin)
 just kind-ssh                   # optional: SSH to workspaces, once QUARK8S_SSH is set (`just install`) and kind-up has run
@@ -53,10 +53,11 @@ Open the dashboard URL, accept the first-visit notice, then select Quark, T3 Cod
 - **Teams.** `QUARK8S_TEAMS=acme,globex` installs one quark8s per team, in namespaces `slipway-acme` and `slipway-globex`. The
   default is one team, `dev`. `just kind-open acme` picks which one to serve.
 - **What's real.** Substrate (kind profile: bundled Postgres, rustfs for snapshots, gVisor without KVM, from the released
-  `ghcr.io/agent-substrate/substrate` images), the Helm chart with its database, encryption and NetworkPolicies, the services
-  built from this checkout, all personas, idle and eviction suspend.
+  `ghcr.io/agent-substrate/substrate` images), the Helm chart with its database, encryption and NetworkPolicies, the services, all personas, idle and eviction suspend.
 - **What's smaller.** One worker, with room for two workspaces of 2 CPU / 4 GiB for all teams together, and one replica of
   each service.
+- **Chart and services.** `just kind-up` uses this checkout's. `just kind-up-all` uses what `publish.yml` pushed to ghcr.io: the
+  newest build of this branch, else the release. `just kind-up-all "" "" local` uses the checkout.
 - **Images.** Workspace images come from `ghcr.io/jessegoodier/slipway`. Set `QUARK8S_IMAGES` to another registry, or to `local` to
   build them from this checkout, which takes about an hour the first time.
 - **Not here.** The Bedrock add-on, oauth2-proxy and a Gateway or Ingress.

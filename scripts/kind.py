@@ -26,7 +26,8 @@ up      1. macOS: starts the Colima profile if it isn't running.
         5. Registers the teams of QUARK8S_TEAMS (default: dev), as `just platform` does (slipway_platform.py).
         6. For each team: its Secrets, its release of charts/slipway with k8s/kind/values.yaml, and dev-sso, which stands in
            for oauth2-proxy and signs every request in as one fixed identity (--email, --groups; kept across re-runs).
-        Images: the services are built from this checkout. Workspace images are copied from QUARK8S_IMAGES (default:
+        Images: the services are built from this checkout, or with --chart published come from ghcr.io with the chart that
+        publish.yml pushed for this branch (else the release). Workspace images are copied from QUARK8S_IMAGES (default:
         ghcr.io/jessegoodier/slipway) into the local registry, or built from this checkout with QUARK8S_IMAGES=local.
 as      Switches a team's dev-sso to another identity (email, groups) for every browser.
 open    Serves http://localhost:8080 while reconnecting to dev-sso until Ctrl-C. QUARK8S_LISTEN=all listens on every address.
@@ -102,6 +103,7 @@ LISTEN_ADDRESSES = {
 SERVICES = ("workspace-gateway", "github-credential-provider")
 DEFAULT_IMAGES = "ghcr.io/jessegoodier/slipway"  # QUARK8S_IMAGES; "local" builds from this checkout
 CHART = ROOT / "charts/slipway"
+PUBLISHED_CHART = f"{DEFAULT_IMAGES}/charts/slipway"  # .github/workflows/publish.yml
 DEFAULT_TEAMS = "dev"  # QUARK8S_TEAMS
 DEFAULT_GROUPS = "quark8s_users,quark8s_admins"
 SSH_MODES = (
@@ -507,13 +509,45 @@ def image_version(containerfile: str) -> str:
     return m[1]
 
 
-def image_source() -> tuple[str, str]:
+def newest_published(tags: set[str], release: str, commits: list[str]) -> str | None:
+    """The published chart version closest to this checkout: the test build of its newest unmerged commit that has one
+    (publish.yml's suffix), else the release that Chart.yaml names. commits: not on main yet, newest first."""
+    builds = [f"{release}-sha-{c[:12]}" for c in commits]
+    return next((v for v in [*builds, release] if v in tags), None)
+
+
+def chart_dir(chart: str, tmp: Path) -> Path:
+    """Folder of the chart to install: this checkout's for "local", else a published one, unpacked in tmp. chart is then a
+    version, or "published" for newest_published()."""
+    if chart == "local":
+        return CHART
+    if chart == "published":
+        tags = set(run(["go", "run", CRANE, "ls", PUBLISHED_CHART], capture=True).split())
+        release = yaml.safe_load((CHART / "Chart.yaml").read_text())["version"]
+        unmerged = run(
+            ["git", "log", "--format=%H", "HEAD", "--not", "--remotes=origin/main"], cwd=ROOT, capture=True
+        )
+        chart = newest_published(tags, release, unmerged.split()) or sys.exit(
+            f"{PUBLISHED_CHART} has neither {release} nor a build of this branch. Push the branch and run "
+            "`gh workflow run publish.yml --ref <branch>`, or install this checkout with `just kind-up`."
+        )
+    run(
+        ["helm", "pull", f"oci://{PUBLISHED_CHART}", "--version", chart, "--untar", "-d", str(tmp)],
+        capture=True,
+    )
+    console.print(
+        f"[green]installing the published chart {chart}[/]; changes since then in this checkout are not in it"
+    )
+    return tmp / "slipway"
+
+
+def image_source(chart: Path) -> tuple[str, str]:
     """Where workspace images come from, and their version. This checkout's are only complete once published, so building them
     (an hour the first time) is opt-in."""
     source = os.environ.get("QUARK8S_IMAGES") or DEFAULT_IMAGES
     if source == "local":
         return source, image_version(CONTAINERFILE.read_text())
-    return source, yaml.safe_load((CHART / "values.yaml").read_text())["workspaces"]["version"]
+    return source, yaml.safe_load((chart / "values.yaml").read_text())["workspaces"]["version"]
 
 
 def workspace_image(env: dict, name: str, source: str, version: str) -> dict:
@@ -554,8 +588,8 @@ def copy_workspace_image(image: str, destination: str, arch: str) -> None:
 DEFAULT_PERSONAS = "quark8s_profile_engineering=engineering"  # QUARK8S_PERSONAS when it is empty
 
 
-def personas() -> list[str]:
-    return sorted(yaml.safe_load((CHART / "values.yaml").read_text())["workspaces"]["personas"])
+def personas(chart: Path = CHART) -> list[str]:
+    return sorted(yaml.safe_load((chart / "values.yaml").read_text())["workspaces"]["personas"])
 
 
 def persona_rules_problem(rules: str, known: list[str]) -> str | None:
@@ -572,9 +606,9 @@ def persona_rules_problem(rules: str, known: list[str]) -> str | None:
     return None
 
 
-def persona_rules() -> list[dict]:
+def persona_rules(chart: Path) -> list[dict]:
     rules = os.environ.get("QUARK8S_PERSONAS") or DEFAULT_PERSONAS
-    if problem := persona_rules_problem(rules, personas()):
+    if problem := persona_rules_problem(rules, personas(chart)):
         raise SystemExit(f"QUARK8S_PERSONAS: {problem}")
     return [dict(zip(("group", "persona"), rule.split("="), strict=True)) for rule in rules.split(",")]
 
@@ -680,13 +714,13 @@ def kind_public_urls() -> list[str]:
     return urls
 
 
-def kind_values(images: dict[str, dict], workspaces: dict, ssh: tuple[str, str] | None) -> dict:
+def kind_values(chart: Path, images: dict[str, dict], workspaces: dict, ssh: tuple[str, str] | None) -> dict:
     """What k8s/kind/values.yaml can't know."""
     values = {
         "images": images,
         "workspaces": workspaces,
         "extraPublicUrls": kind_public_urls(),
-        "personaGroups": persona_rules(),
+        "personaGroups": persona_rules(chart),
         "gateway": {
             "githubAppName": os.environ.get("QUARK8S_GITHUB_APP") or "quark8s",
             "githubAppOrg": os.environ.get("QUARK8S_GITHUB_ORG") or "",
@@ -697,7 +731,7 @@ def kind_values(images: dict[str, dict], workspaces: dict, ssh: tuple[str, str] 
     return values
 
 
-def deploy_team(team: Team, values: dict, email: str | None, groups: str | None) -> None:
+def deploy_team(team: Team, chart: Path, values: dict, email: str | None, groups: str | None) -> None:
     ns = team.namespace
     slipway_platform.ensure_secrets(Cluster(CONTEXT), team, sso=False)
     run([str(ROOT / "scripts/github_app_secret.py"), "apply", "--context", CONTEXT, "--namespace", ns,
@@ -712,7 +746,7 @@ def deploy_team(team: Team, values: dict, email: str | None, groups: str | None)
     with tempfile.NamedTemporaryFile("w", suffix=".yaml") as f:
         yaml.safe_dump(values, f)
         f.flush()
-        run(["helm", "--kube-context", CONTEXT, "upgrade", "--install", "slipway", str(CHART), "-n", ns,
+        run(["helm", "--kube-context", CONTEXT, "upgrade", "--install", "slipway", str(chart), "-n", ns,
              "-f", str(ROOT / "k8s/kind/values.yaml"), "-f", f.name, "--set-string", f"team={team.id}",
              "--wait", "--timeout", "10m"], capture=True)  # fmt: skip
     run(kc("-n", ns, "apply", "-f", str(ROOT / "k8s/kind/dev-sso.yaml")), capture=True)
@@ -725,18 +759,22 @@ def restart_sso(team: Team) -> None:
     run(kc("-n", team.namespace, "rollout", "status", "deployment/dev-sso", "--timeout=120s"), capture=True)
 
 
-def deploy_quark8s(env: dict, found: tuple[Team, ...], email: str | None, groups: str | None) -> None:
-    persona_rules()  # fail on a bad one before the slow steps
+def deploy_quark8s(
+    env: dict, found: tuple[Team, ...], chart: Path, email: str | None, groups: str | None
+) -> None:
+    persona_rules(chart)  # fail on a bad one before the slow steps
     ssh = ssh_settings()
-    source, version = image_source()
+    source, version = image_source(chart)
     workspaces = {
         "version": version,
         "images": {name: workspace_image(env, name, source, version) for name in ("base", "sre")},
     }
-    values = kind_values({n: push_service(env, n) for n in SERVICES}, workspaces, ssh)
+    # A published chart already names its services' images.
+    images = {n: push_service(env, n) for n in SERVICES} if chart == CHART else {}
+    values = kind_values(chart, images, workspaces, ssh)
     slipway_platform.apply_teams(Cluster(CONTEXT), platform(found))
     for team in found:
-        deploy_team(team, values, email, groups)
+        deploy_team(team, chart, values, email, groups)
     if ssh:
         console.print(f"SSH is {ssh[0]}: `just kind-ssh` serves it at {ssh[1]}:{SSH_PORT}")
     console.print(
@@ -823,6 +861,11 @@ def selftest() -> None:
     )  # empty: nginx drops the header
 
     assert image_version("ARG X=1\nARG IMAGE_VERSION=0.3.11\nARG IMAGE_VERSION\n") == "0.3.11"
+    new, old = "b" * 40, "a" * 40
+    test_build = f"0.1.0-sha-{'a' * 12}"
+    assert newest_published({"0.1.0", test_build}, "0.1.0", [new, old]) == test_build
+    assert newest_published({"0.1.0", test_build}, "0.1.0", []) == "0.1.0"  # merged: the release
+    assert newest_published({"0.0.9", test_build}, "0.1.0", [new]) is None  # never another version or branch
     for bad in ("", "ARG IMAGE_VERSION\n", "ARG IMAGE_VERSION=latest\n"):
         try:
             image_version(bad)
@@ -897,7 +940,7 @@ def selftest() -> None:
     ):
         assert persona_rules_problem(rules, known), rules
     os.environ.pop("QUARK8S_PERSONAS", None)
-    assert persona_rules() == [{"group": "quark8s_profile_engineering", "persona": "engineering"}]
+    assert persona_rules(CHART) == [{"group": "quark8s_profile_engineering", "persona": "engineering"}]
     for value, want in (("", ["dev"]), ("acme,globex", ["acme", "globex"])):
         os.environ["QUARK8S_TEAMS"] = value
         assert [t.id for t in teams()] == want
@@ -948,6 +991,12 @@ def main() -> int:
         help=f"comma-separated groups (default: QUARK8S_GROUPS, else the current ones, else {DEFAULT_GROUPS})",
     )
     up.add_argument("--substrate-only", action="store_true", help="skip quark8s")
+    up.add_argument(
+        "--chart",
+        default="local",
+        help="local: this checkout's chart and services; published: the newest published build of this branch, else the "
+        "release; or a published version (default: %(default)s)",
+    )
     team = {"default": None, "help": "default: the first of QUARK8S_TEAMS"}
     as_ = sub.add_parser("as", help="switch dev-sso to another identity")
     as_.add_argument("email")
@@ -1027,7 +1076,8 @@ def main() -> int:
         if a.substrate_only:
             console.print(f"[green]Substrate is up on {CONTEXT}[/]; `just kind-demo` checks it")
             return 0
-        deploy_quark8s(env, found, a.email, a.groups)
+        with tempfile.TemporaryDirectory() as tmp:
+            deploy_quark8s(env, found, chart_dir(a.chart, Path(tmp)), a.email, a.groups)
         console.print(
             f"[green]quark8s is up on {CONTEXT}[/]; `just kind-open` serves it at http://localhost:{OPEN_PORT}"
         )

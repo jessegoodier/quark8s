@@ -14,23 +14,27 @@ kind_memory := ""
 kind_size := (if kind_cpu != "" { "--cpu " + kind_cpu } else { "" }) + (if kind_memory != "" { " --memory " + kind_memory } else { "" })
 
 # Create kind cluster `quark8s`, install Substrate and quark8s. Safe to re-run. Signs you in as .env's QUARK8S_EMAIL
-# unless given. Example: just kind-up jane@example.com quark8s_users
+# unless given. chart: local (this checkout), published (as kind-up-all) or a published version.
+# Example: just kind-up jane@example.com quark8s_users
 [doc("Create or update the local cluster and quark8s on it.")]
-kind-up email="" groups="":
-    scripts/kind.py {{kind_size}} up {{ if email != "" { "--email " + quote(email) } else { "" } }} {{ if groups != "" { "--groups " + quote(groups) } else { "" } }}
+kind-up email="" groups="" chart="local":
+    scripts/kind.py {{kind_size}} up --chart {{quote(chart)}} {{ if email != "" { "--email " + quote(email) } else { "" } }} {{ if groups != "" { "--groups " + quote(groups) } else { "" } }}
     echo "kind may be slow to start and load items, please be patient"
 
-# kind-up plus the optional add-ons: Prometheus and Grafana usage dashboards for /quark8s/admin/resources and
+# kind-up with the published chart and service images (the newest publish.yml build of this branch, else the release; for this
+# checkout's: just kind-up-all "" "" local), plus the optional add-ons: Prometheus and Grafana usage dashboards for /quark8s/admin/resources and
 # `just kind-grafana` (kind-monitoring, needs helm), then starts `kind-open` in the foreground until Ctrl-C (skipped
 # if something is already listening on QUARK8S_PORT). GitHub App setup is available at /quark8s/admin/github (or via
 # QUARK8S_GITHUB_APP_* in .env). Safe to re-run. Example: just kind-up-all jane@example.com
-[doc("kind-up plus Prometheus/Grafana usage dashboards, then serve quark8s (kind-open) until Ctrl-C.")]
-kind-up-all email="" groups="": (kind-up email groups) kind-monitoring
+[doc("kind-up with the published chart, plus Prometheus/Grafana usage dashboards, then serve quark8s (kind-open) until Ctrl-C.")]
+kind-up-all email="" groups="" chart="published": (kind-up email groups chart) kind-monitoring
     #!/usr/bin/env bash
     set -euo pipefail
     port="${QUARK8S_PORT:-8080}"
     if (echo >/dev/tcp/127.0.0.1/"$port") 2>/dev/null; then
         echo "port $port is already listening (existing kind-open?); skipping kind-open"
+        curl -fs -o /dev/null --max-time 10 --retry 5 --retry-all-errors "http://127.0.0.1:$port/quark8s/dashboard" ||
+            echo "but quark8s doesn't answer there: stop what is using the port, or update it if it is a copy of kind-open" >&2
     else
         exec just kind-open
     fi
