@@ -4,6 +4,8 @@
 #   - the charts themselves, at oci://ghcr.io/<owner>/<repo>/charts
 # The workspace images are workspace-image-build.yml's. A version that exists is never pushed again: to release a change to a
 # service raise appVersion and version in both Chart.yaml files; for a change to a chart alone, its version.
+# To test before merging: gh workflow run publish.yml --ref <branch>. Off main, every version gets the suffix -sha-<commit>, so a
+# test never takes a release's version, and `helm install --version 0.1.0-sha-<commit>` pulls that commit's images.
 # GHCR makes a new package private. Make each one public once (its page > Package settings), or clusters can't pull it.
 name: publish
 
@@ -11,9 +13,7 @@ on:
   push:
     branches: [main]
     paths:
-      - services/**
-      - charts/**
-      - .github/workflows/publish.yml
+      - charts/** # every release raises a version in a Chart.yaml
   workflow_dispatch:
 
 permissions:
@@ -56,6 +56,7 @@ jobs:
           CHART: ${{ matrix.chart }}
         run: |
           version=$(sed -nE 's/^appVersion: "?([0-9.]+)"?.*/\1/p' "charts/$CHART/Chart.yaml")
+          [ "$GITHUB_REF" = refs/heads/main ] || version="$version-sha-${GITHUB_SHA:0:12}"
           image="$REGISTRY/$SERVICE:$version"
           if .github/scripts/image-exists.sh "$image"; then
             echo "::notice::$image is already published; raise appVersion to release a change"; exit 0
@@ -123,11 +124,14 @@ jobs:
         run: |
           echo "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           echo "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          suffix=""
+          [ "$GITHUB_REF" = refs/heads/main ] || suffix="-sha-${GITHUB_SHA:0:12}"
           for name in slipway slipway-bedrock; do
-            version=$(sed -nE 's/^version: ([0-9.]+)$/\1/p' "charts/$name/Chart.yaml")
+            version=$(sed -nE 's/^version: ([0-9.]+)$/\1/p' "charts/$name/Chart.yaml")$suffix
+            app_version=$(sed -nE 's/^appVersion: "?([0-9.]+)"?.*/\1/p' "charts/$name/Chart.yaml")$suffix
             if .github/scripts/image-exists.sh "$REGISTRY/charts/$name:$version"; then
               echo "::notice::chart $name $version is already published; raise its version to release a change"; continue
             fi
-            helm package "charts/$name" --destination "$RUNNER_TEMP/charts"
+            helm package "charts/$name" --version "$version" --app-version "$app_version" --destination "$RUNNER_TEMP/charts"
             helm push "$RUNNER_TEMP/charts/$name-$version.tgz" "oci://$REGISTRY/charts"
           done
