@@ -51,6 +51,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -794,6 +795,67 @@ def listen_addresses(listen: str) -> str:
     return LISTEN_ADDRESSES[listen]
 
 
+def listeners(port: int) -> set[int]:
+    """Processes listening on the port. Root's (and so Docker's) show up without a pid, so they are not in here."""
+    if LINUX:
+        _, text = out(["ss", "-Hltnp", f"sport = :{port}"])
+        return {int(p) for p in re.findall(r"pid=(\d+)", text)}
+    _, text = out(["lsof", "-nP", "-t", f"-iTCP:{port}", "-sTCP:LISTEN"])
+    return {int(p) for p in re.findall(r"^\d+$", text, re.MULTILINE)}
+
+
+def user_service(pid: int) -> str | None:
+    """The systemd user service whose main process is pid. Only then is stopping the service the same as stopping pid: a
+    process can also be a child of something bigger, such as a terminal or an editor, that must live on."""
+    if not LINUX:
+        return None
+    unit = re.search(r"/([^/\n]+\.service)$", Path(f"/proc/{pid}/cgroup").read_text().strip())
+    if not unit:
+        return None
+    _, main = out(["systemctl", "--user", "show", "-P", "MainPID", unit[1]])
+    return unit[1] if main.strip() == str(pid) else None
+
+
+def port_in_use(port: int) -> bool:
+    with socket.socket() as s:
+        s.settimeout(1)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def take_port(port: int) -> list[str]:
+    """Stops whatever listens on the port. Returns the user services it stopped, to start again afterwards: systemd would
+    restart one that is only killed, and it would take the port back."""
+    services = []
+    for pid in listeners(port):
+        try:
+            if unit := user_service(pid):
+                console.print(f"[yellow]port {port} is in use: stopping {unit} until this ends[/]")
+                run(["systemctl", "--user", "stop", unit])
+                services.append(unit)
+            else:
+                _, name = out(["ps", "-o", "args=", "-p", str(pid)])
+                console.print(f"[yellow]port {port} is in use: killing {pid} ({name.strip()[:120]})[/]")
+                os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError, FileNotFoundError:
+            pass  # it has ended by itself
+    for wait in range(20):
+        if not port_in_use(port):
+            return services
+        if wait == 10:
+            for pid in listeners(port):
+                os.kill(pid, signal.SIGKILL)
+        time.sleep(0.5)
+    start_services(services)
+    raise SystemExit(
+        f"port {port} is still in use, by a container or another user's process. Stop that, or set QUARK8S_PORT."
+    )
+
+
+def start_services(units: list[str]) -> None:
+    for unit in units:
+        run(["systemctl", "--user", "start", unit])
+
+
 def open_browser_port(team: Team, port: int) -> None:
     listen = os.environ.get("QUARK8S_LISTEN") or "localhost"
     addresses = listen_addresses(listen)
@@ -1004,6 +1066,7 @@ def main() -> int:
     as_.add_argument("--team", **team)
     op = sub.add_parser("open", help=f"serve http://localhost:{OPEN_PORT} across cluster restarts")
     op.add_argument("--port", type=int, default=OPEN_PORT)
+    op.add_argument("--take-port", action="store_true", help="stop whatever is using the port first")
     op.add_argument("--team", **team)
     ssh = sub.add_parser("ssh", help=f"serve SSH on port {SSH_PORT} (QUARK8S_SSH says on which address)")
     ssh.add_argument("--team", **team)
@@ -1057,7 +1120,22 @@ def main() -> int:
         serve_ssh(one_team(a.team))
         return 0
     if a.cmd == "open":
-        open_browser_port(one_team(a.team), a.port)
+        team = one_team(a.team)
+        stopped = take_port(a.port) if a.take_port else []
+
+        # A closed terminal or a kill must start them again too, not only Ctrl-C. Only the first signal counts (uv passes on
+        # more than one): another would interrupt the cleanup and leave kind-open holding the port.
+        def end(*_: object) -> None:
+            for s in (signal.SIGTERM, signal.SIGHUP):
+                signal.signal(s, signal.SIG_IGN)
+            sys.exit(1)
+
+        for s in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(s, end)
+        try:
+            open_browser_port(team, a.port)
+        finally:
+            start_services(stopped)
         return 0
 
     st = local_docker() if LINUX else ensure_colima(a.profile, a.cpu, a.memory, a.disk)

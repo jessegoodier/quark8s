@@ -23,21 +23,12 @@ kind-up email="" groups="" chart="local":
 
 # kind-up with the published chart and service images (the newest publish.yml build of this branch, else the release; for this
 # checkout's: just kind-up-all "" "" local), plus the optional add-ons: Prometheus and Grafana usage dashboards for /quark8s/admin/resources and
-# `just kind-grafana` (kind-monitoring, needs helm), then starts `kind-open` in the foreground until Ctrl-C (skipped
-# if something is already listening on QUARK8S_PORT). GitHub App setup is available at /quark8s/admin/github (or via
-# QUARK8S_GITHUB_APP_* in .env). Safe to re-run. Example: just kind-up-all jane@example.com
+# `just kind-grafana` (kind-monitoring, needs helm), then starts `kind-open` in the foreground until Ctrl-C. Whatever
+# else is using QUARK8S_PORT is stopped first; a systemd user service is started again afterwards. GitHub App setup is at
+# /quark8s/admin/github (or via QUARK8S_GITHUB_APP_* in .env). Safe to re-run. Example: just kind-up-all jane@example.com
 [doc("kind-up with the published chart, plus Prometheus/Grafana usage dashboards, then serve quark8s (kind-open) until Ctrl-C.")]
 kind-up-all email="" groups="" chart="published": (kind-up email groups chart) kind-monitoring
-    #!/usr/bin/env bash
-    set -euo pipefail
-    port="${QUARK8S_PORT:-8080}"
-    if (echo >/dev/tcp/127.0.0.1/"$port") 2>/dev/null; then
-        echo "port $port is already listening (existing kind-open?); skipping kind-open"
-        curl -fs -o /dev/null --max-time 10 --retry 5 --retry-all-errors "http://127.0.0.1:$port/quark8s/dashboard" ||
-            echo "but quark8s doesn't answer there: stop what is using the port, or update it if it is a copy of kind-open" >&2
-    else
-        exec just kind-open
-    fi
+    scripts/kind.py open --take-port
 
 # Substrate only (no quark8s, no AWS).
 kind-up-substrate:
