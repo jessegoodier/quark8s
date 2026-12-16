@@ -42,26 +42,26 @@ kind-up-substrate:
 # Serve quark8s at http://localhost:<QUARK8S_PORT, or 8080> (local proxy to dev-sso) until Ctrl-C. QUARK8S_LISTEN=all (.env)
 # listens on every address.
 [doc("Serve quark8s with a startup screen across cluster restarts, until Ctrl-C.")]
-kind-open:
-    scripts/kind.py open
+kind-open team="":
+    scripts/kind.py open {{ if team != "" { "--team " + quote(team) } else { "" } }}
 
 # Serve SSH to workspaces on port 2222 until Ctrl-C, on the address QUARK8S_SSH (.env) calls for: public is every address,
 # vpn is QUARK8S_SSH_HOST's, tailscale is this machine's tailnet one. Set it, then run kind-up, first.
 [doc("Serve SSH to workspaces on port 2222, until Ctrl-C.")]
-kind-ssh:
-    scripts/kind.py ssh
+kind-ssh team="":
+    scripts/kind.py ssh {{ if team != "" { "--team " + quote(team) } else { "" } }}
 
 # Sign every browser in as someone else. Groups are comma-separated; none is a plain user. Until the next kind-up.
 # Example: just kind-as jane@example.com quark8s_users
 [doc("Sign every browser in as someone else, until the next kind-up.")]
-kind-as email groups="":
-    scripts/kind.py as {{ quote(email) }} {{ quote(groups) }}
+kind-as email groups="" team="":
+    scripts/kind.py as {{ quote(email) }} {{ quote(groups) }} {{ if team != "" { "--team " + quote(team) } else { "" } }}
 
 # After an image change and `just kind-up`: move existing workspaces to the new image. Their files are kept; anything
 # running in them stops.
 [doc("Move existing workspaces to the current image (files kept, running processes stop).")]
-kind-migrate:
-    scripts/kind.py migrate
+kind-migrate team="":
+    scripts/kind.py migrate {{ if team != "" { "--team " + quote(team) } else { "" } }}
 
 # Counter actor through the router: increment, sync suspend to rustfs, resume, check its memory survived.
 kind-demo:
@@ -75,7 +75,8 @@ kind-monitoring:
     helm upgrade --install kube-prometheus-stack kube-prometheus-stack --repo https://prometheus-community.github.io/helm-charts \
         --kube-context kind-quark8s --version {{kps_chart_version}} -n monitoring --create-namespace \
         -f k8s/platform/monitoring/values.yaml -f k8s/kind/monitoring/values.yaml --wait --timeout 10m
-    kubectl --context kind-quark8s apply -f k8s/platform/monitoring/podmonitors.yaml -f k8s/kind/monitoring/networkpolicy.yaml
+    kubectl --context kind-quark8s apply -f k8s/platform/monitoring/podmonitors.yaml
+    scripts/kind.py policies
 
 # Forward Grafana usage dashboards on kind to localhost:3000 and print the admin password. Ctrl-C stops it.
 [doc("Forward Grafana usage dashboards on kind to localhost:3000.")]

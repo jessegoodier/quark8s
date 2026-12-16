@@ -1,0 +1,133 @@
+# Publishes what the Helm charts need to GHCR, under ghcr.io/<owner>/<repo> (the charts' image.registry):
+#   - the services' images, for amd64 and arm64, tagged with the charts' appVersion
+#   - oauth2-proxy and postgres, copied from upstream at the digests charts/slipway/values.yaml pins
+#   - the charts themselves, at oci://ghcr.io/<owner>/<repo>/charts
+# The workspace images are workspace-image-build.yml's. A version that exists is never pushed again: to release a change to a
+# service raise appVersion and version in both Chart.yaml files; for a change to a chart alone, its version.
+# GHCR makes a new package private. Make each one public once (its page > Package settings), or clusters can't pull it.
+name: publish
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - services/**
+      - charts/**
+      - .github/workflows/publish.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io/${{ github.repository }} # the repository name must be lowercase
+
+jobs:
+  services:
+    name: Image (${{ matrix.service }})
+    runs-on: [self-hosted, quark8s-builder]
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { service: workspace-gateway, chart: slipway }
+          - { service: github-credential-provider, chart: slipway }
+          - { service: bedrock-finops-proxy, chart: slipway-bedrock }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Log in to GHCR
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: echo "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      # Go cross-compiles in the builder stage, so arm64 needs no emulation.
+      - name: Build and push, unless this version is published
+        env:
+          SERVICE: ${{ matrix.service }}
+          CHART: ${{ matrix.chart }}
+        run: |
+          version=$(sed -nE 's/^appVersion: "?([0-9.]+)"?.*/\1/p' "charts/$CHART/Chart.yaml")
+          image="$REGISTRY/$SERVICE:$version"
+          if .github/scripts/image-exists.sh "$image"; then
+            echo "::notice::$image is already published; raise appVersion to release a change"; exit 0
+          fi
+          for arch in amd64 arm64; do
+            docker buildx build --platform "linux/$arch" --push -t "$image-$arch" -f "services/$SERVICE/Containerfile" services
+          done
+          docker buildx imagetools create -t "$image" "$image-amd64" "$image-arm64"
+          docker buildx imagetools inspect "$image" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  copies:
+    name: Copies of upstream images
+    runs-on: [self-hosted, quark8s-builder]
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: services/shared/go.mod
+          cache: false
+      - name: Log in to GHCR
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: echo "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Copy each image at its pinned digest
+        run: |
+          crane=$(sed -nE 's/^CRANE = "([^"]+)".*/\1/p' scripts/kind.py)
+          copy() { # name, upstream repository
+            read -r tag digest < <(grep -A2 "^  $1:\$" charts/slipway/values.yaml | awk '/tag:/{t=$2} /digest:/{d=$2} END{print t, d}')
+            if .github/scripts/image-exists.sh "$REGISTRY/$1:$tag"; then
+              echo "::notice::$REGISTRY/$1:$tag is already published"
+            else
+              go run "$crane" copy "$2@$digest" "$REGISTRY/$1:$tag"
+            fi
+            [ "$(go run "$crane" digest "$REGISTRY/$1:$tag")" = "$digest" ] || { echo "::error::$1:$tag is not $digest"; exit 1; }
+          }
+          copy oauth2-proxy quay.io/oauth2-proxy/oauth2-proxy
+          copy postgres docker.io/library/postgres
+
+  charts:
+    name: Charts
+    needs: [services, copies]
+    runs-on: [self-hosted, quark8s-builder]
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install helm
+        run: .github/scripts/install-helm.sh
+      - name: Test the charts
+        run: scripts/chart_test.py
+      - name: Push each chart, unless its version is published
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          echo "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          for name in slipway slipway-bedrock; do
+            version=$(sed -nE 's/^version: ([0-9.]+)$/\1/p' "charts/$name/Chart.yaml")
+            if .github/scripts/image-exists.sh "$REGISTRY/charts/$name:$version"; then
+              echo "::notice::chart $name $version is already published; raise its version to release a change"; continue
+            fi
+            helm package "charts/$name" --destination "$RUNNER_TEMP/charts"
+            helm push "$RUNNER_TEMP/charts/$name-$version.tgz" "oci://$REGISTRY/charts"
+          done
