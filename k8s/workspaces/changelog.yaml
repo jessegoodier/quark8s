@@ -13,6 +13,19 @@
 # title and add anything a user would notice before merging. The gateway refuses to load a malformed file and shows
 # versions without notes instead.
 
+- version: 0.4.16
+  date: "2026-12-17"
+  title: Agent and tool updates
+  changes:
+    - Claude Code 2.1.348 → 2.1.351.
+    - Kiro CLI 3.11.0 → 3.11.1.
+    - rustup 1.29.3 → 1.29.4.
+    - mise 2026.12.8 → 2026.12.9.
+    - Paperclip 2026.1207.0 → 2026.1214.0.
+    - dolt 2.8.3 → 2.8.4.
+    - aws-cli 2.43.7 → 2.44.0 (sre).
+    - gcloud 595.0.0 → 596.0.0 (sre).
+
 - version: 0.4.15
   date: "2026-12-16"
   title: Agent and tool updates
