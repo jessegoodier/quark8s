@@ -13,6 +13,7 @@ GitHub shows `.html` files as source. Use the **View** link to open the rendered
 
 - [Architecture deep dive](architecture.md)
 - [Deployment options](deployment-options.md)
+- [Multi-organization deployment with Terraform, Helm and Argo CD (proposal)](multi-org-argocd.md)
 - [GitHub App for agent workspaces](github-app.md)
 - [Turning on ID token enforcement](id-token-enforcement.md)
 - [Personas](personas.md)
