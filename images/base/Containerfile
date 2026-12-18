@@ -75,6 +75,10 @@ ARG JUST_VERSION=1.59.0
 ARG YQ_VERSION=4.55.1
 ARG GH_VERSION=2.107.0
 ARG MISE_VERSION=2026.12.10
+# ble.sh (bash syntax highlighting and autosuggestions). Past 2023's 0.4.0-devel3 it publishes only rolling "nightly"
+# releases, so the pin is a dated build: <date>+<commit>, the suffix of ble-nightly-<date>+<commit>.tar.xz. Moved by
+# hand (scripts/image-bump-tools.py does not know it); then run scripts/image-checksums.py.
+ARG BLE_VERSION=20261031+1529427
 # Rust toolchain (rustup). The other toolchains (Go, kubectl, helm, terraform, ...) are pinned in mise.toml.
 ARG RUST_VERSION=1.100.1
 # rustup-init, from its versioned archive URL so the committed sha256 names one build (the dist/ URL moves).
@@ -105,7 +109,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       ca-certificates curl wget gnupg git git-lfs jq ripgrep fd-find fzf tree \
       make build-essential pkg-config openssl libssl-dev sqlite3 openssh-server \
-      zip unzip xz-utils zstd procps lsof strace tmux vim nano zsh zsh-autosuggestions zsh-syntax-highlighting \
+      zip unzip xz-utils zstd procps lsof strace tmux vim nano \
       less file \
       python3 python3-venv python3-pip \
       libnss3-tools libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 \
@@ -115,7 +119,7 @@ RUN apt-get update \
  && ln -s "$(command -v fdfind)" /usr/local/bin/fd \
  && rm -rf /var/lib/apt/lists/*
 
-# ---- Verified downloads: Node, uv, ruff, just, yq, gh, mise ----------------
+# ---- Verified downloads: Node, uv, ruff, just, yq, gh, mise, ble.sh --------
 # Each sha256 is committed in scripts/sha256sums.txt (scripts/image-checksums.py records it at bump time, cross-checked
 # against the upstream checksum file), not fetched from the same server as the file at build time.
 RUN --mount=type=bind,source=scripts,target=/scripts \
@@ -142,6 +146,9 @@ RUN --mount=type=bind,source=scripts,target=/scripts \
     # mise
     $f "https://github.com/jdx/mise/releases/download/v${MISE_VERSION}/mise-v${MISE_VERSION}-linux-${node}.tar.gz" mise.tgz; \
     tar -xzf mise.tgz -C /usr/local --strip-components=1 mise/bin/mise; \
+    # ble.sh -> /usr/share/blesh (prebuilt, nothing to compile; sourced by /etc/bash/workspace.bash)
+    $f "https://github.com/akinomyoga/ble.sh/releases/download/nightly/ble-nightly-${BLE_VERSION}.tar.xz" ble.tar.xz; \
+    mkdir -p /usr/share/blesh && tar -xJf ble.tar.xz -C /usr/share/blesh --strip-components=1; \
     cd /; rm -rf "$d"
 
 # ---- Vendored npm dependencies with a fix upstream has not shipped yet --------
@@ -189,13 +196,13 @@ RUN ln -s /opt/quark/bin/quarkd /usr/local/bin/quarkd
 # durableDir mount hides whatever is here.
 # No `tty` group: unprivileged sshd (UID 1000) would chown each PTY to gid 5, which
 # fails with EPERM and kills interactive sessions; without it sshd keeps dev:dev 0600.
-# zsh is every user's login shell (passwd, like chsh): sshd and Quark terminals start it (Quark reads $SHELL, unset here,
+# bash is every user's login shell (passwd, like chsh): sshd and Quark terminals start it (Quark reads $SHELL, unset here,
 # then passwd). /etc/default/useradd makes it the default for users added later.
 RUN userdel -r ubuntu \
  && groupdel tty \
- && sed -i 's|^#\? *SHELL=.*|SHELL=/usr/bin/zsh|' /etc/default/useradd \
- && usermod -s /usr/bin/zsh root \
- && useradd -u 1000 -U -M -d /home/dev -s /usr/bin/zsh dev \
+ && sed -i 's|^#\? *SHELL=.*|SHELL=/bin/bash|' /etc/default/useradd \
+ && usermod -s /bin/bash root \
+ && useradd -u 1000 -U -M -d /home/dev -s /bin/bash dev \
  && install -d -o dev -g dev -m 0755 /home/dev \
  && install -d -m 0755 /opt/mise
 
@@ -213,11 +220,10 @@ FROM workspace-tools AS base
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 COPY rootfs/ /
 RUN git lfs install --system --skip-repo \
- && echo '. /etc/profile.d/10-workspace.sh' | tee -a /etc/bash.bashrc /etc/zsh/zshrc >/dev/null \
- && echo '. /etc/zsh/workspace.zsh' >>/etc/zsh/zshrc \
+ && printf '%s\n' '. /etc/profile.d/10-workspace.sh' '. /etc/bash/workspace.bash' >>/etc/bash.bashrc \
  && ln -s /home/dev/.local/state/workspace/machine-info /etc/machine-info \
  && chmod 0644 /etc/gitconfig /etc/ssh/sshd_config.workspace \
-      /etc/zsh/workspace.zsh /etc/starship.toml \
+      /etc/bash/workspace.bash /etc/blerc /etc/starship.toml \
       /etc/codex/config.toml \
       /etc/kiro/default-settings.json /etc/t3code/policy.json \
       /usr/share/workspace/seed/claude-mcp.json \

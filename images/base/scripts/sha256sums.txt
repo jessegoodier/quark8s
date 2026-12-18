@@ -5,6 +5,7 @@
 3c26b0c035c876b15f198993ce9075da71e2f132ab266d27a2bfbfd1f2c33c82  https://github.com/JesseGoodier/good-branch-manager-extension/releases/download/v0.3.13/good-branch-manager-0.3.13.vsix
 5ad0ccbda2010e99dbb8306fbabfcfd91c80a56ad579ad7903f6635b95d0615f  https://github.com/VSCodium/vscodium/releases/download/1.143.17232/vscodium-reh-web-linux-arm64-1.143.17232.tar.gz
 0d1e00fa4e3564617aba798a88395d9a5fb507d771d711e0454bb1065a030f7c  https://github.com/VSCodium/vscodium/releases/download/1.143.17232/vscodium-reh-web-linux-x64-1.143.17232.tar.gz
+d80197ac0733872d1795134df8cd252d07f49813996312da0e40827e9abc451c  https://github.com/akinomyoga/ble.sh/releases/download/nightly/ble-nightly-20261031+1529427.tar.xz
 e89128ab7eee13d3d641b40098146ad7d4171f70bbb11a358838dc019a9dede3  https://github.com/astral-sh/ruff/releases/download/0.17.7/ruff-aarch64-unknown-linux-gnu.tar.gz
 1dedddb9cf7cf14b1e15192a5b8fc916a0fcab9517ada3a1a861f9cbcdd3a3cf  https://github.com/astral-sh/ruff/releases/download/0.17.7/ruff-x86_64-unknown-linux-gnu.tar.gz
 749fd234af76f25cbcce0d2d2e9be86e3c0d66fbfe41d8154f29f29b9face1fe  https://github.com/astral-sh/uv/releases/download/0.13.16/uv-aarch64-unknown-linux-gnu.tar.gz

@@ -107,6 +107,12 @@ ASSETS = (
         "https://static.rust-lang.org/rustup/archive/{v}/{gnu}-unknown-linux-gnu/rustup-init",
         "https://static.rust-lang.org/rustup/archive/{v}/{gnu}-unknown-linux-gnu/rustup-init.sha256",
     ),
+    Asset(  # rolling "nightly" release: only the dated assets are immutable names; upstream publishes no checksum file
+        "BLE_VERSION",
+        GH + "/akinomyoga/ble.sh/releases/download/nightly/ble-nightly-{v}.tar.xz",
+        None,
+        ("any",),
+    ),
     Asset(
         "VSCODIUM_VERSION",
         GH + "/VSCodium/vscodium/releases/download/{v}/vscodium-reh-web-linux-{node}-{v}.tar.gz",
