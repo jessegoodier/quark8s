@@ -48,9 +48,11 @@ module "eks" {
   name               = var.cluster_name
   kubernetes_version = var.kubernetes_version
 
-  # No public API endpoint. Nodes reach the private one directly, operators through the bastion (bastion.tf).
-  endpoint_private_access = true
-  endpoint_public_access  = false
+  # Nodes reach the private endpoint directly, operators through the bastion (bastion.tf). The public endpoint is
+  # off unless api_public_cidrs names the addresses allowed to reach it (a read-only scanner, never operators).
+  endpoint_private_access      = true
+  endpoint_public_access       = length(var.api_public_cidrs) > 0
+  endpoint_public_access_cidrs = length(var.api_public_cidrs) > 0 ? var.api_public_cidrs : null # null: the module's open 0.0.0.0/0 default never applies
   security_group_additional_rules = {
     bastion_to_api = {
       description              = "Operators to the Kubernetes API, through the SSM bastion"

@@ -15,3 +15,7 @@ github_repo_id   = "0"
 # admin_groups   = ["quark8s_admins"]
 # persona_groups = ["quark8s_profile_engineering=engineering"]
 # bedrock_groups = ["quark8s_profile_bedrock_users"]
+
+# Optional: let a read-only security scanner reach the API from fixed addresses. Empty by default (private only).
+# Keep the real addresses in the .local file, not in a committed one. 203.0.113.10 is a documentation address.
+# api_public_cidrs     = ["203.0.113.10/32"]
