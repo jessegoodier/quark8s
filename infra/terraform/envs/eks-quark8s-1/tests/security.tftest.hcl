@@ -1,5 +1,5 @@
 # Offline security-policy tests for eks-quark8s-1 (no AWS credentials required).
-# Asserts IAM trust/condition invariants, private EKS/bastion posture, prompt-log bucket protections,
+# Asserts IAM trust/condition invariants, private EKS/bastion posture (and that the public API CIDR list refuses wide ranges), prompt-log bucket protections,
 # and the opt-in AWS Budgets Bedrock hard-stop kill switch.
 
 mock_provider "aws" {
@@ -306,4 +306,24 @@ run "bedrock_group_must_sign_in_when_bedrock_is_on" {
   }
 
   expect_failures = [var.bedrock_groups]
+}
+
+run "api_public_cidrs_refuse_the_whole_internet" {
+  command = plan
+
+  variables {
+    api_public_cidrs = ["0.0.0.0/0"]
+  }
+
+  expect_failures = [var.api_public_cidrs]
+}
+
+run "api_public_cidrs_refuse_wide_ranges" {
+  command = plan
+
+  variables {
+    api_public_cidrs = ["10.0.0.0/8"]
+  }
+
+  expect_failures = [var.api_public_cidrs]
 }
