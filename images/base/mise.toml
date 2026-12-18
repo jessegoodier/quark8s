@@ -6,7 +6,7 @@
 # Not here on purpose: gcloud; kind, docker and podman (no container runtime in a gVisor actor; container builds run in CI).
 [tools]
 # ---- IT tools: author and validate infra. The workspace has no cloud credentials by default ----
-kubectl = "1.37.4"
+kubectl = "1.38.0"
 helm = "4.3.3"
 terraform = "1.17.3"
 shellcheck = "0.12.0"
