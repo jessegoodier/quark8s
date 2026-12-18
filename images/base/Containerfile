@@ -16,7 +16,7 @@ ARG UBUNTU_IMAGE=ubuntu:24.04@sha256:73b999393d07f2bf65a40373778a44dc9a6d54ad771
 # Published tag of both images (semver). scripts/image-bump-versions.py raises the patch on every run; minor/major by
 # hand. A published tag is never overwritten, so a rebuilt image needs a new value. Each stage takes it
 # in only before its last layer, so a bump rebuilds just that layer (and the SRE stage).
-ARG IMAGE_VERSION=0.4.16
+ARG IMAGE_VERSION=0.4.17
 # Quark, built from source by scripts/build-quark.sh in the quark-build stage below. QUARK_REF is a branch or tag.
 # The checkout below resolves it at build time, so a moved branch rebuilds this stage. The revision lands in
 # /opt/quark/COMMIT; it is not pinned in this file. A published image still needs a new IMAGE_VERSION
@@ -68,19 +68,19 @@ ARG TARGETARCH
 # ---- Pinned versions (single place to bump; see images/README.md) ----------
 # Node.js: the newest release at least 2 days old (scripts/image-bump-tools.py). Required by Claude Code tooling and chrome-devtools-mcp.
 ARG NODE_VERSION=26.15.0
-ARG UV_VERSION=0.13.15
+ARG UV_VERSION=0.13.16
 ARG RUFF_VERSION=0.17.7
 ARG PRE_COMMIT_VERSION=4.7.0
 ARG JUST_VERSION=1.59.0
 ARG YQ_VERSION=4.55.1
 ARG GH_VERSION=2.107.0
-ARG MISE_VERSION=2026.12.9
+ARG MISE_VERSION=2026.12.10
 # Rust toolchain (rustup). The other toolchains (Go, kubectl, helm, terraform, ...) are pinned in mise.toml.
 ARG RUST_VERSION=1.100.1
 # rustup-init, from its versioned archive URL so the committed sha256 names one build (the dist/ URL moves).
 ARG RUSTUP_VERSION=1.29.4
 # Chrome for Testing (full Chrome, new headless). Linux x64 and arm64.
-ARG CHROME_VERSION=159.0.8154.107
+ARG CHROME_VERSION=159.0.8154.112
 ARG CHROME_DEVTOOLS_MCP_VERSION=1.16.0
 # Egress trust bundle file. Substrate has no fixed path: the ActorTemplate mounts
 # a systemInfo volume (trustBundle names egress-mitm.ate.dev + system-roots.ate.dev,
@@ -329,10 +329,10 @@ ENV RUSTUP_HOME=/opt/rustup \
 # carries their traffic. Workspaces with the Bedrock SSO grant get bedrock-env.yaml, which points Claude Code at Bedrock instead.
 # Claude Code via the official npm package (the supported npm install path; the
 # package pulls a native binary through an optional platform dependency).
-ARG CLAUDE_CODE_VERSION=2.1.351
+ARG CLAUDE_CODE_VERSION=2.1.352
 # OpenAI Codex CLI (`codex`): npm package; the native binary comes from a per-platform optional dependency, no
 # install script.
-ARG CODEX_VERSION=0.178.0
+ARG CODEX_VERSION=0.179.0
 RUN without-trust-env npm install -g --no-fund --no-audit --registry=https://registry.npmjs.org/ \
       "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
       "@openai/codex@${CODEX_VERSION}" \
@@ -352,9 +352,9 @@ RUN without-trust-env npm install -g --no-fund --no-audit --registry=https://reg
 # API key on /quark8s/settings; either way it is billed to their Kiro subscription, not Bedrock. The binary goes in
 # /usr/local/libexec/kiro-cli: /usr/local/bin/kiro-cli (rootfs) is a wrapper that sets
 # KIRO_API_KEY=ksk_placeholder when egress puts the saved key in (charts/slipway/files/workspaces/egress-rules-kiro-api-key.yaml).
-ARG KIRO_VERSION=3.11.1
-ARG KIRO_SHA256=9600ed7d296461452a401481e54ad725d76db3286ff8100de61c3f3cf781e3d6
-ARG KIRO_SHA256_ARM64=a0d3dbb52995f6ce9fb472f615b8dddcce68f532acab7e54b9112f06b5b52f2d
+ARG KIRO_VERSION=3.12.1
+ARG KIRO_SHA256=3a6946a45e448110366c3ef5d9d50eb7db5360814cdda648628a94da1516a936
+ARG KIRO_SHA256_ARM64=23023d317a3ddbf2a3c0d54488fae80d4814fdf0768a09624e307aca33352251
 RUN --mount=type=bind,source=scripts,target=/scripts \
     gnu=$(/scripts/arch.sh gnu) && d=$(mktemp -d) \
  && if [ "$gnu" = aarch64 ]; then sha=${KIRO_SHA256_ARM64}; else sha=${KIRO_SHA256}; fi \
@@ -398,10 +398,10 @@ RUN --mount=type=bind,source=scripts,target=/scripts \
 ARG VSCODIUM_VERSION=1.143.17232
 ARG GOOD_BRANCH_MANAGER_VERSION=0.3.13
 # Packages bundled in VSCodium's node_modules, patched to releases with their CVE fixes (see the npm tar note above).
-ARG VSCODIUM_TAR_VERSION=8.1.8
+ARG VSCODIUM_TAR_VERSION=8.1.9
 ARG VSCODIUM_SHELL_QUOTE_VERSION=1.12.0
 ARG VSCODIUM_UNDICI_VERSION=8.14.1
-ARG VSCODIUM_WS_VERSION=8.23.2
+ARG VSCODIUM_WS_VERSION=8.23.3
 RUN --mount=type=bind,source=scripts,target=/scripts \
     arch=$(/scripts/arch.sh node) && d=$(mktemp -d) \
  && without-trust-env /scripts/fetch-verified.sh \
