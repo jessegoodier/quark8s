@@ -63,10 +63,6 @@ module "eks" {
   authentication_mode                      = "API" # IAM access entries only; the aws-auth ConfigMap is ignored
   enable_cluster_creator_admin_permissions = true
 
-  # Minimal EKS uses the cluster's default AWS-owned encryption instead of a customer-managed key.
-  create_kms_key    = !local.minimal_aws
-  encryption_config = local.minimal_aws ? null : {}
-
   vpc_id     = module.vpc.vpc_id
   subnet_ids = module.vpc.private_subnets
 

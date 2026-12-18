@@ -58,7 +58,7 @@ variable "worker_disk_gib" {
 }
 
 variable "substrate_image_tag" {
-  description = "Substrate release whose images are mirrored into ECR (ATE_IMAGE_TAG)."
+  description = "Substrate release to install (ATE_IMAGE_TAG)."
   type        = string
   default     = "v1.0.1"
 }
